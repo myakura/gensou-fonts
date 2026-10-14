@@ -557,6 +557,12 @@ def build_variable_font(
             g.recalcBounds(glyf_tbl)
         base_f["hmtx"].metrics = hmtx_per_master[k]
 
+        if "OS/2" in base_f:
+            _, d = k
+            scale_d = d / 100.0
+            base_f["OS/2"].ySubscriptXSize = int(round(base_f["OS/2"].ySubscriptXSize * scale_d))
+            base_f["OS/2"].ySuperscriptXSize = int(round(base_f["OS/2"].ySuperscriptXSize * scale_d))
+
         base_f["post"].formatType = 2.0
         base_f["post"].extraNames = []
         base_f["post"].mapping = {}

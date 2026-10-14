@@ -123,6 +123,9 @@ def update_static_metadata(
         if wdth < 100:
             os2.panose.bProportion = 6
 
+        os2.ySubscriptXSize = int(round(650 * (wdth / 100.0)))
+        os2.ySuperscriptXSize = int(round(650 * (wdth / 100.0)))
+
     if "head" in font:
         if legacy_subfamily == "Bold":
             font["head"].macStyle |= 1 << 0
