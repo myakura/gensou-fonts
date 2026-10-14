@@ -590,6 +590,8 @@ def build_variable_font(
         base_f["maxp"] = maxp
 
         for g in glyf_tbl.glyphs.values():
+            if g.numberOfContours > 0 and len(g.flags) > 0:
+                g.flags[0] |= 0x40  # OVERLAP_SIMPLE
             g.recalcBounds(glyf_tbl)
         base_f["hmtx"].metrics = hmtx_per_master[k]
 
