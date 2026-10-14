@@ -402,7 +402,7 @@ def build_variable_font(
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]] = {k: {} for k in master_keys}
 
     cmap = subset_font.getBestCmap()
-    gname_to_char = {v: chr(k) for k, v in cmap.items()}
+    gname_to_char = {v: chr(k) for k, v in reversed(sorted(cmap.items()))}
 
     total_glyphs = len(glyph_order)
     for idx_g, gname in enumerate(glyph_order):
