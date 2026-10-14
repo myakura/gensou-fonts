@@ -408,7 +408,7 @@ def build_variable_font(
         is_halfwidth_cjk = (0xFF61 <= cp_glyph <= 0xFF9F) or (0xFFE8 <= cp_glyph <= 0xFFEE)
         is_zero_adv = adv_w == 0
         is_proportional = (
-            adv_w < 950
+            (adv_250 != adv_900 or adv_w < 900)
             and not is_halfwidth_cjk
             and not is_zero_adv
         )
