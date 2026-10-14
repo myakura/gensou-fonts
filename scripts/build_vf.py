@@ -29,7 +29,6 @@ import numpy as np
 
 from fontTools.ttLib import TTFont, newTable
 from fontTools.subset import Subsetter, Options
-from fontTools.varLib.instancer import instantiateVariableFont
 from fontTools.pens.recordingPen import RecordingPen
 from fontTools.pens.cu2quPen import Cu2QuMultiPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -385,10 +384,9 @@ def build_variable_font(
     t0 = time.time()
     glyph_order = subset_font.getGlyphOrder()
 
-    f250 = instantiateVariableFont(subset_font, {"wght": 250.0}, inplace=False)
-    f900 = instantiateVariableFont(subset_font, {"wght": 900.0}, inplace=False)
-    gset250 = f250.getGlyphSet()
-    gset900 = f900.getGlyphSet()
+    gset250 = subset_font.getGlyphSet(location={"wght": 250.0}, normalized=False)
+    gset900 = subset_font.getGlyphSet(location={"wght": 900.0}, normalized=False)
+    base_hmtx = subset_font["hmtx"].metrics
 
     weights = [250.0, 400.0, 900.0]
     avar_t = {w: eval_avar_wght(subset_font, w) for w in weights}
@@ -409,13 +407,16 @@ def build_variable_font(
         if idx_g > 0 and idx_g % 2500 == 0:
             print(f"      Processed {idx_g}/{total_glyphs} glyphs ({time.time() - t0:.1f}s)...")
 
+        g250 = gset250[gname]
+        g900 = gset900[gname]
         ops_250 = extract_recording(gset250, gname)
         ops_900 = extract_recording(gset900, gname)
         pts_250 = flatten_ops_points(ops_250)
         pts_900 = flatten_ops_points(ops_900)
 
-        adv_250, lsb_250 = f250["hmtx"].metrics[gname]
-        adv_900, _ = f900["hmtx"].metrics[gname]
+        _, lsb_250 = base_hmtx[gname]
+        adv_250 = int(round(g250.width))
+        adv_900 = int(round(g900.width))
         adv_by_w = {
             w: int(round(adv_250 + avar_t[w] * (adv_900 - adv_250)))
             for w in weights
@@ -554,27 +555,29 @@ def build_variable_font(
     )
 
     t1 = time.time()
+    template_f = copy.copy(subset_font)
+    for tbl in [
+        "CFF2",
+        "VORG",
+        "vhea",
+        "vmtx",
+        "fvar",
+        "avar",
+        "HVAR",
+        "VVAR",
+        "STAT",
+        "BASE",
+        "GPOS",
+        "GSUB",
+        "GDEF",
+    ]:
+        if tbl in template_f:
+            del template_f[tbl]
+    template_f.sfntVersion = "\x00\x01\x00\x00"
+
     master_ttfonts: dict[MasterKey, TTFont] = {}
     for k in master_keys:
-        base_f = copy.deepcopy(f250)
-        for tbl in [
-            "CFF2",
-            "VORG",
-            "vhea",
-            "vmtx",
-            "fvar",
-            "avar",
-            "HVAR",
-            "VVAR",
-            "STAT",
-            "BASE",
-            "GPOS",
-            "GSUB",
-            "GDEF",
-        ]:
-            if tbl in base_f:
-                del base_f[tbl]
-        base_f.sfntVersion = "\x00\x01\x00\x00"
+        base_f = copy.deepcopy(template_f)
 
         glyf_tbl = newTable("glyf")
         glyf_tbl.glyphs = tt_glyphs_per_master[k]
