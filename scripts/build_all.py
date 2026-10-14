@@ -116,27 +116,20 @@ def main() -> None:
 
         if args.package:
             from config import FONT_VERSION
-            from package_release import package_region, generate_release_notes
+            from package_release import package_region
 
             version_tag = f"v{FONT_VERSION}"
-            release_dir = args.out_dir / "releases" / version_tag
+            releases_base_dir = args.out_dir / "releases"
             repo_root = Path(__file__).resolve().parent.parent
-            print(f"\n=== Packaging release {version_tag} ({region.code}) ===")
-            assets = package_region(
+            print(f"\n=== Packaging releases {version_tag} ({region.code}) ===")
+            package_region(
                 region=region,
                 style_keys=style_keys,
                 dist_dir=args.out_dir,
-                release_dir=release_dir,
+                releases_base_dir=releases_base_dir,
                 version_tag=version_tag,
                 repo_root=repo_root,
             )
-            (release_dir / "SHA256SUMS.txt").write_text(
-                "\n".join(f"{a['sha256']}  {a['filename']}" for a in assets) + "\n"
-            )
-            (release_dir / "RELEASE_NOTES.md").write_text(
-                generate_release_notes(version_tag, region, assets)
-            )
-            print(f"[DONE] Release notes and ZIPs written to {release_dir}/")
 
     print(f"\nAll builds completed in {time.time() - t_start:.1f}s.")
 
