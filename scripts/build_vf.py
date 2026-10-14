@@ -288,6 +288,13 @@ def configure_stat_and_names(
     ]
     buildStatTable(vf, stat_axes)
 
+    if "OS/2" in vf:
+        os2 = vf["OS/2"]
+        os2.usWeightClass = 400
+        os2.usWidthClass = 5
+        os2.fsSelection = (os2.fsSelection & ~((1 << 5) | (1 << 6))) | (1 << 6)
+        os2.panose.bWeight = 5
+
     name_tbl = vf["name"]
     name_tbl.names = [
         r for r in name_tbl.names if r.nameID >= 256 and "Source" not in r.toUnicode()

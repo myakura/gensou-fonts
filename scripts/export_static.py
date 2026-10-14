@@ -103,6 +103,26 @@ def update_static_metadata(
         else:
             os2.fsSelection |= 1 << 6
 
+        if wght <= 275:
+            os2.panose.bWeight = 2
+        elif wght <= 350:
+            os2.panose.bWeight = 3
+        elif wght <= 450:
+            os2.panose.bWeight = 5
+        elif wght <= 550:
+            os2.panose.bWeight = 6
+        elif wght <= 650:
+            os2.panose.bWeight = 7
+        elif wght <= 750:
+            os2.panose.bWeight = 8
+        elif wght <= 850:
+            os2.panose.bWeight = 9
+        else:
+            os2.panose.bWeight = 10
+
+        if wdth < 100:
+            os2.panose.bProportion = 6
+
     if "head" in font:
         if legacy_subfamily == "Bold":
             font["head"].macStyle |= 1 << 0
