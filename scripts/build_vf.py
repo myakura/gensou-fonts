@@ -404,11 +404,19 @@ def build_variable_font(
         }
         adv_w = adv_by_w[400.0]
         ch_glyph = gname_to_char.get(gname, "")
+        cp_glyph = ord(ch_glyph) if ch_glyph else 0
+        is_halfwidth_cjk = (0xFF61 <= cp_glyph <= 0xFF9F) or (0xFFE8 <= cp_glyph <= 0xFFEE)
+        is_zero_adv = adv_w == 0
+        is_proportional = (
+            adv_w < 950
+            and not is_halfwidth_cjk
+            and not is_zero_adv
+        )
 
         if len(pts_250) == 0 or len(pts_250) != len(pts_900):
             for w in weights:
                 aw = adv_by_w[w]
-                cond_ratio = 0.82 if aw < 950 else 0.70
+                cond_ratio = 0.0 if is_zero_adv else (0.82 if is_proportional else 0.70)
                 hmtx_per_master[(w, 100.0)][gname] = (aw, lsb_250)
                 hmtx_per_master[(w, 70.0)][gname] = (
                     int(round(aw * cond_ratio)),
@@ -425,19 +433,16 @@ def build_variable_font(
 
         skel_pts = pts_250 - gamma_skel * delta_250_900
 
-        cp_glyph = ord(ch_glyph) if ch_glyph else 0
-        is_halfwidth_cjk = (0xFF61 <= cp_glyph <= 0xFF9F) or (0xFFE8 <= cp_glyph <= 0xFFEE)
-        is_proportional = adv_w < 950 and not is_halfwidth_cjk
         xmin_400 = float(np.min(pts_400[:, 0]))
         xmax_400 = float(np.max(pts_400[:, 0]))
         yakumono_kind = (
             None
-            if (is_proportional or is_halfwidth_cjk)
+            if (is_proportional or is_halfwidth_cjk or is_zero_adv)
             else classify_yakumono(ch_glyph, xmin_400, adv_w - xmax_400)
         )
 
         new_adv = int(round(adv_w * 0.70))
-        if not is_proportional and yakumono_kind is None:
+        if not is_proportional and not is_zero_adv and yakumono_kind is None:
             h_strokes = fast_count_horizontal_strokes(ops_250)
             density = float(np.clip((h_strokes - 1.5) / 5.5, 0.0, 1.0))
             s_skel = 0.735 if adv_w >= 800 else 0.72
@@ -461,7 +466,14 @@ def build_variable_font(
             r_vec = pts_w - skel_pts
             w_norm = avar_t[w]
 
-            if is_proportional:
+            if is_zero_adv:
+                alpha_prop = alpha_prop_base - 0.08 * w_norm
+                s_zero = 0.70 if xmax_400 <= 0.0 else 0.80
+                cond_pts = np.empty_like(pts_w)
+                cond_pts[:, 0] = np.round(s_zero * skel_pts[:, 0] + alpha_prop * r_vec[:, 0], 2)
+                cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
+                new_adv_w = 0
+            elif is_proportional:
                 xmin_w = float(np.min(pts_w[:, 0]))
                 xmax_w = float(np.max(pts_w[:, 0]))
                 lsb_w = xmin_w
