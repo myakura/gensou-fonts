@@ -58,8 +58,8 @@ type MasterKey = tuple[float, float]
 
 YS_SCAN = np.linspace(-40.0, 780.0, 18)[None, :]
 
-OPENING_YAKUMONO = set("〈《「『【〔〖〘〚〝（［｛｟“‘≪︵︷︹︻︽︿﹁﹃﹙﹛﹝")
-CLOSING_YAKUMONO = set("、。，．〉》」』】〕〗〙〛〞〟）］｝｠”’≫︶︸︺︼︾﹀﹂﹄﹚﹜﹞")
+OPENING_YAKUMONO = set("〈《「『【〔〖〘〚〝（［｛｟“‘≪﹙﹛﹝")
+CLOSING_YAKUMONO = set("、。，．〉》」』】〕〗〙〛〞〟）］｝｠”’≫﹚﹜﹞")
 CENTERED_YAKUMONO = set("・：；！？")
 TABULAR_DIGITS = set("0123456789")
 
@@ -92,7 +92,6 @@ def collect_region_charset(font: TTFont, region: RegionConfig, full_cmap: bool =
             or 0x2460 <= codepoint <= 0x24FF
             or 0x3000 <= codepoint <= 0x30FF
             or 0x3200 <= codepoint <= 0x33FF
-            or 0xFE30 <= codepoint <= 0xFE4F
             or 0xFF00 <= codepoint <= 0xFFEF
         ):
             chars.add(ch)
@@ -233,6 +232,9 @@ def classify_yakumono(ch: str, lsb: float, rsb: float) -> str | None:
     punctuation (`P*`) so regional variants (JP, SC, TC, HK, KR) work out of the box.
     """
     if not ch:
+        return None
+    cp = ord(ch)
+    if (0xFE10 <= cp <= 0xFE1F) or (0xFE30 <= cp <= 0xFE4F):
         return None
     if ch in OPENING_YAKUMONO:
         return "opening"
