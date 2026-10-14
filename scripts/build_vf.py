@@ -365,7 +365,7 @@ def build_variable_font(
     mapped_gnames = set(cmap.values()) | {".notdef"}
     glyph_order = [g for g in subset_font.getGlyphOrder() if g in mapped_gnames]
 
-    gset250 = subset_font.getGlyphSet(location={"wght": 250.0}, normalized=False)
+    gset250 = subset_font.getGlyphSet()
     gset900 = subset_font.getGlyphSet(location={"wght": 900.0}, normalized=False)
     base_hmtx = subset_font["hmtx"].metrics
 
@@ -628,10 +628,11 @@ def build_variable_font(
         base_f["post"].extraNames = []
         base_f["post"].mapping = {}
 
-        gasp = newTable("gasp")
-        gasp.version = 1
-        gasp.gaspRange = {0xFFFF: 0x000F}
-        base_f["gasp"] = gasp
+        if is_base_master:
+            gasp = newTable("gasp")
+            gasp.version = 1
+            gasp.gaspRange = {0xFFFF: 0x000F}
+            base_f["gasp"] = gasp
 
         master_ttfonts[k] = base_f
 
@@ -693,7 +694,7 @@ def build_variable_font(
             inst.location = {"Weight": w_val, "Width": d_val}
             ds.addInstance(inst)
 
-    vf, _, _ = varLib_build(ds)
+    vf, _, _ = varLib_build(ds, exclude=["STAT", "avar"])
     configure_avar_table(vf, subset_font)
     configure_stat_and_names(vf, region, style)
 
