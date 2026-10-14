@@ -181,8 +181,6 @@ def export_instances(
     wdth_list: list[int],
     wght_list: list[int],
     out_dir: Path,
-    export_ttf: bool = True,
-    export_woff2: bool = True,
     vf_font: TTFont | None = None,
 ) -> list[ManifestEntry]:
     if vf_font is not None:
@@ -194,12 +192,7 @@ def export_instances(
             )
         print(f"\nLoading variable font: {vf_path} ...")
         vf = TTFont(vf_path)
-    ttf_dir = out_dir / "ttf"
-    woff2_dir = out_dir / "woff2"
-    if export_ttf:
-        ttf_dir.mkdir(parents=True, exist_ok=True)
-    if export_woff2:
-        woff2_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     manifest: list[ManifestEntry] = []
     for wdth in wdth_list:
@@ -222,6 +215,11 @@ def export_instances(
                 wght,
             )
 
+            ttf_path = out_dir / f"{ps_name}.ttf"
+            static_font.flavor = None
+            static_font.save(ttf_path)
+            ttf_kb = ttf_path.stat().st_size // 1024
+
             entry: ManifestEntry = {
                 "region": region.key,
                 "style": style.key,
@@ -230,26 +228,14 @@ def export_instances(
                 "full_name_local": full_name_local,
                 "wdth": wdth,
                 "wght": wght,
+                "ttf_path": str(ttf_path),
+                "ttf_kb": ttf_kb,
             }
-
-            if export_ttf:
-                ttf_path = ttf_dir / f"{ps_name}.ttf"
-                static_font.flavor = None
-                static_font.save(ttf_path)
-                entry["ttf_path"] = str(ttf_path)
-                entry["ttf_kb"] = ttf_path.stat().st_size // 1024
-
-            if export_woff2:
-                woff2_path = woff2_dir / f"{ps_name}.woff2"
-                static_font.flavor = "woff2"
-                static_font.save(woff2_path)
-                entry["woff2_path"] = str(woff2_path)
-                entry["woff2_kb"] = woff2_path.stat().st_size // 1024
 
             dt = time.time() - t0
             print(
                 f"  -> {ps_name:36s} ({full_name_local}) "
-                f"| TTF: {entry.get('ttf_kb', 0):5d} KB | WOFF2: {entry.get('woff2_kb', 0):5d} KB ({dt:.2f}s)"
+                f"| TTF: {ttf_kb:5d} KB ({dt:.2f}s)"
             )
             manifest.append(entry)
 
@@ -294,11 +280,6 @@ def main() -> None:
         default=Path("dist"),
         help="Base distribution directory (default: dist)",
     )
-    parser.add_argument(
-        "--ttf-only",
-        action="store_true",
-        help="Only export TTF files (skip WOFF2 compression)",
-    )
     args = parser.parse_args()
 
     region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
@@ -319,8 +300,6 @@ def main() -> None:
                 wdth_list=args.wdth,
                 wght_list=args.wght,
                 out_dir=static_out_dir,
-                export_ttf=True,
-                export_woff2=not args.ttf_only,
             )
             total += len(manifest)
 

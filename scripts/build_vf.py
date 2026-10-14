@@ -376,7 +376,6 @@ def build_variable_font(
     region: RegionConfig,
     style: StyleConfig,
     out_ttf: Path,
-    out_woff2: Path | None = None,
 ) -> TTFont:
     t0 = time.time()
     glyph_order = subset_font.getGlyphOrder()
@@ -689,18 +688,9 @@ def build_variable_font(
     vf.save(out_ttf)
     ttf_kb = out_ttf.stat().st_size // 1024
 
-    woff2_msg = ""
-    if out_woff2 is not None:
-        out_woff2.parent.mkdir(parents=True, exist_ok=True)
-        vf.flavor = "woff2"
-        vf.save(out_woff2)
-        vf.flavor = None
-        woff2_kb = out_woff2.stat().st_size // 1024
-        woff2_msg = f", {out_woff2} ({woff2_kb} KB)"
-
     print(
         f"[3/3] Built Variable Font ({total_glyphs} glyphs): "
-        f"{out_ttf} ({ttf_kb} KB){woff2_msg} in {time.time() - t1:.2f}s"
+        f"{out_ttf} ({ttf_kb} KB) in {time.time() - t1:.2f}s"
     )
     return vf
 
@@ -740,11 +730,6 @@ def main() -> None:
         action="store_true",
         help="Include all glyphs in the source subset OTF instead of filtering to standard regional charset",
     )
-    parser.add_argument(
-        "--ttf-only",
-        action="store_true",
-        help="Only export .ttf Variable Font (skip .woff2 compression)",
-    )
     args = parser.parse_args()
 
     region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
@@ -762,10 +747,9 @@ def main() -> None:
             _, family_ps, _ = style.family_names(region)
             var_dir = args.out_dir / region.key / "variable"
             out_ttf = var_dir / f"{family_ps}-VF.ttf"
-            out_woff2 = None if args.ttf_only else (var_dir / f"{family_ps}-VF.woff2")
 
             subset_font = prepare_working_font(src_path, region, full_cmap=args.full_cmap)
-            build_variable_font(subset_font, region, style, out_ttf, out_woff2)
+            build_variable_font(subset_font, region, style, out_ttf)
 
 
 if __name__ == "__main__":

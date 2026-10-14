@@ -89,10 +89,9 @@ def package_region(
         # 1. Variable Font ZIP
         var_dir = dist_dir / region.key / "variable"
         var_files: list[tuple[Path, str]] = [*doc_files]
-        for ext in ("ttf", "woff2"):
-            f_path = var_dir / f"{family_ps}-VF.{ext}"
-            if f_path.exists():
-                var_files.append((f_path, f_path.name))
+        f_path = var_dir / f"{family_ps}-VF.ttf"
+        if f_path.exists():
+            var_files.append((f_path, f_path.name))
         if len(var_files) > len(doc_files):
             stem = f"{family_ps}-Variable-{version_tag}"
             zip_path = release_dir / f"{stem}.zip"
@@ -113,11 +112,9 @@ def package_region(
         # 2. Static Font ZIP
         static_base = dist_dir / region.key / "static"
         static_files: list[tuple[Path, str]] = [*doc_files]
-        for sub in ("ttf", "woff2"):
-            sub_dir = static_base / sub
-            if sub_dir.exists():
-                for f_path in sorted(sub_dir.glob(f"{family_ps}*.*")):
-                    static_files.append((f_path, f"{sub}/{f_path.name}"))
+        if static_base.exists():
+            for f_path in sorted(static_base.glob(f"{family_ps}*.ttf")):
+                static_files.append((f_path, f_path.name))
         if len(static_files) > len(doc_files):
             stem = f"{family_ps}-Static-{version_tag}"
             zip_path = release_dir / f"{stem}.zip"
@@ -171,10 +168,10 @@ Adobe「源ノ角ゴシック（Source Han Sans）」および「源ノ明朝（
 ## Which file should I download? / どれをダウンロードすればいい？
 
 - **`*-Variable-*.zip`（バリアブルフォント版 / Variable Font）**
-  - Web（CSS `font-variation-settings` / `font-stretch`）や Figma・Illustrator・Photoshop 等で、太さ（`wght: 250–900`）と字幅（`wdth: 70–100`）をスライダーで無段階に調整したい方向け（`.ttf` / `.woff2` 同梱）。
-  - Best for web typography, Figma, Adobe CC, and apps supporting continuous `wght` (`250–900`) and `wdth` (`70–100`) axes.
+  - Figma・Illustrator・Photoshop 等で、太さ（`wght: 250–900`）と字幅（`wdth: 70–100`）をスライダーで無段階に調整したい方向け（`.ttf` 同梱）。
+  - Best for Figma, Adobe CC, and apps supporting continuous `wght` (`250–900`) and `wdth` (`70–100`) axes.
 - **`*-Static-*.zip`（スタティックフォント版 / Static Condensed Fonts）**
-  - 動画編集ソフト、プレゼンツール（PowerPoint / Keynote）、オフィスソフトなど、通常の固定フォントとして長体を使いたい方向け（5段階の字幅 × 4ウェイト＝各20書体、`.ttf` / `.woff2` 同梱）。
+  - 動画編集ソフト、プレゼンツール（PowerPoint / Keynote）、オフィスソフトなど、通常の固定フォントとして長体を使いたい方向け（5段階の字幅 × 4ウェイト＝各20書体、`.ttf` 同梱）。
   - Best for desktop apps, video editors, and office suites that expect separate static font families:
     - **Widths (`wdth`)**: {widths_desc}
     - **Weights (`wght`)**: {weights_desc}

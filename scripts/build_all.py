@@ -7,7 +7,6 @@ font families for GenSou Sans and GenSou Serif.
 Usage:
   python scripts/build_all.py --region jp --style all
   python scripts/build_all.py --region jp --package
-  python scripts/build_all.py --region jp --ttf-only
 """
 
 import argparse
@@ -76,11 +75,6 @@ def main() -> None:
         help="Include all glyphs in the source subset OTF instead of filtering to standard regional charset",
     )
     parser.add_argument(
-        "--ttf-only",
-        action="store_true",
-        help="Skip WOFF2 compression for faster local builds",
-    )
-    parser.add_argument(
         "--skip-static",
         action="store_true",
         help="Only build Variable Fonts and skip static instance export",
@@ -108,11 +102,10 @@ def main() -> None:
             _, family_ps, _ = style.family_names(region)
             var_dir = args.out_dir / region.key / "variable"
             out_ttf = var_dir / f"{family_ps}-VF.ttf"
-            out_woff2 = None if args.ttf_only else (var_dir / f"{family_ps}-VF.woff2")
 
             print(f"\n=== Building {family_ps} Variable Font ({region.code} / {style.label_en}) ===")
             subset_font = prepare_working_font(src_path, region, full_cmap=args.full_cmap)
-            vf_font = build_variable_font(subset_font, region, style, out_ttf, out_woff2)
+            vf_font = build_variable_font(subset_font, region, style, out_ttf)
 
             if not args.skip_static:
                 static_dir = args.out_dir / region.key / "static"
@@ -123,8 +116,6 @@ def main() -> None:
                     wdth_list=args.wdth,
                     wght_list=args.wght,
                     out_dir=static_dir,
-                    export_ttf=True,
-                    export_woff2=not args.ttf_only,
                     vf_font=vf_font,
                 )
 
