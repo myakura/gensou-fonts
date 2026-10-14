@@ -60,7 +60,7 @@ YS_SCAN = np.linspace(-40.0, 780.0, 18)[None, :]
 
 OPENING_YAKUMONO = set("〈《「『【〔〖〘〚〝（［｛｟“‘≪︵︷︹︻︽︿﹁﹃﹙﹛﹝")
 CLOSING_YAKUMONO = set("、。，．〉》」』】〕〗〙〛〞〟）］｝｠”’≫︶︸︺︼︾﹀﹂﹄﹚﹜﹞")
-CENTERED_YAKUMONO = set("・：；！？…‥―ー〜～")
+CENTERED_YAKUMONO = set("・：；！？")
 TABULAR_DIGITS = set("0123456789")
 
 
@@ -241,7 +241,7 @@ def classify_yakumono(ch: str, lsb: float, rsb: float) -> str | None:
     if ch in CENTERED_YAKUMONO:
         return "centered"
     cat = unicodedata.category(ch)
-    if cat.startswith("P") and (lsb > 220 or rsb > 220):
+    if cat.startswith("P") and (lsb + rsb > 420) and (lsb > 220 or rsb > 220):
         if cat == "Ps" or (lsb - rsb > 160):
             return "opening"
         if cat == "Pe" or (rsb - lsb > 160):
