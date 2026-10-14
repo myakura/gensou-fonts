@@ -31,8 +31,6 @@ from config import (
     REGIONS,
     STYLES,
     FONT_VERSION,
-    WIDTH_META,
-    WEIGHT_META,
     DEFAULT_STATIC_WIDTHS,
     DEFAULT_STATIC_WEIGHTS,
     RegionConfig,
@@ -145,67 +143,37 @@ def generate_release_notes(
     style: StyleConfig,
     assets: list[dict[str, str | int]],
 ) -> str:
-    family_en, family_ps, family_local = style.family_names(region)
-    release_tag = f"{style.key}-{version_tag}"
+    family_en, _, family_local = style.family_names(region)
+    src_file = style.source_filename(region)
+    n_widths = len(DEFAULT_STATIC_WIDTHS)
+    n_weights = len(DEFAULT_STATIC_WEIGHTS)
 
-    if style.key == "sans":
-        upstream_name_en = "Adobe Source Han Sans"
-        upstream_name_ja = "源ノ角ゴシック（Source Han Sans）"
-        style_desc_en = "sans-serif"
-        style_desc_ja = "ゴシック体"
-    else:
-        upstream_name_en = "Adobe Source Han Serif"
-        upstream_name_ja = "源ノ明朝（Source Han Serif）"
-        style_desc_en = "serif"
-        style_desc_ja = "明朝体"
-
-    widths_desc = ", ".join(
-        f"`{w}` ({WIDTH_META[w][0]} / {region.width_names_local.get(w, WIDTH_META[w][0])})"
-        for w in DEFAULT_STATIC_WIDTHS
-    )
-    weights_desc = ", ".join(
-        f"`{wt}` ({WEIGHT_META[wt][0]})" for wt in DEFAULT_STATIC_WEIGHTS
-    )
-
-    asset_rows = "\n".join(
-        f"| **`{a['filename']}`** | {a['family_local']}<br>(`{a['family_en']}`) | **{a['kind']}** | {a['size_mb']} |"
+    file_descriptions = {
+        "Variable": "Variable / バリアブルフォント (`wght: 250–900`, `wdth: 70–100`, `.ttf`)",
+        "Static": f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
+    }
+    file_lines = "\n".join(
+        f"- `{a['filename']}` ({a['size_mb']}) — {file_descriptions.get(str(a['kind']), str(a['kind']))}"
         for a in assets
     )
     checksum_lines = "\n".join(f"{a['sha256']}  {a['filename']}" for a in assets)
 
-    return f"""# {family_local} / {family_en} {version_tag} (`{release_tag}`)
+    return f"""# {family_local} / {family_en} {version_tag}
 
-Two-axis (`wght` × `wdth`) variable and condensed static (ExtraCondensed / Condensed / SemiCondensed / Narrow / SemiNarrow) Japanese {style_desc_en} font family derived from {upstream_name_en} ({upstream_name_ja}).
+See [README.md](../../blob/main/README.md) for font specifications and package details. / フォント仕様やパッケージ構成の詳細は [README.ja.md](../../blob/main/README.ja.md) を参照してください。
 
-Adobe「{upstream_name_ja}」をベースにした、2軸（`wght` × `wdth`）のバリアブルフォントと長体スタティックフォント（ExtraCondensed / Condensed / SemiCondensed / Narrow / SemiNarrow）の日本語{style_desc_ja}フォントファミリーです。
+## Changes / 変更点
 
----
+<!-- TODO: Summarize changes from git commit log -->
+- TBD
 
-## Which file should I download? / どれをダウンロードすればいい？
+## Files / ファイル
 
-- **`{family_ps}-Variable-{version_tag}.zip`（バリアブルフォント版 / Variable Font）**
-  - Figma・Illustrator・Photoshop 等で、太さ（`wght: 250–900`）と字幅（`wdth: 70–100`）をスライダーで無段階に調整したい方向け（`.ttf` 同梱）。
-  - Best for Figma, Adobe CC, and apps supporting continuous `wght` (`250–900`) and `wdth` (`70–100`) axes.
-- **`{family_ps}-Static-{version_tag}.zip`（スタティックフォント版 / Static Condensed Fonts）**
-  - 動画編集ソフト、プレゼンツール（PowerPoint / Keynote）、オフィスソフトなど、通常の固定フォントとして長体を使いたい方向け（5段階の字幅 × 4ウェイト＝20書体、`.ttf` 同梱）。
-  - Best for desktop apps, video editors, and office suites that expect separate static font families:
-    - **Widths (`wdth`)**: {widths_desc}
-    - **Weights (`wght`)**: {weights_desc}
+{file_lines}
 
-| File | Family | Type | Size |
-| :--- | :--- | :---: | :---: |
-{asset_rows}
+Base font: `{src_file}` (`{style.upstream_release_tag}`, v{style.upstream_version})
 
----
-
-## Upstream Source Font / ベースフォント仕様
-
-- **{family_local} (`{family_en}`)**:
-  Based on `{style.source_filename(region)}` — release `{style.upstream_release_tag}` (`v{style.upstream_version}`, {style.upstream_variant})
-
----
-
-## SHA-256 Checksums
+## SHA-256
 
 ```text
 {checksum_lines}
