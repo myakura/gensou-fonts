@@ -281,6 +281,7 @@ def configure_stat_and_names(
                 dict(value=75, name="Condensed"),
                 dict(value=80, name="SemiCondensed"),
                 dict(value=88, name="Narrow"),
+                dict(value=94, name="SemiNarrow"),
                 dict(value=100, name="Normal", flags=0x2),
             ],
         ),
@@ -587,9 +588,11 @@ def build_variable_font(
     family_en, family_ps, _ = style.family_names(region)
     named_widths = [
         (100.0, "", ""),
+        (94.0, "SemiNarrow ", "SemiNarrow"),
         (88.0, "Narrow ", "Narrow"),
         (80.0, "SemiCondensed ", "SemiCond"),
         (75.0, "Condensed ", "Cond"),
+        (70.0, "ExtraCondensed ", "ExtraCond"),
     ]
     named_weights = [
         (300.0, "Light", "Light"),

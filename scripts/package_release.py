@@ -162,7 +162,7 @@ def generate_release_notes(
 
     return f"""# ゲンソウフォント / GenSou Font {version_tag}
 
-Two-axis (`wght` × `wdth`) variable and condensed static Japanese font families derived from Adobe Source Han Sans (源ノ角ゴシック) and Source Han Serif (源ノ明朝).
+Two-axis (`wght` × `wdth`) variable and condensed static (ExtraCondensed / Condensed / SemiCondensed / Narrow / SemiNarrow) Japanese font families derived from Adobe Source Han Sans (源ノ角ゴシック) and Source Han Serif (源ノ明朝).
 
 Adobe「源ノ角ゴシック（Source Han Sans）」および「源ノ明朝（Source Han Serif）」をベースにした、2軸（`wght` × `wdth`）のバリアブルフォントと長体スタティックフォント（ExtraCondensed / Condensed / SemiCondensed / Narrow / SemiNarrow）の日本語フォントファミリーです。
 

@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """
-Export non-variable (static) Condensed / SemiCondensed / Narrow font families
-from GenSou Sans / GenSou Serif Variable Fonts (`GenSou{Sans,Serif}{REGION}-VF.ttf`).
+Export non-variable (static) ExtraCondensed / Condensed / SemiCondensed / Narrow / SemiNarrow
+font families from GenSou Sans / GenSou Serif Variable Fonts (`GenSou{Sans,Serif}{REGION}-VF.ttf`).
 
-Default presets are calibrated against Corporate Logo (ver3), Meiryo UI, and Yu Gothic UI:
+Default width (`wdth`) presets:
+- wdth=70 (ExtraCondensed): Lower bound of the width axis for ultra-tight headlines and labels
 - wdth=75 (Condensed): Matches Katakana condensed ratio & advance width (~74.5-78%)
 - wdth=80 (SemiCondensed): Matches Corporate Logo & Yu Gothic UI Hiragana ratio (~80-82.5%)
 - wdth=88 (Narrow): Matches Meiryo UI Hiragana proportion (~88-90%)
+- wdth=94 (SemiNarrow): Matches Corporate Logo Kanji width (~94.5%) and subtle 6% editorial condensation
+
+Default weight (`wght`) presets:
+- wght=400 (Regular), 500 (Medium), 700 (Bold), 900 (Black)
 
 Usage:
   python scripts/export_static.py --region jp --style all
-  python scripts/export_static.py --region jp --wdth 75 80 88 --wght 400 500 700 900
+  python scripts/export_static.py --region jp --wdth 70 75 80 88 94 --wght 400 500 700 900
 """
 
 import argparse
@@ -44,7 +49,7 @@ def get_width_info(region: RegionConfig, wdth: int) -> tuple[str, str, str, int]
             os2_w = 2
         elif wdth <= 78:
             os2_w = 3
-        elif wdth <= 92:
+        elif wdth <= 95:
             os2_w = 4
         else:
             os2_w = 5
@@ -251,7 +256,7 @@ def main() -> None:
         type=int,
         nargs="+",
         default=DEFAULT_STATIC_WIDTHS,
-        help="Width (wdth) values to export (70..100). Default: 75 80 88",
+        help="Width (wdth) values to export (70..100). Default: 70 75 80 88 94",
     )
     parser.add_argument(
         "--wght",

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Build both Variable Fonts (`wght` x `wdth`) and Static Condensed/SemiCondensed/Narrow
+Build both Variable Fonts (`wght` x `wdth`) and Static condensed
+(ExtraCondensed / Condensed / SemiCondensed / Narrow / SemiNarrow)
 font families for GenSou Sans and GenSou Serif.
 
 Usage:
@@ -60,7 +61,7 @@ def main() -> None:
         type=int,
         nargs="+",
         default=DEFAULT_STATIC_WIDTHS,
-        help="Static width (wdth) presets to export (default: 75 80 88)",
+        help="Static width (wdth) presets to export (default: 70 75 80 88 94)",
     )
     parser.add_argument(
         "--wght",

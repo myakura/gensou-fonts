@@ -94,6 +94,7 @@ REGIONS: dict[str, RegionConfig] = {
             75: "コンデンス",
             80: "セミコンデンス",
             88: "ナロー",
+            94: "セミナロー",
             100: "標準",
         },
     ),
@@ -112,7 +113,8 @@ REGIONS: dict[str, RegionConfig] = {
             70: "特窄",
             75: "窄体",
             80: "半窄",
-            88: "微窄",
+            88: "窄",
+            94: "微窄",
             100: "标准",
         },
     ),
@@ -131,7 +133,8 @@ REGIONS: dict[str, RegionConfig] = {
             70: "特窄",
             75: "窄體",
             80: "半窄",
-            88: "微窄",
+            88: "窄",
+            94: "微窄",
             100: "標準",
         },
     ),
@@ -150,7 +153,8 @@ REGIONS: dict[str, RegionConfig] = {
             70: "特窄",
             75: "窄體",
             80: "半窄",
-            88: "微窄",
+            88: "窄",
+            94: "微窄",
             100: "標準",
         },
     ),
@@ -170,6 +174,7 @@ REGIONS: dict[str, RegionConfig] = {
             75: "Condensed",
             80: "SemiCondensed",
             88: "Narrow",
+            94: "SemiNarrow",
             100: "Normal",
         },
     ),
@@ -222,6 +227,7 @@ WIDTH_META: dict[int, WidthInfo] = {
     85: ("SemiCondensed85", "SemiCond85", 4),
     88: ("Narrow", "Narrow", 4),
     90: ("Narrow90", "Narrow90", 4),
+    94: ("SemiNarrow", "SemiNarrow", 4),
     95: ("SlightlyNarrow", "SlightNarrow", 5),
     100: ("Normal", "Normal", 5),
 }
@@ -240,5 +246,5 @@ WEIGHT_META: dict[int, WeightInfo] = {
     900: ("Black", "Black", 900, False),
 }
 
-DEFAULT_STATIC_WIDTHS = [75, 80, 88]
+DEFAULT_STATIC_WIDTHS = [70, 75, 80, 88, 94]
 DEFAULT_STATIC_WEIGHTS = [400, 500, 700, 900]
