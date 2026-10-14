@@ -600,11 +600,14 @@ def build_variable_font(
         maxp.maxComponentDepth = 0
         base_f["maxp"] = maxp
 
-        for g in glyf_tbl.glyphs.values():
-            if g.numberOfContours > 0 and len(g.flags) > 0:
-                g.flags[0] |= 0x40  # OVERLAP_SIMPLE
-            g.recalcBounds(glyf_tbl)
-        base_f["hmtx"].metrics = hmtx_per_master[k]
+        hmetrics = hmtx_per_master[k]
+        for gname, g in glyf_tbl.glyphs.items():
+            if g.numberOfContours > 0:
+                if len(g.flags) > 0:
+                    g.flags[0] |= 0x40  # OVERLAP_SIMPLE
+                g.recalcBounds(glyf_tbl)
+                hmetrics[gname] = (hmetrics[gname][0], g.xMin)
+        base_f["hmtx"].metrics = hmetrics
 
         if "OS/2" in base_f:
             _, d = k
