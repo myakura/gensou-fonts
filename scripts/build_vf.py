@@ -380,7 +380,7 @@ def build_variable_font(
     style: StyleConfig,
     out_ttf: Path,
     out_woff2: Path | None = None,
-) -> None:
+) -> TTFont:
     t0 = time.time()
     glyph_order = subset_font.getGlyphOrder()
 
@@ -694,6 +694,7 @@ def build_variable_font(
         out_woff2.parent.mkdir(parents=True, exist_ok=True)
         vf.flavor = "woff2"
         vf.save(out_woff2)
+        vf.flavor = None
         woff2_kb = out_woff2.stat().st_size // 1024
         woff2_msg = f", {out_woff2} ({woff2_kb} KB)"
 
@@ -701,6 +702,7 @@ def build_variable_font(
         f"[3/3] Built Variable Font ({total_glyphs} glyphs): "
         f"{out_ttf} ({ttf_kb} KB){woff2_msg} in {time.time() - t1:.2f}s"
     )
+    return vf
 
 
 def main() -> None:

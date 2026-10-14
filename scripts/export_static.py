@@ -183,14 +183,17 @@ def export_instances(
     out_dir: Path,
     export_ttf: bool = True,
     export_woff2: bool = True,
+    vf_font: TTFont | None = None,
 ) -> list[ManifestEntry]:
-    if not vf_path.exists():
-        raise FileNotFoundError(
-            f"Variable font not found: {vf_path}. Run `python scripts/build_vf.py --region {region.key}` first."
-        )
-
-    print(f"\nLoading variable font: {vf_path} ...")
-    vf = TTFont(vf_path)
+    if vf_font is not None:
+        vf = vf_font
+    else:
+        if not vf_path.exists():
+            raise FileNotFoundError(
+                f"Variable font not found: {vf_path}. Run `python scripts/build_vf.py --region {region.key}` first."
+            )
+        print(f"\nLoading variable font: {vf_path} ...")
+        vf = TTFont(vf_path)
     ttf_dir = out_dir / "ttf"
     woff2_dir = out_dir / "woff2"
     if export_ttf:

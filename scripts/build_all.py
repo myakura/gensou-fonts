@@ -112,7 +112,7 @@ def main() -> None:
 
             print(f"\n=== Building {family_ps} Variable Font ({region.code} / {style.label_en}) ===")
             subset_font = prepare_working_font(src_path, region, full_cmap=args.full_cmap)
-            build_variable_font(subset_font, region, style, out_ttf, out_woff2)
+            vf_font = build_variable_font(subset_font, region, style, out_ttf, out_woff2)
 
             if not args.skip_static:
                 static_dir = args.out_dir / region.key / "static"
@@ -125,6 +125,7 @@ def main() -> None:
                     out_dir=static_dir,
                     export_ttf=True,
                     export_woff2=not args.ttf_only,
+                    vf_font=vf_font,
                 )
 
         if args.package:
