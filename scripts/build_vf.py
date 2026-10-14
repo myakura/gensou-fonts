@@ -405,7 +405,11 @@ def build_variable_font(
         adv_w = adv_by_w[400.0]
         ch_glyph = gname_to_char.get(gname, "")
         cp_glyph = ord(ch_glyph) if ch_glyph else 0
-        is_halfwidth_cjk = (0xFF61 <= cp_glyph <= 0xFF9F) or (0xFFE8 <= cp_glyph <= 0xFFEE)
+        is_halfwidth_cjk = (
+            cp_glyph == 0x2002
+            or (0xFF61 <= cp_glyph <= 0xFF9F)
+            or (0xFFE8 <= cp_glyph <= 0xFFEE)
+        )
         is_zero_adv = adv_w == 0
         is_proportional = (
             (adv_250 != adv_900 or adv_w < 900)
