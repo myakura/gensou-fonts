@@ -323,7 +323,7 @@ def configure_stat_and_names(
             ],
         ),
     ]
-    buildStatTable(vf, stat_axes)
+    buildStatTable(vf, stat_axes, macNames=False)
 
     if "head" in vf:
         vf["head"].fontRevision = float(FONT_VERSION)
@@ -373,34 +373,6 @@ def configure_stat_and_names(
     )
     name_tbl.setName("https://openfontlicense.org", 14, 3, 1, en_lang)
     name_tbl.setName(family_ps, 25, 3, 1, en_lang)
-
-    if "fvar" in vf:
-        width_ps_map = {
-            100.0: "",
-            94.0: "SemiNarrow",
-            88.0: "Narrow",
-            80.0: "SemiCond",
-            75.0: "Cond",
-            70.0: "ExtraCond",
-        }
-        weight_ps_map = {
-            250.0: "ExtraLight",
-            300.0: "Light",
-            400.0: "Regular",
-            500.0: "Medium",
-            600.0: "SemiBold",
-            700.0: "Bold",
-            900.0: "Black",
-        }
-        for inst in vf["fvar"].instances:
-            w_val = inst.coordinates.get("wght", 400.0)
-            d_val = inst.coordinates.get("wdth", 100.0)
-            d_ps = width_ps_map.get(d_val, f"W{int(round(d_val))}")
-            w_ps = weight_ps_map.get(w_val, f"W{int(round(w_val))}")
-            inst_ps_name = f"{family_ps}{d_ps}-{w_ps}"
-            inst.postscriptNameID = name_tbl.addName(
-                inst_ps_name, platforms=((3, 1, en_lang),)
-            )
 
 
 def build_variable_font(
