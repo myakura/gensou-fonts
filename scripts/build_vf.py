@@ -57,8 +57,8 @@ type MasterKey = tuple[float, float]
 
 YS_SCAN = np.linspace(-40.0, 780.0, 18)[None, :]
 
-OPENING_YAKUMONO = set("〈《「『【〔〖〘〚〝（［｛｟“‘≪﹙﹛﹝")
-CLOSING_YAKUMONO = set("、。，．〉》」』】〕〗〙〛〞〟）］｝｠”’≫﹚﹜﹞")
+OPENING_YAKUMONO = set("〈《「『【〔〖〘〚〝（［｛｟“‘")
+CLOSING_YAKUMONO = set("、。，．〉》」』】〕〗〙〛〞〟）］｝｠”’")
 CENTERED_YAKUMONO = set("・：；！？‧")
 TABULAR_DIGITS = set("0123456789")
 
@@ -215,7 +215,7 @@ def classify_yakumono(ch: str, lsb: float, rsb: float) -> str | None:
     if not ch:
         return None
     cp = ord(ch)
-    if (0xFE10 <= cp <= 0xFE1F) or (0xFE30 <= cp <= 0xFE4F):
+    if (0xFE10 <= cp <= 0xFE1F) or (0xFE30 <= cp <= 0xFE6B):
         return None
     if ch in OPENING_YAKUMONO:
         return "opening"
@@ -225,9 +225,9 @@ def classify_yakumono(ch: str, lsb: float, rsb: float) -> str | None:
         return "centered"
     cat = unicodedata.category(ch)
     if cat.startswith("P") and (lsb + rsb > 420) and (lsb > 220 or rsb > 220):
-        if cat == "Ps" or (lsb - rsb > 160):
+        if lsb - rsb > 160:
             return "opening"
-        if cat == "Pe" or (rsb - lsb > 160):
+        if rsb - lsb > 160:
             return "closing"
     return None
 
