@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""
+Export non-variable (static) Condensed / SemiCondensed / Narrow font families
+from GenSou Sans / GenSou Serif Variable Fonts (`GenSou{Sans,Serif}{REGION}-VF.ttf`).
+
+Default presets are calibrated against Corporate Logo (ver3), Meiryo UI, and Yu Gothic UI:
+- wdth=75 (Condensed): Matches Katakana condensed ratio & advance width (~74.5-78%)
+- wdth=80 (SemiCondensed): Matches Corporate Logo & Yu Gothic UI Hiragana ratio (~80-82.5%)
+- wdth=88 (Narrow): Matches Meiryo UI Hiragana proportion (~88-90%)
+
+Usage:
+  python scripts/export_static.py --region jp --style all
+  python scripts/export_static.py --region jp --wdth 75 80 88 --wght 400 500 700 900
+"""
+
+import argparse
+from pathlib import Path
+import sys
+import time
+from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont, OverlapMode
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from config import (
+    REGIONS,
+    STYLES,
+    FONT_VERSION,
+    WIDTH_META,
+    WEIGHT_META,
+    DEFAULT_STATIC_WIDTHS,
+    DEFAULT_STATIC_WEIGHTS,
+    RegionConfig,
+    StyleConfig,
+)
+
+type ManifestEntry = dict[str, str | int]
+
+
+def get_width_info(region: RegionConfig, wdth: int) -> tuple[str, str, str, int]:
+    if wdth in WIDTH_META:
+        w_en, w_short, os2_w = WIDTH_META[wdth]
+    else:
+        if wdth <= 72:
+            os2_w = 2
+        elif wdth <= 78:
+            os2_w = 3
+        elif wdth <= 92:
+            os2_w = 4
+        else:
+            os2_w = 5
+        w_en, w_short = f"Wdth{wdth}", f"W{wdth}"
+    w_local = region.width_names_local.get(wdth, w_en)
+    return w_en, w_short, w_local, os2_w
+
+
+def get_weight_info(wght: int) -> tuple[str, str, int, bool]:
+    if wght in WEIGHT_META:
+        return WEIGHT_META[wght]
+    return (f"W{wght}", f"W{wght}", wght, wght == 700)
+
+
+def update_static_metadata(
+    font: TTFont,
+    region: RegionConfig,
+    style: StyleConfig,
+    wdth: int,
+    wght: int,
+) -> tuple[str, str, str]:
+    base_family_en, base_family_ps, base_family_local = style.family_names(region)
+    w_name, w_short, w_local, us_width = get_width_info(region, wdth)
+    wt_name, wt_short, us_weight, _ = get_weight_info(wght)
+
+    typo_family_en = f"{base_family_en} {w_name}"
+    typo_family_local = f"{base_family_local} {w_local}"
+    typo_subfamily = wt_name
+
+    if wt_name in ("Regular", "Bold"):
+        legacy_family_en = typo_family_en
+        legacy_family_local = typo_family_local
+        legacy_subfamily = wt_name
+    else:
+        legacy_family_en = f"{typo_family_en} {wt_name}"
+        legacy_family_local = f"{typo_family_local} {wt_name}"
+        legacy_subfamily = "Regular"
+
+    full_name_en = f"{typo_family_en} {wt_name}"
+    full_name_local = f"{typo_family_local} {wt_name}"
+    ps_name = f"{base_family_ps}{w_short}-{wt_short}"
+    unique_id = f"{FONT_VERSION};{ps_name}"
+
+    if "OS/2" in font:
+        os2 = font["OS/2"]
+        os2.usWeightClass = int(us_weight)
+        os2.usWidthClass = int(us_width)
+        os2.fsSelection &= ~((1 << 5) | (1 << 6))
+        if legacy_subfamily == "Bold":
+            os2.fsSelection |= 1 << 5
+        else:
+            os2.fsSelection |= 1 << 6
+
+    if "head" in font:
+        if legacy_subfamily == "Bold":
+            font["head"].macStyle |= 1 << 0
+        else:
+            font["head"].macStyle &= ~(1 << 0)
+
+    name_tbl = font["name"]
+    name_tbl.names = [
+        r for r in name_tbl.names if r.nameID >= 256 and "Source" not in r.toUnicode()
+    ]
+    en_lang = 0x0409
+    local_lang = region.lang_id
+
+    copyright_str = (
+        f"© {style.copyright_years} Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. "
+        f"© 2026 矢倉 眞隆 (Masataka Yakura) (ゲンソウフォント / GenSou Font: {base_family_local} / {base_family_en}), "
+        f"licensed under the SIL Open Font License 1.1."
+    )
+    version_str = (
+        f"Version {FONT_VERSION}; based on {style.source_prefix}{region.code}-VF "
+        f"{style.upstream_version} ({style.upstream_release_tag})"
+    )
+    en_records = {
+        0: copyright_str,
+        1: legacy_family_en,
+        2: legacy_subfamily,
+        3: unique_id,
+        4: full_name_en,
+        5: version_str,
+        6: ps_name,
+        13: "This Font Software is licensed under the SIL Open Font License, Version 1.1.",
+        14: "https://openfontlicense.org",
+        16: typo_family_en,
+        17: typo_subfamily,
+    }
+    for name_id, val in en_records.items():
+        name_tbl.setName(val, name_id, 3, 1, en_lang)
+
+    local_records = {
+        1: legacy_family_local,
+        2: legacy_subfamily,
+        4: full_name_local,
+        16: typo_family_local,
+        17: typo_subfamily,
+    }
+    for name_id, val in local_records.items():
+        name_tbl.setName(val, name_id, 3, 1, local_lang)
+
+    return ps_name, full_name_en, full_name_local
+
+
+def export_instances(
+    vf_path: Path,
+    region: RegionConfig,
+    style: StyleConfig,
+    wdth_list: list[int],
+    wght_list: list[int],
+    out_dir: Path,
+    export_ttf: bool = True,
+    export_woff2: bool = True,
+) -> list[ManifestEntry]:
+    if not vf_path.exists():
+        raise FileNotFoundError(
+            f"Variable font not found: {vf_path}. Run `python scripts/build_vf.py --region {region.key}` first."
+        )
+
+    print(f"\nLoading variable font: {vf_path} ...")
+    vf = TTFont(vf_path)
+    ttf_dir = out_dir / "ttf"
+    woff2_dir = out_dir / "woff2"
+    if export_ttf:
+        ttf_dir.mkdir(parents=True, exist_ok=True)
+    if export_woff2:
+        woff2_dir.mkdir(parents=True, exist_ok=True)
+
+    manifest: list[ManifestEntry] = []
+    for wdth in wdth_list:
+        for wght in wght_list:
+            t0 = time.time()
+            static_font = instantiateVariableFont(
+                vf,
+                {"wdth": float(wdth), "wght": float(wght)},
+                inplace=False,
+                overlap=OverlapMode.KEEP_AND_SET_FLAGS,
+            )
+            if "STAT" in static_font:
+                del static_font["STAT"]
+
+            ps_name, full_name_en, full_name_local = update_static_metadata(
+                static_font,
+                region,
+                style,
+                wdth,
+                wght,
+            )
+
+            entry: ManifestEntry = {
+                "region": region.key,
+                "style": style.key,
+                "ps_name": ps_name,
+                "full_name_en": full_name_en,
+                "full_name_local": full_name_local,
+                "wdth": wdth,
+                "wght": wght,
+            }
+
+            if export_ttf:
+                ttf_path = ttf_dir / f"{ps_name}.ttf"
+                static_font.flavor = None
+                static_font.save(ttf_path)
+                entry["ttf_path"] = str(ttf_path)
+                entry["ttf_kb"] = ttf_path.stat().st_size // 1024
+
+            if export_woff2:
+                woff2_path = woff2_dir / f"{ps_name}.woff2"
+                static_font.flavor = "woff2"
+                static_font.save(woff2_path)
+                entry["woff2_path"] = str(woff2_path)
+                entry["woff2_kb"] = woff2_path.stat().st_size // 1024
+
+            dt = time.time() - t0
+            print(
+                f"  -> {ps_name:36s} ({full_name_local}) "
+                f"| TTF: {entry.get('ttf_kb', 0):5d} KB | WOFF2: {entry.get('woff2_kb', 0):5d} KB ({dt:.2f}s)"
+            )
+            manifest.append(entry)
+
+    return manifest
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Export static condensed font families from GenSou Variable Fonts.",
+        suggest_on_error=True,
+    )
+    parser.add_argument(
+        "--region",
+        nargs="+",
+        choices=[*REGIONS.keys(), "all"],
+        default=["jp"],
+        help="Target region(s) to export (default: jp)",
+    )
+    parser.add_argument(
+        "--style",
+        choices=[*STYLES.keys(), "all"],
+        default="all",
+        help="Target style(s) to export: sans, serif, or all (default: all)",
+    )
+    parser.add_argument(
+        "--wdth",
+        type=int,
+        nargs="+",
+        default=DEFAULT_STATIC_WIDTHS,
+        help="Width (wdth) values to export (70..100). Default: 75 80 88",
+    )
+    parser.add_argument(
+        "--wght",
+        type=int,
+        nargs="+",
+        default=DEFAULT_STATIC_WEIGHTS,
+        help="Weight (wght) values to export (250..900). Default: 400 500 700 900",
+    )
+    parser.add_argument(
+        "--dist-dir",
+        type=Path,
+        default=Path("dist"),
+        help="Base distribution directory (default: dist)",
+    )
+    parser.add_argument(
+        "--ttf-only",
+        action="store_true",
+        help="Only export TTF files (skip WOFF2 compression)",
+    )
+    args = parser.parse_args()
+
+    region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
+    style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]
+
+    total = 0
+    for r_key in region_keys:
+        region = REGIONS[r_key]
+        for s_key in style_keys:
+            style = STYLES[s_key]
+            _, family_ps, _ = style.family_names(region)
+            vf_path = args.dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+            static_out_dir = args.dist_dir / region.key / "static"
+            manifest = export_instances(
+                vf_path=vf_path,
+                region=region,
+                style=style,
+                wdth_list=args.wdth,
+                wght_list=args.wght,
+                out_dir=static_out_dir,
+                export_ttf=True,
+                export_woff2=not args.ttf_only,
+            )
+            total += len(manifest)
+
+    print(f"\nDone! Exported {total} static font instances.")
+
+
+if __name__ == "__main__":
+    main()

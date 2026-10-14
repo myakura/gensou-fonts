@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""
+Configuration and multi-region / multi-style metadata for GenSou Font.
+Supports JP, SC, TC, HK, and KR subsets of Adobe Source Han Sans & Source Han Serif.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+type WidthInfo = tuple[str, str, int]
+type WeightInfo = tuple[str, str, int, bool]
+
+
+@dataclass(frozen=True, slots=True)
+class RegionConfig:
+    key: str
+    code: str
+    lang_id: int
+    legacy_encoding: str
+    sans_name_local: str
+    sans_name_en: str
+    sans_name_ps: str
+    serif_name_local: str
+    serif_name_en: str
+    serif_name_ps: str
+    width_names_local: dict[int, str]
+
+
+@dataclass(frozen=True, slots=True)
+class StyleConfig:
+    key: str
+    label_en: str
+    source_prefix: str
+    source_repo: str
+    upstream_release_tag: str
+    upstream_version: str
+    upstream_variant: str
+    sha256_by_region: dict[str, str]
+    copyright_years: str
+    stem_250: float
+    stem_900: float
+    alpha_prop_base: float
+
+    @property
+    def gamma_skel(self) -> float:
+        """Virtual centerline extrapolation factor: T_250 / (T_900 - T_250)."""
+        return self.stem_250 / (self.stem_900 - self.stem_250)
+
+    def source_filename(self, region: RegionConfig) -> str:
+        return f"{self.source_prefix}{region.code}-VF.otf"
+
+    def source_path(self, sources_dir: Path, region: RegionConfig) -> Path:
+        return sources_dir / region.key / self.source_filename(region)
+
+    def source_url(self, region: RegionConfig) -> str:
+        fname = self.source_filename(region)
+        return (
+            f"https://github.com/adobe-fonts/{self.source_repo}"
+            f"/raw/{self.upstream_release_tag}/Variable/OTF/Subset/{fname}"
+        )
+
+    def expected_sha256(self, region: RegionConfig) -> str | None:
+        return self.sha256_by_region.get(region.key)
+
+    def family_names(self, region: RegionConfig) -> tuple[str, str, str]:
+        """Return (family_en, family_ps, family_local)."""
+        if self.key == "sans":
+            return (
+                region.sans_name_en,
+                region.sans_name_ps,
+                region.sans_name_local,
+            )
+        return (
+            region.serif_name_en,
+            region.serif_name_ps,
+            region.serif_name_local,
+        )
+
+
+REGIONS: dict[str, RegionConfig] = {
+    "jp": RegionConfig(
+        key="jp",
+        code="JP",
+        lang_id=0x0411,  # Japanese
+        legacy_encoding="cp932",
+        sans_name_local="ゲンソウゴシック JP",
+        sans_name_en="GenSou Sans JP",
+        sans_name_ps="GenSouSansJP",
+        serif_name_local="ゲンソウ明朝 JP",
+        serif_name_en="GenSou Serif JP",
+        serif_name_ps="GenSouSerifJP",
+        width_names_local={
+            70: "エクストラコンデンス",
+            75: "コンデンス",
+            80: "セミコンデンス",
+            88: "ナロー",
+            100: "標準",
+        },
+    ),
+    "sc": RegionConfig(
+        key="sc",
+        code="SC",
+        lang_id=0x0804,  # Simplified Chinese (PRC)
+        legacy_encoding="gb18030",
+        sans_name_local="ゲンソウゴシック SC",
+        sans_name_en="GenSou Sans SC",
+        sans_name_ps="GenSouSansSC",
+        serif_name_local="ゲンソウ明朝 SC",
+        serif_name_en="GenSou Serif SC",
+        serif_name_ps="GenSouSerifSC",
+        width_names_local={
+            70: "特窄",
+            75: "窄体",
+            80: "半窄",
+            88: "微窄",
+            100: "标准",
+        },
+    ),
+    "tc": RegionConfig(
+        key="tc",
+        code="TC",
+        lang_id=0x0404,  # Traditional Chinese (Taiwan)
+        legacy_encoding="big5hkscs",
+        sans_name_local="ゲンソウゴシック TC",
+        sans_name_en="GenSou Sans TC",
+        sans_name_ps="GenSouSansTC",
+        serif_name_local="ゲンソウ明朝 TC",
+        serif_name_en="GenSou Serif TC",
+        serif_name_ps="GenSouSerifTC",
+        width_names_local={
+            70: "特窄",
+            75: "窄體",
+            80: "半窄",
+            88: "微窄",
+            100: "標準",
+        },
+    ),
+    "hk": RegionConfig(
+        key="hk",
+        code="HK",
+        lang_id=0x0C04,  # Traditional Chinese (Hong Kong)
+        legacy_encoding="big5hkscs",
+        sans_name_local="ゲンソウゴシック HK",
+        sans_name_en="GenSou Sans HK",
+        sans_name_ps="GenSouSansHK",
+        serif_name_local="ゲンソウ明朝 HK",
+        serif_name_en="GenSou Serif HK",
+        serif_name_ps="GenSouSerifHK",
+        width_names_local={
+            70: "特窄",
+            75: "窄體",
+            80: "半窄",
+            88: "微窄",
+            100: "標準",
+        },
+    ),
+    "kr": RegionConfig(
+        key="kr",
+        code="KR",
+        lang_id=0x0412,  # Korean
+        legacy_encoding="cp949",
+        sans_name_local="ゲンソウゴシック KR",
+        sans_name_en="GenSou Sans KR",
+        sans_name_ps="GenSouSansKR",
+        serif_name_local="ゲンソウ明朝 KR",
+        serif_name_en="GenSou Serif KR",
+        serif_name_ps="GenSouSerifKR",
+        width_names_local={
+            70: "ExtraCondensed",
+            75: "Condensed",
+            80: "SemiCondensed",
+            88: "Narrow",
+            100: "Normal",
+        },
+    ),
+}
+
+STYLES: dict[str, StyleConfig] = {
+    "sans": StyleConfig(
+        key="sans",
+        label_en="Sans",
+        source_prefix="SourceHanSans",
+        source_repo="source-han-sans",
+        upstream_release_tag="2.005R",
+        upstream_version="2.005",
+        upstream_variant="Variable OTF Subset (CFF2)",
+        sha256_by_region={
+            "jp": "5dbeb03f613a12fa8498bf91df1eb9c13c731f587c637295d2eca9a4c6166deb",
+        },
+        copyright_years="2014-2025",
+        stem_250=29.0,
+        stem_900=150.0,
+        alpha_prop_base=0.86,
+    ),
+    "serif": StyleConfig(
+        key="serif",
+        label_en="Serif",
+        source_prefix="SourceHanSerif",
+        source_repo="source-han-serif",
+        upstream_release_tag="2.003R",
+        upstream_version="2.003",
+        upstream_variant="Variable OTF Subset (CFF2)",
+        sha256_by_region={
+            "jp": "d3166f21403628366adc1c7eeb11ec788217e3384bfaebb48e3a53f798ac3704",
+        },
+        copyright_years="2017-2024",
+        stem_250=44.5,
+        stem_900=142.0,
+        alpha_prop_base=0.88,
+    ),
+}
+
+FONT_VERSION = "0.100"
+
+# Width metadata: wdth -> (en_full, ps_short, os2_usWidthClass)
+WIDTH_META: dict[int, WidthInfo] = {
+    70: ("ExtraCondensed", "ExtraCond", 2),
+    75: ("Condensed", "Cond", 3),
+    78: ("Condensed78", "Cond78", 3),
+    80: ("SemiCondensed", "SemiCond", 4),
+    82: ("SemiCondensed82", "SemiCond82", 4),
+    85: ("SemiCondensed85", "SemiCond85", 4),
+    88: ("Narrow", "Narrow", 4),
+    90: ("Narrow90", "Narrow90", 4),
+    95: ("SlightlyNarrow", "SlightNarrow", 5),
+    100: ("Normal", "Normal", 5),
+}
+
+# Weight metadata: wght -> (en_name, ps_short, os2_usWeightClass, is_bold_ribbi)
+WEIGHT_META: dict[int, WeightInfo] = {
+    250: ("ExtraLight", "ExtraLight", 250, False),
+    300: ("Light", "Light", 300, False),
+    350: ("DemiLight", "DemiLight", 350, False),
+    400: ("Regular", "Regular", 400, False),
+    500: ("Medium", "Medium", 500, False),
+    600: ("SemiBold", "SemiBold", 600, False),
+    700: ("Bold", "Bold", 700, True),
+    800: ("ExtraBold", "ExtraBold", 800, False),
+    850: ("Heavy", "Heavy", 850, False),
+    900: ("Black", "Black", 900, False),
+}
+
+DEFAULT_STATIC_WIDTHS = [75, 80, 88]
+DEFAULT_STATIC_WEIGHTS = [400, 500, 700, 900]
