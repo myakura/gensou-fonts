@@ -16,7 +16,6 @@ class RegionConfig:
     key: str
     code: str
     lang_id: int
-    legacy_encoding: str
     sans_name_local: str
     sans_name_en: str
     sans_name_ps: str
@@ -82,7 +81,6 @@ REGIONS: dict[str, RegionConfig] = {
         key="jp",
         code="JP",
         lang_id=0x0411,  # Japanese
-        legacy_encoding="cp932",
         sans_name_local="ゲンソウゴシック JP",
         sans_name_en="GenSou Sans JP",
         sans_name_ps="GenSouSansJP",
@@ -102,7 +100,6 @@ REGIONS: dict[str, RegionConfig] = {
         key="sc",
         code="SC",
         lang_id=0x0804,  # Simplified Chinese (PRC)
-        legacy_encoding="gb18030",
         sans_name_local="ゲンソウゴシック SC",
         sans_name_en="GenSou Sans SC",
         sans_name_ps="GenSouSansSC",
@@ -122,7 +119,6 @@ REGIONS: dict[str, RegionConfig] = {
         key="tc",
         code="TC",
         lang_id=0x0404,  # Traditional Chinese (Taiwan)
-        legacy_encoding="big5hkscs",
         sans_name_local="ゲンソウゴシック TC",
         sans_name_en="GenSou Sans TC",
         sans_name_ps="GenSouSansTC",
@@ -142,7 +138,6 @@ REGIONS: dict[str, RegionConfig] = {
         key="hk",
         code="HK",
         lang_id=0x0C04,  # Traditional Chinese (Hong Kong)
-        legacy_encoding="big5hkscs",
         sans_name_local="ゲンソウゴシック HK",
         sans_name_en="GenSou Sans HK",
         sans_name_ps="GenSouSansHK",
@@ -162,7 +157,6 @@ REGIONS: dict[str, RegionConfig] = {
         key="kr",
         code="KR",
         lang_id=0x0412,  # Korean
-        legacy_encoding="cp949",
         sans_name_local="ゲンソウゴシック KR",
         sans_name_en="GenSou Sans KR",
         sans_name_ps="GenSouSansKR",

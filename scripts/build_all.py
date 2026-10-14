@@ -70,11 +70,6 @@ def main() -> None:
         help="Static weight (wght) presets to export (default: 400 500 700 900)",
     )
     parser.add_argument(
-        "--full-cmap",
-        action="store_true",
-        help="Include all glyphs in the source subset OTF instead of filtering to standard regional charset",
-    )
-    parser.add_argument(
         "--skip-static",
         action="store_true",
         help="Only build Variable Fonts and skip static instance export",
@@ -104,7 +99,7 @@ def main() -> None:
             out_ttf = var_dir / f"{family_ps}-VF.ttf"
 
             print(f"\n=== Building {family_ps} Variable Font ({region.code} / {style.label_en}) ===")
-            subset_font = prepare_working_font(src_path, region, full_cmap=args.full_cmap)
+            subset_font = prepare_working_font(src_path)
             vf_font = build_variable_font(subset_font, region, style, out_ttf)
 
             if not args.skip_static:

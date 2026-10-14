@@ -83,52 +83,17 @@ def patch_unmapped_uvs_base_chars(font: TTFont) -> dict[int, str]:
     return best_cmap
 
 
-def collect_region_charset(font: TTFont, region: RegionConfig, full_cmap: bool = False) -> str:
-    """
-    Collect target characters from the font's cmap.
-    By default, filters to characters encodable in the region's standard legacy charset
-    (e.g., cp932 for JP ~8,370 chars) plus common Unicode symbol/punctuation blocks
-    to keep web font file sizes compact. Pass `full_cmap=True` to include all mapped codepoints.
-    """
-    cmap = patch_unmapped_uvs_base_chars(font)
-    if full_cmap:
-        return "".join(chr(cp) for cp in sorted(cmap.keys()))
-
-    chars = set()
-    enc = region.legacy_encoding
-    for codepoint in cmap.keys():
-        ch = chr(codepoint)
-        try:
-            ch.encode(enc)
-            chars.add(ch)
-            continue
-        except UnicodeEncodeError:
-            pass
-        if (
-            0x0020 <= codepoint <= 0x00FF
-            or 0x2000 <= codepoint <= 0x206F
-            or 0x2190 <= codepoint <= 0x21FF
-            or 0x2460 <= codepoint <= 0x24FF
-            or 0x3000 <= codepoint <= 0x30FF
-            or 0x3200 <= codepoint <= 0x33FF
-            or 0xFF00 <= codepoint <= 0xFFEF
-        ):
-            chars.add(ch)
-    return "".join(sorted(chars))
-
-
-def prepare_working_font(
-    source_path: Path, region: RegionConfig, full_cmap: bool = False
-) -> TTFont:
+def prepare_working_font(source_path: Path) -> TTFont:
     t0 = time.time()
     font = TTFont(source_path)
-    text = collect_region_charset(font, region, full_cmap=full_cmap)
-    print(f"[1/3] Subsetting {source_path.name} ({len(text)} chars)...")
+    best_cmap = patch_unmapped_uvs_base_chars(font)
+    unicodes = sorted(best_cmap.keys())
+    print(f"[1/3] Subsetting {source_path.name} ({len(unicodes)} chars)...")
 
     options = Options()
     options.drop_tables += ["BASE", "GPOS", "GSUB", "GDEF", "VORG", "vhea", "vmtx", "VVAR"]
     subsetter = Subsetter(options=options)
-    subsetter.populate(text=text)
+    subsetter.populate(unicodes=unicodes)
     subsetter.subset(font)
     print(
         f"      Prepared {len(font.getGlyphOrder())} glyphs in {time.time() - t0:.2f}s"
@@ -745,11 +710,6 @@ def main() -> None:
         default=Path("dist"),
         help="Output base directory (default: dist)",
     )
-    parser.add_argument(
-        "--full-cmap",
-        action="store_true",
-        help="Include all glyphs in the source subset OTF instead of filtering to standard regional charset",
-    )
     args = parser.parse_args()
 
     region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
@@ -768,7 +728,7 @@ def main() -> None:
             var_dir = args.out_dir / region.key / "variable"
             out_ttf = var_dir / f"{family_ps}-VF.ttf"
 
-            subset_font = prepare_working_font(src_path, region, full_cmap=args.full_cmap)
+            subset_font = prepare_working_font(src_path)
             build_variable_font(subset_font, region, style, out_ttf)
 
 
