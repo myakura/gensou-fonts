@@ -250,6 +250,42 @@ def classify_yakumono(ch: str, lsb: float, rsb: float) -> str | None:
     return None
 
 
+def configure_avar_table(vf: TTFont, subset_font: TTFont) -> None:
+    """
+    Remap the upstream Source Han `avar` weight curve (defined over [250 -> 0.0, 900 -> 1.0])
+    into GenSou Font's 400-centered designspace ([250 -> -1.0, 400 -> 0.0, 900 -> +1.0])
+    so intermediate weights (300, 350, 500, 600, 700) match upstream stem weights identically.
+    """
+    if "avar" not in subset_font or "wght" not in subset_font["avar"].segments:
+        return
+    t400 = eval_avar_wght(subset_font, 400.0)
+    if t400 <= 0.0 or t400 >= 1.0:
+        return
+
+    wght_segs: dict[float, float] = {}
+    for u_src, t_adobe in sorted(subset_font["avar"].segments["wght"].items()):
+        if u_src < 0.0:
+            continue
+        w = round(250.0 + u_src * 650.0)
+        if abs(w - 400.0) < 1e-4:
+            u_in = 0.0
+            u_out = 0.0
+        elif w < 400.0:
+            u_in = (w - 400.0) / (400.0 - 250.0)
+            u_out = (t_adobe / t400) - 1.0
+        else:
+            u_in = (w - 400.0) / (900.0 - 400.0)
+            u_out = (t_adobe - t400) / (1.0 - t400)
+        wght_segs[float(np.clip(u_in, -1.0, 1.0))] = float(np.clip(u_out, -1.0, 1.0))
+
+    avar_tbl = newTable("avar")
+    avar_tbl.segments = {
+        "wght": wght_segs,
+        "wdth": {-1.0: -1.0, 0.0: 0.0, 1.0: 1.0},
+    }
+    vf["avar"] = avar_tbl
+
+
 def configure_stat_and_names(
     vf: TTFont,
     region: RegionConfig,
@@ -625,6 +661,7 @@ def build_variable_font(
             ds.addInstance(inst)
 
     vf, _, _ = varLib_build(ds)
+    configure_avar_table(vf, subset_font)
     configure_stat_and_names(vf, region, style)
 
     out_ttf.parent.mkdir(parents=True, exist_ok=True)
