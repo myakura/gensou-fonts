@@ -149,34 +149,31 @@ def unflatten_ops_points(
     flat_pts: np.ndarray,
     ref_ops: RecordingOps | None = None,
 ) -> RecordingOps:
+    pts_list: list[Point2D] = flat_pts.tolist()
     new_ops: RecordingOps = []
     idx = 0
     start_pt: Point2D | None = None
+    ref_start: Point2D | None = None
     for op_idx, (op, args) in enumerate(ops):
         if args:
             n = len(args)
-            new_args = tuple(
-                (float(flat_pts[idx + j, 0]), float(flat_pts[idx + j, 1]))
-                for j in range(n)
-            )
+            new_args = tuple(pts_list[idx : idx + n])
             idx += n
             if op == "moveTo":
                 start_pt = new_args[0]
+                if ref_ops is not None:
+                    ref_start = ref_ops[op_idx][1][0]
             new_ops.append((op, new_args))
         else:
             if op in ("closePath", "endPath") and start_pt is not None and new_ops and new_ops[-1][1]:
                 prev_op, prev_args = new_ops[-1]
-                if ref_ops is not None:
-                    ref_start = None
-                    for r_idx in range(op_idx - 1, -1, -1):
-                        if ref_ops[r_idx][0] == "moveTo":
-                            ref_start = ref_ops[r_idx][1][0]
-                            break
+                if ref_ops is not None and ref_start is not None:
                     ref_last = ref_ops[op_idx - 1][1][-1]
                     if ref_start == ref_last:
                         new_ops[-1] = (prev_op, prev_args[:-1] + (start_pt,))
             new_ops.append((op, ()))
             start_pt = None
+            ref_start = None
     return new_ops
 
 
@@ -443,8 +440,6 @@ def build_variable_font(
         pts_by_w = {250.0: pts_250, 400.0: pts_400, 900.0: pts_900}
 
         skel_pts = pts_250 - gamma_skel * delta_250_900
-        h_strokes = fast_count_horizontal_strokes(ops_250)
-        density = float(np.clip((h_strokes - 1.5) / 5.5, 0.0, 1.0))
 
         cp_glyph = ord(ch_glyph) if ch_glyph else 0
         is_halfwidth_cjk = (0xFF61 <= cp_glyph <= 0xFF9F) or (0xFFE8 <= cp_glyph <= 0xFFEE)
@@ -458,12 +453,17 @@ def build_variable_font(
         )
 
         new_adv = int(round(adv_w * 0.70))
-        s_skel = 0.735 if adv_w >= 800 else 0.72
-        x_center_orig = adv_w * 0.5
-        x_center_new = new_adv * 0.5
-
-        skel_cond = np.copy(skel_pts)
-        skel_cond[:, 0] = x_center_new + s_skel * (skel_pts[:, 0] - x_center_orig)
+        if not is_proportional and yakumono_kind is None:
+            h_strokes = fast_count_horizontal_strokes(ops_250)
+            density = float(np.clip((h_strokes - 1.5) / 5.5, 0.0, 1.0))
+            s_skel = 0.735 if adv_w >= 800 else 0.72
+            x_center_orig = adv_w * 0.5
+            x_center_new = new_adv * 0.5
+            skel_cond = np.copy(skel_pts)
+            skel_cond[:, 0] = x_center_new + s_skel * (skel_pts[:, 0] - x_center_orig)
+        else:
+            density = 0.0
+            skel_cond = skel_pts
 
         cubic_recordings: dict[MasterKey, RecordingOps] = {}
         for w in weights:
