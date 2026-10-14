@@ -443,9 +443,14 @@ def build_variable_font(
 
         new_adv = int(round(adv_w * 0.70))
         if not is_proportional and not is_zero_adv and yakumono_kind is None:
+            is_cell_tiling = (
+                (0x23BE <= cp_glyph <= 0x23CC)
+                or (0x2500 <= cp_glyph <= 0x259F)
+                or cp_glyph in (0x3030, 0xFE33, 0xFE4B, 0xFE4C, 0xFE4F, 0xFF3F, 0xFFE3)
+            )
             h_strokes = fast_count_horizontal_strokes(ops_250)
             density = float(np.clip((h_strokes - 1.5) / 5.5, 0.0, 1.0))
-            s_skel = 0.735 if adv_w >= 800 else 0.72
+            s_skel = 0.70 if is_cell_tiling else (0.735 if adv_w >= 800 else 0.72)
             x_center_orig = adv_w * 0.5
             x_center_new = new_adv * 0.5
             skel_cond = np.copy(skel_pts)
