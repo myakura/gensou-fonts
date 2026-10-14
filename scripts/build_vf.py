@@ -472,12 +472,14 @@ def build_variable_font(
         h_strokes = fast_count_horizontal_strokes(ops_250)
         density = float(np.clip((h_strokes - 1.5) / 5.5, 0.0, 1.0))
 
-        is_proportional = adv_w < 950
+        cp_glyph = ord(ch_glyph) if ch_glyph else 0
+        is_halfwidth_cjk = (0xFF61 <= cp_glyph <= 0xFF9F) or (0xFFE8 <= cp_glyph <= 0xFFEE)
+        is_proportional = adv_w < 950 and not is_halfwidth_cjk
         xmin_400 = float(np.min(pts_400[:, 0]))
         xmax_400 = float(np.max(pts_400[:, 0]))
         yakumono_kind = (
             None
-            if is_proportional
+            if (is_proportional or is_halfwidth_cjk)
             else classify_yakumono(ch_glyph, xmin_400, adv_w - xmax_400)
         )
 
