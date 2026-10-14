@@ -324,8 +324,12 @@ def configure_stat_and_names(
     ]
     buildStatTable(vf, stat_axes)
 
+    if "head" in vf:
+        vf["head"].fontRevision = float(FONT_VERSION)
+
     if "OS/2" in vf:
         os2 = vf["OS/2"]
+        os2.achVendID = "GNSO"
         os2.usWeightClass = 400
         os2.usWidthClass = 5
         os2.fsSelection = (os2.fsSelection & ~((1 << 5) | (1 << 6))) | (1 << 6)
