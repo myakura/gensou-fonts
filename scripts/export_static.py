@@ -134,9 +134,7 @@ def update_static_metadata(
             font["head"].macStyle &= ~(1 << 0)
 
     name_tbl = font["name"]
-    name_tbl.names = [
-        r for r in name_tbl.names if r.nameID >= 256 and "Source" not in r.toUnicode()
-    ]
+    name_tbl.names = []
     en_lang = 0x0409
     local_lang = region.lang_id
 
