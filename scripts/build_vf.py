@@ -28,7 +28,6 @@ import unicodedata
 import numpy as np
 
 from fontTools.ttLib import TTFont, newTable
-from fontTools.subset import Subsetter, Options
 from fontTools.pens.recordingPen import RecordingPen
 from fontTools.pens.cu2quPen import Cu2QuMultiPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -87,16 +86,15 @@ def prepare_working_font(source_path: Path) -> TTFont:
     t0 = time.time()
     font = TTFont(source_path)
     best_cmap = patch_unmapped_uvs_base_chars(font)
-    unicodes = sorted(best_cmap.keys())
-    print(f"[1/3] Subsetting {source_path.name} ({len(unicodes)} chars)...")
-
-    options = Options()
-    options.drop_tables += ["BASE", "GPOS", "GSUB", "GDEF", "VORG", "vhea", "vmtx", "VVAR"]
-    subsetter = Subsetter(options=options)
-    subsetter.populate(unicodes=unicodes)
-    subsetter.subset(font)
+    for tbl in ("BASE", "GPOS", "GSUB", "GDEF", "VORG", "vhea", "vmtx", "VVAR"):
+        if tbl in font:
+            del font[tbl]
+    font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
+    mapped_gnames = set(best_cmap.values()) | {".notdef"}
+    glyph_count = sum(1 for g in font.getGlyphOrder() if g in mapped_gnames)
     print(
-        f"      Prepared {len(font.getGlyphOrder())} glyphs in {time.time() - t0:.2f}s"
+        f"[1/3] Prepared {source_path.name}: {len(best_cmap)} chars, "
+        f"{glyph_count} glyphs in {time.time() - t0:.2f}s"
     )
     return font
 
@@ -363,7 +361,9 @@ def build_variable_font(
     out_ttf: Path,
 ) -> TTFont:
     t0 = time.time()
-    glyph_order = subset_font.getGlyphOrder()
+    cmap = subset_font.getBestCmap()
+    mapped_gnames = set(cmap.values()) | {".notdef"}
+    glyph_order = [g for g in subset_font.getGlyphOrder() if g in mapped_gnames]
 
     gset250 = subset_font.getGlyphSet(location={"wght": 250.0}, normalized=False)
     gset900 = subset_font.getGlyphSet(location={"wght": 900.0}, normalized=False)
@@ -380,7 +380,6 @@ def build_variable_font(
     tt_glyphs_per_master: dict[MasterKey, dict] = {k: {} for k in master_keys}
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]] = {k: {} for k in master_keys}
 
-    cmap = subset_font.getBestCmap()
     gname_to_char = {v: chr(k) for k, v in reversed(sorted(cmap.items()))}
 
     total_glyphs = len(glyph_order)
@@ -561,7 +560,7 @@ def build_variable_font(
 
     t1 = time.time()
     template_f = copy.copy(subset_font)
-    for tbl in [
+    for tbl in (
         "CFF2",
         "VORG",
         "vhea",
@@ -575,13 +574,16 @@ def build_variable_font(
         "GPOS",
         "GSUB",
         "GDEF",
-    ]:
+    ):
         if tbl in template_f:
             del template_f[tbl]
+    template_f.setGlyphOrder(glyph_order)
+    template_f["hmtx"] = newTable("hmtx")
     template_f.sfntVersion = "\x00\x01\x00\x00"
 
     master_ttfonts: dict[MasterKey, TTFont] = {}
     for k in master_keys:
+        is_base_master = k == (400.0, 100.0)
         base_f = copy.deepcopy(template_f)
 
         glyf_tbl = newTable("glyf")
@@ -611,6 +613,9 @@ def build_variable_font(
                     g.flags[0] |= 0x40  # OVERLAP_SIMPLE
                 g.recalcBounds(glyf_tbl)
                 hmetrics[gname] = (hmetrics[gname][0], g.xMin)
+            else:
+                g.recalcBounds(glyf_tbl)
+                hmetrics[gname] = (hmetrics[gname][0], 0)
         base_f["hmtx"].metrics = hmetrics
 
         if "OS/2" in base_f:
