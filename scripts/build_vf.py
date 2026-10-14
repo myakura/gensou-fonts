@@ -604,6 +604,12 @@ def build_variable_font(
         base_f["post"].formatType = 2.0
         base_f["post"].extraNames = []
         base_f["post"].mapping = {}
+
+        gasp = newTable("gasp")
+        gasp.version = 1
+        gasp.gaspRange = {0xFFFF: 0x000F}
+        base_f["gasp"] = gasp
+
         master_ttfonts[k] = base_f
 
     ds = DesignSpaceDocument()
