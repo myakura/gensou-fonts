@@ -63,6 +63,26 @@ CENTERED_YAKUMONO = set("・：；！？‧")
 TABULAR_DIGITS = set("0123456789")
 
 
+def patch_unmapped_uvs_base_chars(font: TTFont) -> dict[int, str]:
+    """
+    Restore base codepoints that exist in `cmap` Format 14 (Variation Sequences)
+    with an explicit glyph name but were accidentally omitted from the standard
+    Format 4 / Format 12 Unicode `cmap` subtables in upstream Source Han releases
+    (notably U+553E '唾' -> glyph03714 in SourceHanSansJP-VF.otf v2.005).
+    """
+    best_cmap = dict(font.getBestCmap())
+    for table in font["cmap"].tables:
+        if table.format == 14:
+            for _, records in sorted(table.uvsDict.items()):
+                for cp, gname in records:
+                    if cp not in best_cmap and gname is not None:
+                        best_cmap[cp] = gname
+                        for subtable in font["cmap"].tables:
+                            if subtable.format == 12 or (subtable.format == 4 and cp <= 0xFFFF):
+                                subtable.cmap[cp] = gname
+    return best_cmap
+
+
 def collect_region_charset(font: TTFont, region: RegionConfig, full_cmap: bool = False) -> str:
     """
     Collect target characters from the font's cmap.
@@ -70,7 +90,7 @@ def collect_region_charset(font: TTFont, region: RegionConfig, full_cmap: bool =
     (e.g., cp932 for JP ~8,370 chars) plus common Unicode symbol/punctuation blocks
     to keep web font file sizes compact. Pass `full_cmap=True` to include all mapped codepoints.
     """
-    cmap = font.getBestCmap()
+    cmap = patch_unmapped_uvs_base_chars(font)
     if full_cmap:
         return "".join(chr(cp) for cp in sorted(cmap.keys()))
 
