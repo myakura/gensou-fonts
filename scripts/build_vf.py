@@ -322,6 +322,7 @@ def configure_stat_and_names(
         os2.usWidthClass = 5
         os2.fsSelection = (os2.fsSelection & ~((1 << 5) | (1 << 6))) | (1 << 6)
         os2.panose.bWeight = 5
+        os2.recalcAvgCharWidth(vf)
 
     name_tbl = vf["name"]
 
