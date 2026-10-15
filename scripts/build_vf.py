@@ -191,12 +191,17 @@ def fast_count_horizontal_strokes(ops: RecordingOps) -> float:
     return float(np.percentile(valid, 75)) if len(valid) else 1.0
 
 
-def eval_avar_wght(font: TTFont, wght: float, w_min: float = 250.0, w_max: float = 900.0) -> float:
+def eval_avar_wght(
+    wght_segments: dict[float, float],
+    wght: float,
+    w_min: float = 250.0,
+    w_max: float = 900.0,
+) -> float:
     """Evaluate the normalized [0, 1] CFF2 interpolation coordinate for a given `wght`."""
     u = float(np.clip((wght - w_min) / (w_max - w_min), 0.0, 1.0))
-    if "avar" not in font or "wght" not in font["avar"].segments:
+    if not wght_segments:
         return u
-    segs = sorted((k, v) for k, v in font["avar"].segments["wght"].items() if k >= 0.0)
+    segs = sorted((k, v) for k, v in wght_segments.items() if k >= 0.0)
     if not segs:
         return u
     xs = [k for k, _ in segs]
@@ -230,20 +235,20 @@ def classify_yakumono(ch: str, lsb: float, rsb: float) -> str | None:
     return None
 
 
-def configure_avar_table(vf: TTFont, subset_font: TTFont) -> None:
+def configure_avar_table(vf: TTFont, wght_segments: dict[float, float]) -> None:
     """
     Remap the upstream Source Han `avar` weight curve (defined over [250 -> 0.0, 900 -> 1.0])
     into GenSou Font's 400-centered designspace ([250 -> -1.0, 400 -> 0.0, 900 -> +1.0])
     so intermediate weights (300, 350, 500, 600, 700) match upstream stem weights identically.
     """
-    if "avar" not in subset_font or "wght" not in subset_font["avar"].segments:
+    if not wght_segments:
         return
-    t400 = eval_avar_wght(subset_font, 400.0)
+    t400 = eval_avar_wght(wght_segments, 400.0)
     if t400 <= 0.0 or t400 >= 1.0:
         return
 
     wght_segs: dict[float, float] = {}
-    for u_src, t_adobe in sorted(subset_font["avar"].segments["wght"].items()):
+    for u_src, t_adobe in sorted(wght_segments.items()):
         if u_src < 0.0:
             continue
         w = round(250.0 + u_src * 650.0)
@@ -369,8 +374,13 @@ def build_variable_font(
     gset900 = subset_font.getGlyphSet(location={"wght": 900.0}, normalized=False)
     base_hmtx = subset_font["hmtx"].metrics
 
+    wght_avar_segments: dict[float, float] = (
+        dict(subset_font["avar"].segments.get("wght", {}))
+        if "avar" in subset_font
+        else {}
+    )
     weights = [250.0, 400.0, 900.0]
-    avar_t = {w: eval_avar_wght(subset_font, w) for w in weights}
+    avar_t = {w: eval_avar_wght(wght_avar_segments, w) for w in weights}
     widths = [100.0, 70.0]
     master_keys: list[MasterKey] = [(w, d) for d in widths for w in weights]
 
@@ -559,7 +569,7 @@ def build_variable_font(
     )
 
     t1 = time.time()
-    template_f = copy.copy(subset_font)
+    template_f = subset_font
     for tbl in (
         "CFF2",
         "VORG",
@@ -695,7 +705,7 @@ def build_variable_font(
             ds.addInstance(inst)
 
     vf, _, _ = varLib_build(ds, exclude=["STAT", "avar"])
-    configure_avar_table(vf, subset_font)
+    configure_avar_table(vf, wght_avar_segments)
     configure_stat_and_names(vf, region, style)
 
     out_ttf.parent.mkdir(parents=True, exist_ok=True)
