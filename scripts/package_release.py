@@ -220,9 +220,10 @@ def main() -> None:
     )
     parser.add_argument(
         "--region",
-        choices=list(REGIONS.keys()),
-        default="jp",
-        help="Target region to package (default: jp)",
+        nargs="+",
+        choices=[*REGIONS.keys(), "all"],
+        default=["jp"],
+        help="Target region(s) to package (default: jp)",
     )
     parser.add_argument(
         "--style",
@@ -244,22 +245,24 @@ def main() -> None:
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
-    region = REGIONS[args.region]
+    region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
     style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]
     releases_base_dir = args.dist_dir / "releases"
 
-    results = package_region(
-        region=region,
-        style_keys=style_keys,
-        dist_dir=args.dist_dir,
-        releases_base_dir=releases_base_dir,
-        version_tag=args.version,
-        repo_root=repo_root,
-    )
-    if not results:
-        raise FileNotFoundError(
-            f"No built fonts found under {args.dist_dir / region.key}. Run `python scripts/build_all.py` first."
+    for r_key in region_keys:
+        region = REGIONS[r_key]
+        results = package_region(
+            region=region,
+            style_keys=style_keys,
+            dist_dir=args.dist_dir,
+            releases_base_dir=releases_base_dir,
+            version_tag=args.version,
+            repo_root=repo_root,
         )
+        if not results:
+            raise FileNotFoundError(
+                f"No built fonts found under {args.dist_dir / region.key}. Run `python scripts/build_all.py` first."
+            )
 
 
 if __name__ == "__main__":
