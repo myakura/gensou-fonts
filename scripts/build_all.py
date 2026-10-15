@@ -100,7 +100,7 @@ def main() -> None:
 
             print(f"\n=== Building {family_ps} Variable Font ({region.code} / {style.label_en}) ===")
             subset_font = prepare_working_font(src_path)
-            vf_font = build_variable_font(subset_font, region, style, out_ttf)
+            build_variable_font(subset_font, region, style, out_ttf)
 
             if not args.skip_static:
                 static_dir = args.out_dir / region.key / "static"
@@ -111,7 +111,6 @@ def main() -> None:
                     wdth_list=args.wdth,
                     wght_list=args.wght,
                     out_dir=static_dir,
-                    vf_font=vf_font,
                 )
 
         if args.package:

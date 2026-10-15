@@ -73,13 +73,13 @@ def update_static_metadata(
 ) -> tuple[str, str, str]:
     base_family_en, base_family_ps, base_family_local = style.family_names(region)
     w_name, w_short, w_local, us_width = get_width_info(region, wdth)
-    wt_name, wt_short, us_weight, _ = get_weight_info(wght)
+    wt_name, wt_short, us_weight, is_bold_ribbi = get_weight_info(wght)
 
     typo_family_en = f"{base_family_en} {w_name}"
     typo_family_local = f"{base_family_local} {w_local}"
     typo_subfamily = wt_name
 
-    if wt_name in ("Regular", "Bold"):
+    if is_bold_ribbi or wt_name == "Regular":
         legacy_family_en = typo_family_en
         legacy_family_local = typo_family_local
         legacy_subfamily = wt_name
@@ -98,7 +98,7 @@ def update_static_metadata(
         os2.usWeightClass = int(us_weight)
         os2.usWidthClass = int(us_width)
         os2.fsSelection &= ~((1 << 5) | (1 << 6))
-        if legacy_subfamily == "Bold":
+        if is_bold_ribbi:
             os2.fsSelection |= 1 << 5
         else:
             os2.fsSelection |= 1 << 6
@@ -123,10 +123,8 @@ def update_static_metadata(
         if wdth < 100:
             os2.panose.bProportion = 6
 
-        os2.recalcAvgCharWidth(font)
-
     if "head" in font:
-        if legacy_subfamily == "Bold":
+        if is_bold_ribbi:
             font["head"].macStyle |= 1 << 0
         else:
             font["head"].macStyle &= ~(1 << 0)
@@ -181,17 +179,15 @@ def export_instances(
     wdth_list: list[int],
     wght_list: list[int],
     out_dir: Path,
-    vf_font: TTFont | None = None,
 ) -> list[ManifestEntry]:
-    if vf_font is not None:
-        vf = vf_font
-    else:
-        if not vf_path.exists():
-            raise FileNotFoundError(
-                f"Variable font not found: {vf_path}. Run `python scripts/build_vf.py --region {region.key}` first."
-            )
-        print(f"\nLoading variable font: {vf_path} ...")
-        vf = TTFont(vf_path)
+    if not vf_path.exists():
+        raise FileNotFoundError(
+            f"Variable font not found: {vf_path}. Run `python scripts/build_vf.py --region {region.key}` first."
+        )
+    print(f"\nLoading variable font: {vf_path} ...")
+    vf = TTFont(vf_path)
+    if "STAT" in vf:
+        del vf["STAT"]
     out_dir.mkdir(parents=True, exist_ok=True)
 
     manifest: list[ManifestEntry] = []
@@ -202,10 +198,9 @@ def export_instances(
                 vf,
                 {"wdth": float(wdth), "wght": float(wght)},
                 inplace=False,
-                overlap=OverlapMode.KEEP_AND_SET_FLAGS,
+                overlap=OverlapMode.KEEP_AND_DONT_SET_FLAGS,
+                updateFontNames=False,
             )
-            if "STAT" in static_font:
-                del static_font["STAT"]
 
             ps_name, full_name_en, full_name_local = update_static_metadata(
                 static_font,
