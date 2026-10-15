@@ -91,8 +91,7 @@ def prepare_working_font(source_path: Path) -> TTFont:
         if tbl in font:
             del font[tbl]
     font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
-    mapped_gnames = set(best_cmap.values()) | {".notdef"}
-    glyph_count = sum(1 for g in font.getGlyphOrder() if g in mapped_gnames)
+    glyph_count = len(set(best_cmap.values()) | {".notdef"})
     print(
         f"[1/3] Prepared {source_path.name}: {len(best_cmap)} chars, "
         f"{glyph_count} glyphs in {time.time() - t0:.2f}s"
@@ -100,27 +99,26 @@ def prepare_working_font(source_path: Path) -> TTFont:
     return font
 
 
-def extract_recording(glyph_set, gname: str) -> RecordingOps:
+def extract_recording(glyph) -> RecordingOps:
     pen = RecordingPen()
-    glyph_set[gname].draw(pen)
+    glyph.draw(pen)
     ops: RecordingOps = pen.value
-    out: RecordingOps = []
     start_pt: Point2D | None = None
-    for op, args in ops:
+    for idx, (op, args) in enumerate(ops):
         if op == "moveTo":
             start_pt = args[0]
-            out.append((op, args))
         elif op in ("closePath", "endPath"):
-            if start_pt is not None and out and out[-1][1]:
-                prev_op, prev_args = out[-1]
+            if start_pt is not None and idx > 0 and ops[idx - 1][1]:
+                prev_op, prev_args = ops[idx - 1]
                 last_pt = prev_args[-1]
-                if abs(last_pt[0] - start_pt[0]) <= 4 and abs(last_pt[1] - start_pt[1]) <= 4:
-                    out[-1] = (prev_op, prev_args[:-1] + (start_pt,))
-            out.append((op, args))
+                if (
+                    last_pt != start_pt
+                    and abs(last_pt[0] - start_pt[0]) <= 4
+                    and abs(last_pt[1] - start_pt[1]) <= 4
+                ):
+                    ops[idx - 1] = (prev_op, prev_args[:-1] + (start_pt,))
             start_pt = None
-        else:
-            out.append((op, args))
-    return out
+    return ops
 
 
 def flatten_ops_points(ops: RecordingOps) -> np.ndarray:
@@ -128,37 +126,49 @@ def flatten_ops_points(ops: RecordingOps) -> np.ndarray:
     return np.array(pts, dtype=np.float64) if pts else np.zeros((0, 2), dtype=np.float64)
 
 
-def unflatten_ops_points(
-    ops: RecordingOps,
-    flat_pts: np.ndarray,
-    ref_ops: RecordingOps | None = None,
-) -> RecordingOps:
-    pts_list: list[Point2D] = flat_pts.tolist()
-    new_ops: RecordingOps = []
+def draw_masters_to_multi_pen(
+    ops_250: RecordingOps,
+    master_pts_lists: list[list[Point2D]],
+    multi_pen: Cu2QuMultiPen,
+) -> None:
     idx = 0
-    start_pt: Point2D | None = None
+    start_idx: int | None = None
     ref_start: Point2D | None = None
-    for op_idx, (op, args) in enumerate(ops):
+    num_ops = len(ops_250)
+    for op_idx, (op, args) in enumerate(ops_250):
         if args:
             n = len(args)
-            new_args = tuple(pts_list[idx : idx + n])
-            idx += n
+            end_idx = idx + n
             if op == "moveTo":
-                start_pt = new_args[0]
-                if ref_ops is not None:
-                    ref_start = ref_ops[op_idx][1][0]
-            new_ops.append((op, new_args))
+                start_idx = idx
+                ref_start = args[0]
+                multi_pen.moveTo([(pts[idx],) for pts in master_pts_lists])
+            else:
+                if (
+                    start_idx is not None
+                    and op_idx + 1 < num_ops
+                    and ops_250[op_idx + 1][0] in ("closePath", "endPath")
+                    and args[-1] == ref_start
+                ):
+                    last_i = end_idx - 1
+                    for pts in master_pts_lists:
+                        pts[last_i] = pts[start_idx]
+                if op == "lineTo":
+                    multi_pen.lineTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+                elif op == "curveTo":
+                    multi_pen.curveTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+                else:
+                    getattr(multi_pen, op)([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+            idx = end_idx
         else:
-            if op in ("closePath", "endPath") and start_pt is not None and new_ops and new_ops[-1][1]:
-                prev_op, prev_args = new_ops[-1]
-                if ref_ops is not None and ref_start is not None:
-                    ref_last = ref_ops[op_idx - 1][1][-1]
-                    if ref_start == ref_last:
-                        new_ops[-1] = (prev_op, prev_args[:-1] + (start_pt,))
-            new_ops.append((op, ()))
-            start_pt = None
+            if op == "closePath":
+                multi_pen.closePath()
+            elif op == "endPath":
+                multi_pen.endPath()
+            else:
+                getattr(multi_pen, op)()
+            start_idx = None
             ref_start = None
-    return new_ops
 
 
 def fast_count_horizontal_strokes(ops: RecordingOps) -> float:
@@ -373,7 +383,6 @@ def build_variable_font(
 
     gset250 = subset_font.getGlyphSet()
     gset900 = subset_font.getGlyphSet(location={"wght": 900.0}, normalized=False)
-    base_hmtx = subset_font["hmtx"].metrics
 
     wght_avar_segments: dict[float, float] = (
         dict(subset_font["avar"].segments.get("wght", {}))
@@ -390,6 +399,10 @@ def build_variable_font(
 
     tt_glyphs_per_master: dict[MasterKey, dict] = {k: {} for k in master_keys}
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]] = {k: {} for k in master_keys}
+    tt_pens = [
+        TTGlyphPen(None, outputImpliedClosingLine=True) for _ in master_keys
+    ]
+    multi_pen = Cu2QuMultiPen(tt_pens, max_err=1.0)
 
     gname_to_char = {v: chr(k) for k, v in reversed(sorted(cmap.items()))}
 
@@ -400,12 +413,11 @@ def build_variable_font(
 
         g250 = gset250[gname]
         g900 = gset900[gname]
-        ops_250 = extract_recording(gset250, gname)
-        ops_900 = extract_recording(gset900, gname)
+        ops_250 = extract_recording(g250)
+        ops_900 = extract_recording(g900)
         pts_250 = flatten_ops_points(ops_250)
         pts_900 = flatten_ops_points(ops_900)
 
-        _, lsb_250 = base_hmtx[gname]
         adv_250 = int(round(g250.width))
         adv_900 = int(round(g900.width))
         adv_by_w = {
@@ -428,17 +440,17 @@ def build_variable_font(
         )
 
         if len(pts_250) == 0 or len(pts_250) != len(pts_900):
+            cond_ratio = 0.0 if is_zero_adv else (0.82 if is_proportional else 0.70)
             for w in weights:
                 aw = adv_by_w[w]
-                cond_ratio = 0.0 if is_zero_adv else (0.82 if is_proportional else 0.70)
-                hmtx_per_master[(w, 100.0)][gname] = (aw, lsb_250)
-                hmtx_per_master[(w, 70.0)][gname] = (
-                    int(round(aw * cond_ratio)),
-                    int(round(lsb_250 * cond_ratio)),
-                )
-                empty_g = TTGlyphPen(None, outputImpliedClosingLine=True).glyph()
-                tt_glyphs_per_master[(w, 100.0)][gname] = empty_g
-                tt_glyphs_per_master[(w, 70.0)][gname] = empty_g
+                hmtx_per_master[(w, 100.0)][gname] = (aw, 0)
+                hmtx_per_master[(w, 70.0)][gname] = (int(round(aw * cond_ratio)), 0)
+                empty_g_100 = tt_pens[0].glyph()
+                empty_g_100.xMin = 0
+                empty_g_70 = tt_pens[0].glyph()
+                empty_g_70.xMin = 0
+                tt_glyphs_per_master[(w, 100.0)][gname] = empty_g_100
+                tt_glyphs_per_master[(w, 70.0)][gname] = empty_g_70
             continue
 
         delta_250_900 = pts_900 - pts_250
@@ -473,14 +485,13 @@ def build_variable_font(
             density = 0.0
             skel_cond = skel_pts
 
-        cubic_recordings: dict[MasterKey, RecordingOps] = {}
+        pts_100_lists: list[list[Point2D]] = []
+        pts_70_lists: list[list[Point2D]] = []
         for w in weights:
             pts_w = pts_by_w[w]
             aw = adv_by_w[w]
-            cubic_recordings[(w, 100.0)] = unflatten_ops_points(
-                ops_250, np.round(pts_w, 2), ref_ops=ops_250
-            )
-            hmtx_per_master[(w, 100.0)][gname] = (aw, int(round(np.min(pts_w[:, 0]))))
+            pts_100_lists.append(np.round(pts_w, 2).tolist())
+            hmtx_per_master[(w, 100.0)][gname] = (aw, 0)
 
             r_vec = pts_w - skel_pts
             w_norm = avar_t[w]
@@ -544,26 +555,17 @@ def build_variable_font(
                 cond_pts[:, 0] = np.round(skel_cond[:, 0] + alpha_x * r_vec[:, 0], 2)
                 cond_pts[:, 1] = np.round(skel_cond[:, 1] + r_vec[:, 1], 2)
 
-            cubic_recordings[(w, 70.0)] = unflatten_ops_points(
-                ops_250, cond_pts, ref_ops=ops_250
-            )
-            hmtx_per_master[(w, 70.0)][gname] = (new_adv_w, int(round(np.min(cond_pts[:, 0]))))
+            pts_70_lists.append(cond_pts.tolist())
+            hmtx_per_master[(w, 70.0)][gname] = (new_adv_w, 0)
 
-        tt_pens = [
-            TTGlyphPen(None, outputImpliedClosingLine=True) for _ in master_keys
-        ]
-        multi_pen = Cu2QuMultiPen(tt_pens, max_err=1.0)
-        recs = [cubic_recordings[k] for k in master_keys]
-        for step_idx in range(len(recs[0])):
-            op = recs[0][step_idx][0]
-            args_list = [r[step_idx][1] for r in recs]
-            if args_list[0]:
-                getattr(multi_pen, op)(args_list)
-            else:
-                getattr(multi_pen, op)()
+        draw_masters_to_multi_pen(ops_250, pts_100_lists + pts_70_lists, multi_pen)
 
         for k, pen in zip(master_keys, tt_pens):
-            tt_glyphs_per_master[k][gname] = pen.glyph()
+            g = pen.glyph()
+            if g.numberOfContours > 0 and len(g.flags) > 0:
+                g.flags[0] |= 0x40  # OVERLAP_SIMPLE
+            g.xMin = 0
+            tt_glyphs_per_master[k][gname] = g
 
     print(
         f"[2/3] Synthesized 6 masters ({total_glyphs} glyphs) in {time.time() - t0:.2f}s"
@@ -571,21 +573,7 @@ def build_variable_font(
 
     t1 = time.time()
     template_f = subset_font
-    for tbl in (
-        "CFF2",
-        "VORG",
-        "vhea",
-        "vmtx",
-        "fvar",
-        "avar",
-        "HVAR",
-        "VVAR",
-        "STAT",
-        "BASE",
-        "GPOS",
-        "GSUB",
-        "GDEF",
-    ):
+    for tbl in ("CFF2", "fvar", "avar", "HVAR", "STAT"):
         if tbl in template_f:
             del template_f[tbl]
     template_f.setGlyphOrder(glyph_order)
@@ -593,6 +581,24 @@ def build_variable_font(
     template_f["name"].names = []
     template_f["name"].setName("Regular", 2, 3, 1, 0x0409)
     template_f.sfntVersion = "\x00\x01\x00\x00"
+
+    maxp = newTable("maxp")
+    maxp.tableVersion = 0x00010000
+    maxp.numGlyphs = len(glyph_order)
+    maxp.maxZones = 1
+    maxp.maxTwilightPoints = 0
+    maxp.maxStorage = 0
+    maxp.maxFunctionDefs = 0
+    maxp.maxInstructionDefs = 0
+    maxp.maxStackElements = 0
+    maxp.maxSizeOfInstructions = 0
+    maxp.maxComponentElements = 0
+    maxp.maxComponentDepth = 0
+    template_f["maxp"] = maxp
+
+    template_f["post"].formatType = 2.0
+    template_f["post"].extraNames = []
+    template_f["post"].mapping = {}
 
     master_ttfonts: dict[MasterKey, TTFont] = {}
     for k in master_keys:
@@ -605,30 +611,16 @@ def build_variable_font(
         base_f["glyf"] = glyf_tbl
         base_f["loca"] = newTable("loca")
 
-        maxp = newTable("maxp")
-        maxp.tableVersion = 0x00010000
-        maxp.numGlyphs = len(glyph_order)
-        maxp.maxZones = 1
-        maxp.maxTwilightPoints = 0
-        maxp.maxStorage = 0
-        maxp.maxFunctionDefs = 0
-        maxp.maxInstructionDefs = 0
-        maxp.maxStackElements = 0
-        maxp.maxSizeOfInstructions = 0
-        maxp.maxComponentElements = 0
-        maxp.maxComponentDepth = 0
-        base_f["maxp"] = maxp
-
         hmetrics = hmtx_per_master[k]
-        for gname, g in glyf_tbl.glyphs.items():
-            if g.numberOfContours > 0:
-                if len(g.flags) > 0:
-                    g.flags[0] |= 0x40  # OVERLAP_SIMPLE
+        if is_base_master:
+            for gname, g in glyf_tbl.glyphs.items():
                 g.recalcBounds(glyf_tbl)
-                hmetrics[gname] = (hmetrics[gname][0], g.xMin)
-            else:
-                g.recalcBounds(glyf_tbl)
-                hmetrics[gname] = (hmetrics[gname][0], 0)
+                if g.numberOfContours > 0:
+                    hmetrics[gname] = (hmetrics[gname][0], g.xMin)
+            gasp = newTable("gasp")
+            gasp.version = 1
+            gasp.gaspRange = {0xFFFF: 0x000F}
+            base_f["gasp"] = gasp
         base_f["hmtx"].metrics = hmetrics
 
         if "OS/2" in base_f:
@@ -636,16 +628,6 @@ def build_variable_font(
             scale_d = d / 100.0
             base_f["OS/2"].ySubscriptXSize = int(round(base_f["OS/2"].ySubscriptXSize * scale_d))
             base_f["OS/2"].ySuperscriptXSize = int(round(base_f["OS/2"].ySuperscriptXSize * scale_d))
-
-        base_f["post"].formatType = 2.0
-        base_f["post"].extraNames = []
-        base_f["post"].mapping = {}
-
-        if is_base_master:
-            gasp = newTable("gasp")
-            gasp.version = 1
-            gasp.gaspRange = {0xFFFF: 0x000F}
-            base_f["gasp"] = gasp
 
         master_ttfonts[k] = base_f
 
