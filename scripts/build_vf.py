@@ -321,9 +321,6 @@ def configure_stat_and_names(
         os2.panose.bWeight = 5
 
     name_tbl = vf["name"]
-    name_tbl.names = [
-        r for r in name_tbl.names if r.nameID >= 256 and "Source" not in r.toUnicode()
-    ]
 
     en_lang = 0x0409
     local_lang = region.lang_id
@@ -589,6 +586,8 @@ def build_variable_font(
             del template_f[tbl]
     template_f.setGlyphOrder(glyph_order)
     template_f["hmtx"] = newTable("hmtx")
+    template_f["name"].names = []
+    template_f["name"].setName("Regular", 2, 3, 1, 0x0409)
     template_f.sfntVersion = "\x00\x01\x00\x00"
 
     master_ttfonts: dict[MasterKey, TTFont] = {}
