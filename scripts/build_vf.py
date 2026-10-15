@@ -339,17 +339,8 @@ def configure_stat_and_names(
     en_lang = 0x0409
     local_lang = region.lang_id
     ps_vf_name = f"{family_ps}-VF"
-    copyright_str = (
-        f"© {style.copyright_years} Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. "
-        f"© 2026 矢倉 眞隆 (Masataka Yakura) (ゲンソウフォント / GenSou Font: {family_local} / {family_en}), "
-        f"licensed under the SIL Open Font License 1.1."
-    )
-    version_str = (
-        f"Version {FONT_VERSION}; based on {style.source_prefix}{region.code}-VF "
-        f"{style.upstream_version} ({style.upstream_release_tag})"
-    )
 
-    name_tbl.setName(copyright_str, 0, 3, 1, en_lang)
+    name_tbl.setName(style.copyright_notice(region), 0, 3, 1, en_lang)
     for nid in (1, 4, 16):
         name_tbl.setName(family_en, nid, 3, 1, en_lang)
         name_tbl.setName(family_local, nid, 3, 1, local_lang)
@@ -357,7 +348,7 @@ def configure_stat_and_names(
         name_tbl.setName("Regular", nid, 3, 1, en_lang)
         name_tbl.setName("Regular", nid, 3, 1, local_lang)
     name_tbl.setName(f"{FONT_VERSION};{ps_vf_name}", 3, 3, 1, en_lang)
-    name_tbl.setName(version_str, 5, 3, 1, en_lang)
+    name_tbl.setName(style.version_string(region), 5, 3, 1, en_lang)
     name_tbl.setName(ps_vf_name, 6, 3, 1, en_lang)
     name_tbl.setName(
         "This Font Software is licensed under the SIL Open Font License, Version 1.1.",

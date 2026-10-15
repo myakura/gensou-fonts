@@ -21,7 +21,6 @@ Usage:
 """
 
 import argparse
-import hashlib
 from pathlib import Path
 import sys
 import zipfile
@@ -35,15 +34,8 @@ from config import (
     DEFAULT_STATIC_WEIGHTS,
     RegionConfig,
     StyleConfig,
+    compute_sha256,
 )
-
-
-def compute_sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        while chunk := f.read(1024 * 1024):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def format_size_mb(size_bytes: int) -> str:

@@ -9,21 +9,12 @@ Usage:
 """
 
 import argparse
-import hashlib
 from pathlib import Path
 import sys
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import REGIONS, STYLES, RegionConfig, StyleConfig
-
-
-def compute_sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        while chunk := f.read(1024 * 1024):
-            h.update(chunk)
-    return h.hexdigest()
+from config import REGIONS, STYLES, RegionConfig, StyleConfig, compute_sha256
 
 
 def verify_sha256(path: Path, expected: str | None) -> None:

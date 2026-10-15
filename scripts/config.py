@@ -5,10 +5,16 @@ Supports JP, SC, TC, HK, and KR subsets of Adobe Source Han Sans & Source Han Se
 """
 
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 
 type WidthInfo = tuple[str, str, int]
 type WeightInfo = tuple[str, str, int, bool]
+
+
+def compute_sha256(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +79,20 @@ class StyleConfig:
             region.serif_name_en,
             region.serif_name_ps,
             region.serif_name_local,
+        )
+
+    def copyright_notice(self, region: RegionConfig) -> str:
+        family_en, _, family_local = self.family_names(region)
+        return (
+            f"© {self.copyright_years} Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. "
+            f"© 2026 矢倉 眞隆 (Masataka Yakura) (ゲンソウフォント / GenSou Font: {family_local} / {family_en}), "
+            f"licensed under the SIL Open Font License 1.1."
+        )
+
+    def version_string(self, region: RegionConfig) -> str:
+        return (
+            f"Version {FONT_VERSION}; based on {self.source_prefix}{region.code}-VF "
+            f"{self.upstream_version} ({self.upstream_release_tag})"
         )
 
 

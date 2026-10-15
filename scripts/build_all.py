@@ -18,11 +18,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (
     REGIONS,
     STYLES,
+    FONT_VERSION,
     DEFAULT_STATIC_WIDTHS,
     DEFAULT_STATIC_WEIGHTS,
 )
 from build_vf import prepare_working_font, build_variable_font
 from export_static import export_instances
+from package_release import package_region
 
 
 def main() -> None:
@@ -114,9 +116,6 @@ def main() -> None:
                 )
 
         if args.package:
-            from config import FONT_VERSION
-            from package_release import package_region
-
             version_tag = f"v{FONT_VERSION}"
             releases_base_dir = args.out_dir / "releases"
             repo_root = Path(__file__).resolve().parent.parent

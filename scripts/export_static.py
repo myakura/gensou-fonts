@@ -134,22 +134,13 @@ def update_static_metadata(
     en_lang = 0x0409
     local_lang = region.lang_id
 
-    copyright_str = (
-        f"© {style.copyright_years} Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. "
-        f"© 2026 矢倉 眞隆 (Masataka Yakura) (ゲンソウフォント / GenSou Font: {base_family_local} / {base_family_en}), "
-        f"licensed under the SIL Open Font License 1.1."
-    )
-    version_str = (
-        f"Version {FONT_VERSION}; based on {style.source_prefix}{region.code}-VF "
-        f"{style.upstream_version} ({style.upstream_release_tag})"
-    )
     en_records = {
-        0: copyright_str,
+        0: style.copyright_notice(region),
         1: legacy_family_en,
         2: legacy_subfamily,
         3: unique_id,
         4: full_name_en,
-        5: version_str,
+        5: style.version_string(region),
         6: ps_name,
         13: "This Font Software is licensed under the SIL Open Font License, Version 1.1.",
         14: "https://openfontlicense.org",
