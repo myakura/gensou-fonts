@@ -28,6 +28,7 @@ import unicodedata
 import numpy as np
 
 from fontTools.ttLib import TTFont, newTable
+from fontTools.misc.fixedTools import floatToFixedToFloat
 from fontTools.pens.recordingPen import RecordingPen
 from fontTools.pens.cu2quPen import Cu2QuMultiPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -261,7 +262,9 @@ def configure_avar_table(vf: TTFont, wght_segments: dict[float, float]) -> None:
         else:
             u_in = (w - 400.0) / (900.0 - 400.0)
             u_out = (t_adobe - t400) / (1.0 - t400)
-        wght_segs[float(np.clip(u_in, -1.0, 1.0))] = float(np.clip(u_out, -1.0, 1.0))
+        u_in_f = floatToFixedToFloat(float(np.clip(u_in, -1.0, 1.0)), 14)
+        u_out_f = floatToFixedToFloat(float(np.clip(u_out, -1.0, 1.0)), 14)
+        wght_segs[u_in_f] = u_out_f
 
     avar_tbl = newTable("avar")
     avar_tbl.segments = {
