@@ -42,6 +42,51 @@ def ensure_supported_region(region: RegionConfig) -> None:
 
 
 @dataclass(frozen=True, slots=True)
+class CondensationParams:
+    """
+    Geometric and optical condensation parameters for `wdth=70` master synthesis.
+    Derived from empirical stem/counter measurements against Source Han VF and
+    condensed Japanese UI/display typefaces (see docs/limitations-and-deferred-features.md).
+    """
+
+    target_wdth_ratio: float = 0.70
+    skel_scale_fullwidth: float = 0.735
+    skel_scale_narrow: float = 0.72
+    skel_scale_edge_or_tiling: float = 0.70
+    skel_scale_proportional: float = 0.78
+    skel_scale_yakumono: float = 0.85
+    stroke_scale_yakumono: float = 0.95
+    tabular_digit_adv_ratio: float = 0.80
+    empty_prop_adv_ratio: float = 0.82
+    prop_sb_scale: float = 0.85
+    prop_min_sb: int = 18
+    prop_min_sb_threshold: float = 5.0
+    prop_weight_decay: float = 0.08
+    yakumono_open_lsb_scale: float = 0.35
+    yakumono_open_rsb_scale: float = 0.75
+    yakumono_close_lsb_scale: float = 0.75
+    yakumono_close_rsb_scale: float = 0.35
+    yakumono_center_sb_scale: float = 0.48
+    yakumono_min_sb_sum: float = 420.0
+    yakumono_min_single_sb: float = 220.0
+    yakumono_asymmetry_min: float = 160.0
+    edge_touch_tol: float = 2.0
+    fullwidth_adv_threshold: int = 800
+    cjk_alpha_base: float = 0.99
+    cjk_alpha_density_slope: float = 0.04
+    cjk_alpha_weight_base: float = 0.06
+    cjk_alpha_weight_density_slope: float = 0.09
+    cjk_alpha_weight_exp: float = 1.15
+    v_stem_density_min: float = 1.5
+    v_stem_density_span: float = 5.5
+    scan_y_min: float = -40.0
+    scan_y_max: float = 780.0
+    scan_y_count: int = 18
+    cu2qu_max_err: float = 1.0
+    closing_drift_tol: float = 0.5
+
+
+@dataclass(frozen=True, slots=True)
 class StyleConfig:
     key: str
     label_en: str
@@ -55,6 +100,7 @@ class StyleConfig:
     stem_250: float
     stem_900: float
     alpha_prop_base: float
+    condensation: CondensationParams = CondensationParams()
 
     @property
     def gamma_skel(self) -> float:
@@ -282,3 +328,9 @@ WEIGHT_META: dict[int, WeightInfo] = {
 
 DEFAULT_STATIC_WIDTHS = [70, 75, 80, 88, 94]
 DEFAULT_STATIC_WEIGHTS = [400, 500, 700, 900]
+
+VF_NAMED_WIDTHS = [70, 75, 80, 88, 94, 100]
+VF_NAMED_WEIGHTS = [250, 300, 400, 500, 600, 700, 900]
+VF_MASTER_WEIGHTS = [250.0, 400.0, 900.0]
+VF_MASTER_WIDTHS = [100.0, 70.0]
+

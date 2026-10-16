@@ -41,11 +41,20 @@ from fontTools.designspaceLib import (
 from fontTools.varLib import build as varLib_build
 from fontTools.otlLib.builder import buildStatTable
 
+from dataclasses import dataclass
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (
     REGIONS,
     STYLES,
     FONT_VERSION,
+    WIDTH_META,
+    WEIGHT_META,
+    VF_NAMED_WIDTHS,
+    VF_NAMED_WEIGHTS,
+    VF_MASTER_WEIGHTS,
+    VF_MASTER_WIDTHS,
+    CondensationParams,
     RegionConfig,
     StyleConfig,
     ensure_supported_region,
@@ -56,12 +65,25 @@ type RecordingOp = tuple[str, tuple[Point2D, ...]]
 type RecordingOps = list[RecordingOp]
 type MasterKey = tuple[float, float]
 
-YS_SCAN = np.linspace(-40.0, 780.0, 18)[None, :]
-
 OPENING_YAKUMONO = set("〈《「『【〔〖〘〚〝（［｛｟“‘")
 CLOSING_YAKUMONO = set("、。，．〉》」』】〕〗〙〛〞〟）］｝｠”’")
 CENTERED_YAKUMONO = set("・：；！？‧")
 TABULAR_DIGITS = set("0123456789")
+CELL_TILING_CODEPOINTS = frozenset({0x3030, 0xFE33, 0xFE4B, 0xFE4C, 0xFE4F, 0xFF3F, 0xFFE3})
+
+
+@dataclass(frozen=True, slots=True)
+class GlyphClassification:
+    ch: str
+    cp: int
+    adv_w: int
+    is_halfwidth_cjk: bool
+    is_zero_adv: bool
+    is_proportional: bool
+    yakumono_kind: str | None
+    touches_left: bool
+    touches_right: bool
+    is_cell_or_edge_locked: bool
 
 
 def patch_unmapped_uvs_base_chars(font: TTFont) -> dict[int, str]:
@@ -115,6 +137,7 @@ def draw_masters_to_multi_pen(
     ops_250: RecordingOps,
     master_pts_lists: list[list[Point2D]],
     multi_pen: Cu2QuMultiPen,
+    closing_drift_tol: float = 0.5,
 ) -> None:
     idx = 0
     start_idx = 0
@@ -135,16 +158,16 @@ def draw_masters_to_multi_pen(
                 need_explicit_close_line = False
                 if is_last_seg:
                     # Check across 250 (master 0) and 900 (master 2) whether this
-                    # segment already returns to the contour start point (within 0.5 UPM
-                    # to absorb CFF2 fixed-point accumulation drift) or leaves an
-                    # implied closing line segment.
+                    # segment already returns to the contour start point (within
+                    # closing_drift_tol UPM to absorb CFF2 fixed-point accumulation
+                    # drift) or leaves an implied closing line segment.
                     p250_s = master_pts_lists[0][start_idx]
                     p250_e = master_pts_lists[0][last_i]
                     p900_s = master_pts_lists[2][start_idx]
                     p900_e = master_pts_lists[2][last_i]
                     d250 = max(abs(p250_e[0] - p250_s[0]), abs(p250_e[1] - p250_s[1]))
                     d900 = max(abs(p900_e[0] - p900_s[0]), abs(p900_e[1] - p900_s[1]))
-                    if d250 <= 0.5 and d900 <= 0.5:
+                    if d250 <= closing_drift_tol and d900 <= closing_drift_tol:
                         for pts in master_pts_lists:
                             pts[last_i] = pts[start_idx]
                     elif any(pts[last_i] == pts[start_idx] for pts in master_pts_lists):
@@ -169,9 +192,18 @@ def draw_masters_to_multi_pen(
                 getattr(multi_pen, op)()
 
 
-
-def fast_count_horizontal_strokes(ops: RecordingOps) -> float:
-    """Vectorized horizontal scanline crossing count."""
+def fast_count_vertical_stems(
+    ops: RecordingOps,
+    ys_scan: np.ndarray | None = None,
+) -> float:
+    """
+    Estimate the number of horizontally arranged vertical stems by counting
+    contour control-polygon crossings along horizontal scanlines (`ys_scan`).
+    Each vertical stem has two vertical contour edges, so the crossing count is
+    halved (`* 0.5`) and the 75th percentile across active scanlines is returned.
+    """
+    if ys_scan is None:
+        ys_scan = np.linspace(-40.0, 780.0, 18)[None, :]
     y1s: list[float] = []
     y2s: list[float] = []
     start_pt: Point2D | None = None
@@ -196,9 +228,12 @@ def fast_count_horizontal_strokes(ops: RecordingOps) -> float:
         return 1.0
     y1 = np.array(y1s, dtype=np.float64)[:, None]
     y2 = np.array(y2s, dtype=np.float64)[:, None]
-    crossings = np.sum((y1 <= YS_SCAN) ^ (y2 <= YS_SCAN), axis=0) * 0.5
+    crossings = np.sum((y1 <= ys_scan) ^ (y2 <= ys_scan), axis=0) * 0.5
     valid = crossings[crossings >= 1.0]
     return float(np.percentile(valid, 75)) if len(valid) else 1.0
+
+
+fast_count_horizontal_strokes = fast_count_vertical_stems
 
 
 def eval_avar_wght(
@@ -219,7 +254,12 @@ def eval_avar_wght(
     return float(np.interp(u, xs, ys))
 
 
-def classify_yakumono(ch: str, lsb: float, rsb: float) -> str | None:
+def classify_yakumono(
+    ch: str,
+    lsb: float,
+    rsb: float,
+    params: CondensationParams = CondensationParams(),
+) -> str | None:
     """
     Classify full-width CJK punctuation into 'opening', 'closing', or 'centered'.
     Uses explicit character sets first, with a geometry-based fallback on Unicode
@@ -237,12 +277,245 @@ def classify_yakumono(ch: str, lsb: float, rsb: float) -> str | None:
     if ch in CENTERED_YAKUMONO:
         return "centered"
     cat = unicodedata.category(ch)
-    if cat.startswith("P") and (lsb + rsb > 420) and (lsb > 220 or rsb > 220):
-        if lsb - rsb > 160:
+    if (
+        cat.startswith("P")
+        and (lsb + rsb > params.yakumono_min_sb_sum)
+        and (lsb > params.yakumono_min_single_sb or rsb > params.yakumono_min_single_sb)
+    ):
+        if lsb - rsb > params.yakumono_asymmetry_min:
             return "opening"
-        if rsb - lsb > 160:
+        if rsb - lsb > params.yakumono_asymmetry_min:
             return "closing"
     return None
+
+
+def classify_glyph(
+    ch_glyph: str,
+    adv_250: int,
+    adv_400: int,
+    adv_900: int,
+    lsb_400: float,
+    rsb_400: float,
+    params: CondensationParams,
+) -> GlyphClassification:
+    """Classify a glyph's width and condensation category from its codepoint and metrics."""
+    cp = ord(ch_glyph) if ch_glyph else 0
+    is_halfwidth_cjk = (
+        cp == 0x2002
+        or (0xFF61 <= cp <= 0xFF9F)
+        or (0xFFE8 <= cp <= 0xFFEE)
+    )
+    is_zero_adv = adv_400 == 0
+    is_proportional = (
+        (adv_250 != adv_900 or adv_400 < 900)
+        and not is_halfwidth_cjk
+        and not is_zero_adv
+    )
+    yakumono_kind = (
+        None
+        if (is_proportional or is_halfwidth_cjk or is_zero_adv)
+        else classify_yakumono(ch_glyph, lsb_400, rsb_400, params)
+    )
+    touches_left = False
+    touches_right = False
+    is_cell_or_edge_locked = False
+    if not is_proportional and not is_zero_adv and yakumono_kind is None:
+        is_fullwidth = adv_400 >= params.fullwidth_adv_threshold
+        touches_left = is_fullwidth and abs(lsb_400) <= params.edge_touch_tol
+        touches_right = is_fullwidth and abs(rsb_400) <= params.edge_touch_tol
+        is_kumimoji = 0x3300 <= cp <= 0x33FF
+        is_cell_tiling = (
+            (0x23BE <= cp <= 0x23CC)
+            or (0x2500 <= cp <= 0x259F)
+            or (0x25E2 <= cp <= 0x25E5)
+            or cp in CELL_TILING_CODEPOINTS
+        )
+        is_cell_or_edge_locked = (
+            is_cell_tiling or is_kumimoji or touches_left or touches_right
+        )
+    return GlyphClassification(
+        ch=ch_glyph,
+        cp=cp,
+        adv_w=adv_400,
+        is_halfwidth_cjk=is_halfwidth_cjk,
+        is_zero_adv=is_zero_adv,
+        is_proportional=is_proportional,
+        yakumono_kind=yakumono_kind,
+        touches_left=touches_left,
+        touches_right=touches_right,
+        is_cell_or_edge_locked=is_cell_or_edge_locked,
+    )
+
+
+def transform_condensed_glyph(
+    ops_250: RecordingOps,
+    pts_by_w: dict[float, np.ndarray],
+    adv_by_w: dict[float, int],
+    avar_t: dict[float, float],
+    weights: list[float],
+    oncurve_indices: list[int],
+    cls: GlyphClassification,
+    style: StyleConfig,
+    ys_scan: np.ndarray,
+) -> tuple[list[list[Point2D]], list[list[Point2D]], dict[float, int]]:
+    """
+    Pure NumPy coordinate transformation for a single glyph across weights.
+    Returns `(pts_100_lists, pts_70_lists, adv_70_by_w)`.
+    """
+    params = style.condensation
+    pts_250 = pts_by_w[250.0]
+    pts_400 = pts_by_w[400.0]
+    pts_900 = pts_by_w[900.0]
+    delta_250_900 = pts_900 - pts_250
+    skel_pts = pts_250 - style.gamma_skel * delta_250_900
+    xmax_400 = float(np.max(pts_400[oncurve_indices, 0]))
+
+    new_adv = int(round(cls.adv_w * params.target_wdth_ratio))
+    if not cls.is_proportional and not cls.is_zero_adv and cls.yakumono_kind is None:
+        v_stems = fast_count_vertical_stems(ops_250, ys_scan)
+        density = float(
+            np.clip(
+                (v_stems - params.v_stem_density_min) / params.v_stem_density_span,
+                0.0,
+                1.0,
+            )
+        )
+        if cls.is_cell_or_edge_locked:
+            s_skel = params.skel_scale_edge_or_tiling
+        else:
+            s_skel = (
+                params.skel_scale_fullwidth
+                if cls.adv_w >= params.fullwidth_adv_threshold
+                else params.skel_scale_narrow
+            )
+        x_center_orig = cls.adv_w * 0.5
+        x_center_new = new_adv * 0.5
+        skel_cond = np.copy(skel_pts)
+        skel_cond[:, 0] = x_center_new + s_skel * (skel_pts[:, 0] - x_center_orig)
+    else:
+        density = 0.0
+        skel_cond = skel_pts
+
+    pts_100_lists: list[list[Point2D]] = []
+    pts_70_lists: list[list[Point2D]] = []
+    adv_70_by_w: dict[float, int] = {}
+
+    for w in weights:
+        pts_w = pts_by_w[w]
+        aw = adv_by_w[w]
+        pts_100_lists.append(np.round(pts_w, 2).tolist())
+
+        r_vec = pts_w - skel_pts
+        w_norm = avar_t[w]
+
+        if cls.is_zero_adv:
+            alpha_prop = style.alpha_prop_base - params.prop_weight_decay * w_norm
+            s_zero = params.target_wdth_ratio if xmax_400 <= 0.0 else params.tabular_digit_adv_ratio
+            cond_pts = np.empty_like(pts_w)
+            cond_pts[:, 0] = np.round(s_zero * skel_pts[:, 0] + alpha_prop * r_vec[:, 0], 2)
+            cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
+            new_adv_w = 0
+        elif cls.is_proportional:
+            xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
+            xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
+            lsb_w = xmin_w
+            rsb_w = aw - xmax_w
+            ink_c = 0.5 * (xmin_w + xmax_w)
+            alpha_prop = style.alpha_prop_base - params.prop_weight_decay * w_norm
+            cond_x = (
+                ink_c
+                + params.skel_scale_proportional * (skel_pts[:, 0] - ink_c)
+                + alpha_prop * r_vec[:, 0]
+            )
+            c_xmin = float(np.min(cond_x[oncurve_indices]))
+            c_xmax = float(np.max(cond_x[oncurve_indices]))
+            c_width = c_xmax - c_xmin
+            if cls.ch in TABULAR_DIGITS:
+                new_adv_w = int(round(aw * params.tabular_digit_adv_ratio))
+                target_xmin = 0.5 * (new_adv_w - c_width)
+            else:
+                scaled_lsb = int(round(params.prop_sb_scale * lsb_w))
+                scaled_rsb = int(round(params.prop_sb_scale * rsb_w))
+                new_lsb = (
+                    max(params.prop_min_sb, scaled_lsb)
+                    if lsb_w > params.prop_min_sb_threshold
+                    else scaled_lsb
+                )
+                new_rsb = (
+                    max(params.prop_min_sb, scaled_rsb)
+                    if rsb_w > params.prop_min_sb_threshold
+                    else scaled_rsb
+                )
+                target_xmin = float(new_lsb)
+                new_adv_w = new_lsb + int(round(c_width)) + new_rsb
+            cond_pts = np.empty_like(pts_w)
+            cond_pts[:, 0] = np.round(cond_x + (target_xmin - c_xmin), 2)
+            cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
+        elif cls.yakumono_kind is not None:
+            xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
+            xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
+            lsb_w = xmin_w
+            rsb_w = aw - xmax_w
+            ink_c = 0.5 * (xmin_w + xmax_w)
+            cond_x = (
+                ink_c
+                + params.skel_scale_yakumono * (skel_pts[:, 0] - ink_c)
+                + params.stroke_scale_yakumono * r_vec[:, 0]
+            )
+            c_xmin = float(np.min(cond_x[oncurve_indices]))
+            c_xmax = float(np.max(cond_x[oncurve_indices]))
+            c_width = c_xmax - c_xmin
+            if cls.yakumono_kind == "opening":
+                new_lsb = int(round(params.yakumono_open_lsb_scale * lsb_w))
+                new_rsb = int(round(params.yakumono_open_rsb_scale * rsb_w))
+            elif cls.yakumono_kind == "closing":
+                new_lsb = int(round(params.yakumono_close_lsb_scale * lsb_w))
+                new_rsb = int(round(params.yakumono_close_rsb_scale * rsb_w))
+            else:
+                new_lsb = int(round(params.yakumono_center_sb_scale * lsb_w))
+                new_rsb = int(round(params.yakumono_center_sb_scale * rsb_w))
+            new_adv_w = new_lsb + int(round(c_width)) + new_rsb
+            cond_pts = np.empty_like(pts_w)
+            cond_pts[:, 0] = np.round(cond_x + (new_lsb - c_xmin), 2)
+            cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
+        else:
+            alpha_x = (
+                params.cjk_alpha_base - params.cjk_alpha_density_slope * density
+            ) - (
+                params.cjk_alpha_weight_base
+                + params.cjk_alpha_weight_density_slope * density
+            ) * (w_norm**params.cjk_alpha_weight_exp)
+            new_adv_w = new_adv
+            cond_x = skel_cond[:, 0] + alpha_x * r_vec[:, 0]
+            if cls.touches_left or cls.touches_right:
+                lsb_w = float(np.min(pts_w[oncurve_indices, 0]))
+                rsb_w = float(aw - np.max(pts_w[oncurve_indices, 0]))
+                c_xmin = float(np.min(cond_x[oncurve_indices]))
+                c_xmax = float(np.max(cond_x[oncurve_indices]))
+                r_target = params.target_wdth_ratio
+                if cls.touches_left and cls.touches_right:
+                    target_xmin = r_target * lsb_w
+                    target_xmax = new_adv_w - r_target * rsb_w
+                    if c_xmax > c_xmin:
+                        cond_x = target_xmin + (cond_x - c_xmin) * (
+                            (target_xmax - target_xmin) / (c_xmax - c_xmin)
+                        )
+                    else:
+                        cond_x = cond_x + (target_xmin - c_xmin)
+                elif cls.touches_left:
+                    target_xmin = r_target * lsb_w
+                    cond_x = cond_x + (target_xmin - c_xmin)
+                else:
+                    target_xmax = new_adv_w - r_target * rsb_w
+                    cond_x = cond_x + (target_xmax - c_xmax)
+            cond_pts = np.empty_like(pts_w)
+            cond_pts[:, 0] = np.round(cond_x, 2)
+            cond_pts[:, 1] = np.round(skel_cond[:, 1] + r_vec[:, 1], 2)
+
+        pts_70_lists.append(cond_pts.tolist())
+        adv_70_by_w[w] = new_adv_w
+
+    return pts_100_lists, pts_70_lists, adv_70_by_w
 
 
 def validate_upstream_vf_structure(font: TTFont) -> None:
@@ -322,34 +595,27 @@ def configure_stat_and_names(
 ) -> None:
     family_en, family_ps, family_local = style.family_names(region)
 
+    wght_stat_values = []
+    for w in VF_NAMED_WEIGHTS:
+        w_en, _, _, _ = WEIGHT_META[w]
+        entry: dict[str, object] = {"value": w, "name": w_en}
+        if w == 400:
+            entry["flags"] = 0x2
+        elif w == 700:
+            entry["linkedValue"] = 400
+        wght_stat_values.append(entry)
+
+    wdth_stat_values = []
+    for d in VF_NAMED_WIDTHS:
+        d_en, _, _ = WIDTH_META[d]
+        entry = {"value": d, "name": d_en}
+        if d == 100:
+            entry["flags"] = 0x2
+        wdth_stat_values.append(entry)
+
     stat_axes = [
-        dict(
-            tag="wght",
-            name="Weight",
-            ordering=0,
-            values=[
-                dict(value=250, name="ExtraLight"),
-                dict(value=300, name="Light"),
-                dict(value=400, name="Regular", flags=0x2),
-                dict(value=500, name="Medium"),
-                dict(value=600, name="SemiBold"),
-                dict(value=700, name="Bold", linkedValue=400),
-                dict(value=900, name="Black"),
-            ],
-        ),
-        dict(
-            tag="wdth",
-            name="Width",
-            ordering=1,
-            values=[
-                dict(value=70, name="ExtraCondensed"),
-                dict(value=75, name="Condensed"),
-                dict(value=80, name="SemiCondensed"),
-                dict(value=88, name="Narrow"),
-                dict(value=94, name="SemiNarrow"),
-                dict(value=100, name="Normal", flags=0x2),
-            ],
-        ),
+        dict(tag="wght", name="Weight", ordering=0, values=wght_stat_values),
+        dict(tag="wdth", name="Width", ordering=1, values=wdth_stat_values),
     ]
     buildStatTable(vf, stat_axes, macNames=False)
 
@@ -392,247 +658,14 @@ def configure_stat_and_names(
     name_tbl.setName(family_ps, 25, 3, 1, en_lang)
 
 
-def build_variable_font(
-    subset_font: TTFont,
-    region: RegionConfig,
-    style: StyleConfig,
-    out_ttf: Path,
-) -> TTFont:
-    t0 = time.time()
-    ensure_supported_region(region)
-    validate_upstream_vf_structure(subset_font)
-    cmap = subset_font.getBestCmap()
-    mapped_gnames = set(cmap.values()) | {".notdef"}
-    glyph_order = [g for g in subset_font.getGlyphOrder() if g in mapped_gnames]
-
-    gset250 = subset_font.getGlyphSet(location={"wght": 250.0}, normalized=False)
-    gset900 = subset_font.getGlyphSet(location={"wght": 900.0}, normalized=False)
-
-    wght_avar_segments: dict[float, float] = (
-        dict(subset_font["avar"].segments.get("wght", {}))
-        if "avar" in subset_font
-        else {}
-    )
-    weights = [250.0, 400.0, 900.0]
-    avar_t = {w: eval_avar_wght(wght_avar_segments, w) for w in weights}
-    widths = [100.0, 70.0]
-    master_keys: list[MasterKey] = [(w, d) for d in widths for w in weights]
-
-    gamma_skel = style.gamma_skel
-    alpha_prop_base = style.alpha_prop_base
-
-    tt_glyphs_per_master: dict[MasterKey, dict] = {k: {} for k in master_keys}
-    hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]] = {k: {} for k in master_keys}
-    tt_pens = [
-        TTGlyphPen(None, outputImpliedClosingLine=False) for _ in master_keys
-    ]
-    multi_pen = Cu2QuMultiPen(tt_pens, max_err=1.0, reverse_direction=True)
-
-    gname_to_char = {v: chr(k) for k, v in reversed(sorted(cmap.items()))}
-
-    total_glyphs = len(glyph_order)
-    for idx_g, gname in enumerate(glyph_order):
-        if idx_g > 0 and idx_g % 2500 == 0:
-            print(f"      Processed {idx_g}/{total_glyphs} glyphs ({time.time() - t0:.1f}s)...")
-
-        g250 = gset250[gname]
-        g900 = gset900[gname]
-        ops_250 = extract_recording(g250)
-        ops_900 = extract_recording(g900)
-        pts_250 = flatten_ops_points(ops_250)
-        pts_900 = flatten_ops_points(ops_900)
-
-        adv_250 = int(round(g250.width))
-        adv_900 = int(round(g900.width))
-        adv_by_w = {
-            w: int(round(adv_250 + avar_t[w] * (adv_900 - adv_250)))
-            for w in weights
-        }
-        adv_w = adv_by_w[400.0]
-        ch_glyph = gname_to_char.get(gname, "")
-        cp_glyph = ord(ch_glyph) if ch_glyph else 0
-        is_halfwidth_cjk = (
-            cp_glyph == 0x2002
-            or (0xFF61 <= cp_glyph <= 0xFF9F)
-            or (0xFFE8 <= cp_glyph <= 0xFFEE)
-        )
-        is_zero_adv = adv_w == 0
-        is_proportional = (
-            (adv_250 != adv_900 or adv_w < 900)
-            and not is_halfwidth_cjk
-            and not is_zero_adv
-        )
-
-        if len(pts_250) == 0 or len(pts_250) != len(pts_900):
-            cond_ratio = 0.0 if is_zero_adv else (0.82 if is_proportional else 0.70)
-            for w in weights:
-                aw = adv_by_w[w]
-                hmtx_per_master[(w, 100.0)][gname] = (aw, 0)
-                hmtx_per_master[(w, 70.0)][gname] = (int(round(aw * cond_ratio)), 0)
-                empty_g_100 = tt_pens[0].glyph()
-                empty_g_100.xMin = 0
-                empty_g_70 = tt_pens[0].glyph()
-                empty_g_70.xMin = 0
-                tt_glyphs_per_master[(w, 100.0)][gname] = empty_g_100
-                tt_glyphs_per_master[(w, 70.0)][gname] = empty_g_70
-            continue
-
-        delta_250_900 = pts_900 - pts_250
-        pts_400 = pts_250 + avar_t[400.0] * delta_250_900
-        pts_by_w = {250.0: pts_250, 400.0: pts_400, 900.0: pts_900}
-
-        skel_pts = pts_250 - gamma_skel * delta_250_900
-
-        oncurve_indices = [
-            idx_pt - 1
-            for idx_pt in np.cumsum([len(args) for _, args in ops_250 if args])
-        ]
-        xmin_400 = float(np.min(pts_400[oncurve_indices, 0]))
-        xmax_400 = float(np.max(pts_400[oncurve_indices, 0]))
-        lsb_400 = xmin_400
-        rsb_400 = adv_w - xmax_400
-        yakumono_kind = (
-            None
-            if (is_proportional or is_halfwidth_cjk or is_zero_adv)
-            else classify_yakumono(ch_glyph, lsb_400, rsb_400)
-        )
-
-        new_adv = int(round(adv_w * 0.70))
-        touches_left = False
-        touches_right = False
-        if not is_proportional and not is_zero_adv and yakumono_kind is None:
-            touches_left = adv_w >= 800 and abs(lsb_400) <= 2.0
-            touches_right = adv_w >= 800 and abs(rsb_400) <= 2.0
-            is_kumimoji = 0x3300 <= cp_glyph <= 0x33FF
-            is_cell_tiling = (
-                (0x23BE <= cp_glyph <= 0x23CC)
-                or (0x2500 <= cp_glyph <= 0x259F)
-                or (0x25E2 <= cp_glyph <= 0x25E5)
-                or cp_glyph in (0x3030, 0xFE33, 0xFE4B, 0xFE4C, 0xFE4F, 0xFF3F, 0xFFE3)
-            )
-            h_strokes = fast_count_horizontal_strokes(ops_250)
-            density = float(np.clip((h_strokes - 1.5) / 5.5, 0.0, 1.0))
-            if is_cell_tiling or is_kumimoji or touches_left or touches_right:
-                s_skel = 0.70
-            else:
-                s_skel = 0.735 if adv_w >= 800 else 0.72
-            x_center_orig = adv_w * 0.5
-            x_center_new = new_adv * 0.5
-            skel_cond = np.copy(skel_pts)
-            skel_cond[:, 0] = x_center_new + s_skel * (skel_pts[:, 0] - x_center_orig)
-        else:
-            density = 0.0
-            skel_cond = skel_pts
-
-        pts_100_lists: list[list[Point2D]] = []
-        pts_70_lists: list[list[Point2D]] = []
-        for w in weights:
-            pts_w = pts_by_w[w]
-            aw = adv_by_w[w]
-            pts_100_lists.append(np.round(pts_w, 2).tolist())
-            hmtx_per_master[(w, 100.0)][gname] = (aw, 0)
-
-            r_vec = pts_w - skel_pts
-            w_norm = avar_t[w]
-
-            if is_zero_adv:
-                alpha_prop = alpha_prop_base - 0.08 * w_norm
-                s_zero = 0.70 if xmax_400 <= 0.0 else 0.80
-                cond_pts = np.empty_like(pts_w)
-                cond_pts[:, 0] = np.round(s_zero * skel_pts[:, 0] + alpha_prop * r_vec[:, 0], 2)
-                cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
-                new_adv_w = 0
-            elif is_proportional:
-                xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
-                xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
-                lsb_w = xmin_w
-                rsb_w = aw - xmax_w
-                ink_c = 0.5 * (xmin_w + xmax_w)
-                alpha_prop = alpha_prop_base - 0.08 * w_norm
-                cond_x = ink_c + 0.78 * (skel_pts[:, 0] - ink_c) + alpha_prop * r_vec[:, 0]
-                c_xmin = float(np.min(cond_x[oncurve_indices]))
-                c_xmax = float(np.max(cond_x[oncurve_indices]))
-                c_width = c_xmax - c_xmin
-                if ch_glyph in TABULAR_DIGITS:
-                    new_adv_w = int(round(aw * 0.80))
-                    target_xmin = 0.5 * (new_adv_w - c_width)
-                else:
-                    new_lsb = max(18, int(round(0.85 * lsb_w))) if lsb_w > 5 else int(round(0.85 * lsb_w))
-                    new_rsb = max(18, int(round(0.85 * rsb_w))) if rsb_w > 5 else int(round(0.85 * rsb_w))
-                    target_xmin = float(new_lsb)
-                    new_adv_w = new_lsb + int(round(c_width)) + new_rsb
-                cond_pts = np.empty_like(pts_w)
-                cond_pts[:, 0] = np.round(cond_x + (target_xmin - c_xmin), 2)
-                cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
-            elif yakumono_kind is not None:
-                xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
-                xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
-                lsb_w = xmin_w
-                rsb_w = aw - xmax_w
-                ink_c = 0.5 * (xmin_w + xmax_w)
-                cond_x = ink_c + 0.85 * (skel_pts[:, 0] - ink_c) + 0.95 * r_vec[:, 0]
-                c_xmin = float(np.min(cond_x[oncurve_indices]))
-                c_xmax = float(np.max(cond_x[oncurve_indices]))
-                c_width = c_xmax - c_xmin
-                if yakumono_kind == "opening":
-                    new_lsb = int(round(0.35 * lsb_w))
-                    new_rsb = int(round(0.75 * rsb_w))
-                elif yakumono_kind == "closing":
-                    new_lsb = int(round(0.75 * lsb_w))
-                    new_rsb = int(round(0.35 * rsb_w))
-                else:
-                    new_lsb = int(round(0.48 * lsb_w))
-                    new_rsb = int(round(0.48 * rsb_w))
-                new_adv_w = new_lsb + int(round(c_width)) + new_rsb
-                cond_pts = np.empty_like(pts_w)
-                cond_pts[:, 0] = np.round(cond_x + (new_lsb - c_xmin), 2)
-                cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
-            else:
-                alpha_x = (0.99 - 0.04 * density) - (0.06 + 0.09 * density) * (w_norm**1.15)
-                new_adv_w = new_adv
-                cond_x = skel_cond[:, 0] + alpha_x * r_vec[:, 0]
-                if touches_left or touches_right:
-                    lsb_w = float(np.min(pts_w[oncurve_indices, 0]))
-                    rsb_w = float(aw - np.max(pts_w[oncurve_indices, 0]))
-                    c_xmin = float(np.min(cond_x[oncurve_indices]))
-                    c_xmax = float(np.max(cond_x[oncurve_indices]))
-                    if touches_left and touches_right:
-                        target_xmin = 0.70 * lsb_w
-                        target_xmax = new_adv_w - 0.70 * rsb_w
-                        if c_xmax > c_xmin:
-                            cond_x = target_xmin + (cond_x - c_xmin) * (
-                                (target_xmax - target_xmin) / (c_xmax - c_xmin)
-                            )
-                        else:
-                            cond_x = cond_x + (target_xmin - c_xmin)
-                    elif touches_left:
-                        target_xmin = 0.70 * lsb_w
-                        cond_x = cond_x + (target_xmin - c_xmin)
-                    else:
-                        target_xmax = new_adv_w - 0.70 * rsb_w
-                        cond_x = cond_x + (target_xmax - c_xmax)
-                cond_pts = np.empty_like(pts_w)
-                cond_pts[:, 0] = np.round(cond_x, 2)
-                cond_pts[:, 1] = np.round(skel_cond[:, 1] + r_vec[:, 1], 2)
-
-            pts_70_lists.append(cond_pts.tolist())
-            hmtx_per_master[(w, 70.0)][gname] = (new_adv_w, 0)
-
-        draw_masters_to_multi_pen(ops_250, pts_100_lists + pts_70_lists, multi_pen)
-
-        for k, pen in zip(master_keys, tt_pens):
-            g = pen.glyph()
-            if g.numberOfContours > 0 and len(g.flags) > 0:
-                g.flags[0] |= 0x40  # OVERLAP_SIMPLE
-            g.xMin = 0
-            tt_glyphs_per_master[k][gname] = g
-
-    print(
-        f"[2/3] Synthesized 6 masters ({total_glyphs} glyphs) in {time.time() - t0:.2f}s"
-    )
-
-    t1 = time.time()
-    template_f = subset_font
+def assemble_master_ttfonts(
+    template_f: TTFont,
+    glyph_order: list[str],
+    master_keys: list[MasterKey],
+    tt_glyphs_per_master: dict[MasterKey, dict],
+    hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]],
+) -> dict[MasterKey, TTFont]:
+    """Assemble the 6 TrueType master TTFont objects from synthesized glyf and hmtx dictionaries."""
     for tbl in ("CFF2", "fvar", "avar", "HVAR", "STAT"):
         if tbl in template_f:
             del template_f[tbl]
@@ -690,23 +723,32 @@ def build_variable_font(
             base_f["OS/2"].ySuperscriptXSize = int(round(base_f["OS/2"].ySuperscriptXSize * scale_d))
 
         master_ttfonts[k] = base_f
+    return master_ttfonts
 
+
+def build_designspace(
+    master_keys: list[MasterKey],
+    master_ttfonts: dict[MasterKey, TTFont],
+    region: RegionConfig,
+    style: StyleConfig,
+) -> DesignSpaceDocument:
+    """Create the 2-axis (wght x wdth) DesignSpaceDocument with sources and named instances."""
     ds = DesignSpaceDocument()
 
     ax_wght = AxisDescriptor()
     ax_wght.tag = "wght"
     ax_wght.name = "Weight"
-    ax_wght.minimum = 250.0
+    ax_wght.minimum = min(VF_MASTER_WEIGHTS)
     ax_wght.default = 400.0
-    ax_wght.maximum = 900.0
+    ax_wght.maximum = max(VF_MASTER_WEIGHTS)
     ds.addAxis(ax_wght)
 
     ax_wdth = AxisDescriptor()
     ax_wdth.tag = "wdth"
     ax_wdth.name = "Width"
-    ax_wdth.minimum = 70.0
+    ax_wdth.minimum = min(VF_MASTER_WIDTHS)
     ax_wdth.default = 100.0
-    ax_wdth.maximum = 100.0
+    ax_wdth.maximum = max(VF_MASTER_WIDTHS)
     ds.addAxis(ax_wdth)
 
     for k in master_keys:
@@ -722,32 +764,172 @@ def build_variable_font(
         ds.addSource(src)
 
     family_en, family_ps, _ = style.family_names(region)
-    named_widths = [
-        (100.0, "", ""),
-        (94.0, "SemiNarrow ", "SemiNarrow"),
-        (88.0, "Narrow ", "Narrow"),
-        (80.0, "SemiCondensed ", "SemiCond"),
-        (75.0, "Condensed ", "Cond"),
-        (70.0, "ExtraCondensed ", "ExtraCond"),
-    ]
-    named_weights = [
-        (250.0, "ExtraLight", "ExtraLight"),
-        (300.0, "Light", "Light"),
-        (400.0, "Regular", "Regular"),
-        (500.0, "Medium", "Medium"),
-        (600.0, "SemiBold", "SemiBold"),
-        (700.0, "Bold", "Bold"),
-        (900.0, "Black", "Black"),
-    ]
-    for d_val, d_label, d_ps in named_widths:
-        for w_val, w_label, w_ps in named_weights:
+    for d_int in reversed(VF_NAMED_WIDTHS):
+        d_en, d_ps_short, _ = WIDTH_META[d_int]
+        d_label = "" if d_int == 100 else f"{d_en} "
+        d_ps = "" if d_int == 100 else d_ps_short
+        for w_int in VF_NAMED_WEIGHTS:
+            w_en, w_ps, _, _ = WEIGHT_META[w_int]
             inst = InstanceDescriptor()
             inst.familyName = family_en
-            style_name = f"{d_label}{w_label}".strip()
-            inst.styleName = style_name
+            inst.styleName = f"{d_label}{w_en}".strip()
             inst.postScriptFontName = f"{family_ps}{d_ps}-{w_ps}"
-            inst.location = {"Weight": w_val, "Width": d_val}
+            inst.location = {"Weight": float(w_int), "Width": float(d_int)}
             ds.addInstance(inst)
+
+    return ds
+
+
+def build_variable_font(
+    subset_font: TTFont,
+    region: RegionConfig,
+    style: StyleConfig,
+    out_ttf: Path,
+) -> TTFont:
+    t0 = time.time()
+    ensure_supported_region(region)
+    validate_upstream_vf_structure(subset_font)
+    params = style.condensation
+    cmap = subset_font.getBestCmap()
+    mapped_gnames = set(cmap.values()) | {".notdef"}
+    glyph_order = [g for g in subset_font.getGlyphOrder() if g in mapped_gnames]
+
+    gset250 = subset_font.getGlyphSet(location={"wght": 250.0}, normalized=False)
+    gset900 = subset_font.getGlyphSet(location={"wght": 900.0}, normalized=False)
+
+    wght_avar_segments: dict[float, float] = (
+        dict(subset_font["avar"].segments.get("wght", {}))
+        if "avar" in subset_font
+        else {}
+    )
+    weights = list(VF_MASTER_WEIGHTS)
+    avar_t = {w: eval_avar_wght(wght_avar_segments, w) for w in weights}
+    widths = list(VF_MASTER_WIDTHS)
+    master_keys: list[MasterKey] = [(w, d) for d in widths for w in weights]
+
+    ys_scan = np.linspace(params.scan_y_min, params.scan_y_max, params.scan_y_count)[None, :]
+
+    tt_glyphs_per_master: dict[MasterKey, dict] = {k: {} for k in master_keys}
+    hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]] = {k: {} for k in master_keys}
+    tt_pens = [
+        TTGlyphPen(None, outputImpliedClosingLine=False) for _ in master_keys
+    ]
+    multi_pen = Cu2QuMultiPen(
+        tt_pens,
+        max_err=params.cu2qu_max_err,
+        reverse_direction=True,
+    )
+
+    gname_to_char = {v: chr(k) for k, v in reversed(sorted(cmap.items()))}
+
+    total_glyphs = len(glyph_order)
+    for idx_g, gname in enumerate(glyph_order):
+        if idx_g > 0 and idx_g % 2500 == 0:
+            print(f"      Processed {idx_g}/{total_glyphs} glyphs ({time.time() - t0:.1f}s)...")
+
+        g250 = gset250[gname]
+        g900 = gset900[gname]
+        ops_250 = extract_recording(g250)
+        ops_900 = extract_recording(g900)
+        pts_250 = flatten_ops_points(ops_250)
+        pts_900 = flatten_ops_points(ops_900)
+
+        adv_250 = int(round(g250.width))
+        adv_900 = int(round(g900.width))
+        adv_by_w = {
+            w: int(round(adv_250 + avar_t[w] * (adv_900 - adv_250)))
+            for w in weights
+        }
+        adv_w = adv_by_w[400.0]
+        ch_glyph = gname_to_char.get(gname, "")
+
+        if len(pts_250) == 0 or len(pts_250) != len(pts_900):
+            empty_cls = classify_glyph(
+                ch_glyph, adv_250, adv_w, adv_900, 0.0, float(adv_w), params
+            )
+            cond_ratio = (
+                0.0
+                if empty_cls.is_zero_adv
+                else (
+                    params.empty_prop_adv_ratio
+                    if empty_cls.is_proportional
+                    else params.target_wdth_ratio
+                )
+            )
+            for w in weights:
+                aw = adv_by_w[w]
+                hmtx_per_master[(w, 100.0)][gname] = (aw, 0)
+                hmtx_per_master[(w, 70.0)][gname] = (int(round(aw * cond_ratio)), 0)
+                empty_g_100 = tt_pens[0].glyph()
+                empty_g_100.xMin = 0
+                empty_g_70 = tt_pens[0].glyph()
+                empty_g_70.xMin = 0
+                tt_glyphs_per_master[(w, 100.0)][gname] = empty_g_100
+                tt_glyphs_per_master[(w, 70.0)][gname] = empty_g_70
+            continue
+
+        delta_250_900 = pts_900 - pts_250
+        pts_400 = pts_250 + avar_t[400.0] * delta_250_900
+        pts_by_w = {250.0: pts_250, 400.0: pts_400, 900.0: pts_900}
+
+        oncurve_indices = [
+            idx_pt - 1
+            for idx_pt in np.cumsum([len(args) for _, args in ops_250 if args])
+        ]
+        xmin_400 = float(np.min(pts_400[oncurve_indices, 0]))
+        xmax_400 = float(np.max(pts_400[oncurve_indices, 0]))
+        cls = classify_glyph(
+            ch_glyph,
+            adv_250,
+            adv_w,
+            adv_900,
+            xmin_400,
+            adv_w - xmax_400,
+            params,
+        )
+
+        pts_100_lists, pts_70_lists, adv_70_by_w = transform_condensed_glyph(
+            ops_250,
+            pts_by_w,
+            adv_by_w,
+            avar_t,
+            weights,
+            oncurve_indices,
+            cls,
+            style,
+            ys_scan,
+        )
+        for w in weights:
+            hmtx_per_master[(w, 100.0)][gname] = (adv_by_w[w], 0)
+            hmtx_per_master[(w, 70.0)][gname] = (adv_70_by_w[w], 0)
+
+        draw_masters_to_multi_pen(
+            ops_250,
+            pts_100_lists + pts_70_lists,
+            multi_pen,
+            closing_drift_tol=params.closing_drift_tol,
+        )
+
+        for k, pen in zip(master_keys, tt_pens):
+            g = pen.glyph()
+            if g.numberOfContours > 0 and len(g.flags) > 0:
+                g.flags[0] |= 0x40  # OVERLAP_SIMPLE
+            g.xMin = 0
+            tt_glyphs_per_master[k][gname] = g
+
+    print(
+        f"[2/3] Synthesized 6 masters ({total_glyphs} glyphs) in {time.time() - t0:.2f}s"
+    )
+
+    t1 = time.time()
+    master_ttfonts = assemble_master_ttfonts(
+        subset_font,
+        glyph_order,
+        master_keys,
+        tt_glyphs_per_master,
+        hmtx_per_master,
+    )
+    ds = build_designspace(master_keys, master_ttfonts, region, style)
 
     vf, _, _ = varLib_build(ds, exclude=["STAT", "avar"])
     configure_avar_table(vf, wght_avar_segments)
