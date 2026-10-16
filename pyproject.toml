@@ -4,14 +4,9 @@ version = "0.1.0"
 description = "Build scripts for GenSou Sans and GenSou Serif 2-axis (wght x wdth) Variable and Static Japanese fonts"
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.15"
+requires-python = ">=3.14"
 dependencies = [
-    "fonttools>=4.50.0",
-    "cu2qu>=1.6.7",
+    "fonttools>=4.67.0",
     "numpy>=1.26.0",
 ]
 
-[project.optional-dependencies]
-showcase = [
-    "scipy>=1.11.0",
-]
