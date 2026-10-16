@@ -253,12 +253,12 @@ def configure_avar_table(vf: TTFont, wght_segments: dict[float, float]) -> None:
     so intermediate weights (300, 350, 500, 600, 700) match upstream stem weights identically.
     """
     if not wght_segments:
-        return
+        raise ValueError("Upstream 'avar' table is missing 'wght' segments.")
     t400 = eval_avar_wght(wght_segments, 400.0)
-    if t400 <= 0.0 or t400 >= 1.0:
-        return
+    if not (0.0 < t400 < 1.0):
+        raise ValueError(f"Invalid t400={t400} evaluated from upstream avar segments.")
 
-    wght_segs: dict[float, float] = {}
+    wght_segs: dict[float, float] = {-1.0: -1.0, 0.0: 0.0, 1.0: 1.0}
     for u_src, t_adobe in sorted(wght_segments.items()):
         if u_src < 0.0:
             continue
