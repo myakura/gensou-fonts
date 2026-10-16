@@ -21,6 +21,7 @@ from config import (
     FONT_VERSION,
     DEFAULT_STATIC_WIDTHS,
     DEFAULT_STATIC_WEIGHTS,
+    ensure_source_date_epoch,
     ensure_supported_region,
 )
 from build_vf import prepare_working_font, build_variable_font
@@ -83,6 +84,7 @@ def main() -> None:
         help="Package built fonts into release ZIP archives and generate RELEASE_NOTES.md",
     )
     args = parser.parse_args()
+    ensure_source_date_epoch()
 
     t_start = time.time()
     region_keys = list(REGIONS.keys()) if "all" in args.region else args.region

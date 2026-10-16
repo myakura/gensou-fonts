@@ -8,11 +8,36 @@ from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
+import subprocess
 
-# Default to 2026-01-01T00:00:00Z when SOURCE_DATE_EPOCH is not set in the environment
-# so fontTools (`head.modified`) and release ZIP archives are bit-for-bit reproducible.
+# Fallback epoch (2026-01-01T00:00:00Z) if neither SOURCE_DATE_EPOCH nor git history is available.
 DEFAULT_SOURCE_DATE_EPOCH = 1767225600
-os.environ.setdefault("SOURCE_DATE_EPOCH", str(DEFAULT_SOURCE_DATE_EPOCH))
+
+
+def ensure_source_date_epoch() -> int:
+    """
+    Ensure `SOURCE_DATE_EPOCH` is set in `os.environ` for reproducible fontTools
+    (`head.modified`) and release ZIP builds. Uses the existing environment variable
+    if set, otherwise defaults to the latest git commit timestamp (`git log -1 --format=%ct`).
+    """
+    existing = os.environ.get("SOURCE_DATE_EPOCH")
+    if existing:
+        return int(existing)
+    repo_root = Path(__file__).resolve().parent.parent
+    try:
+        res = subprocess.run(
+            ["git", "log", "-1", "--format=%ct"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        epoch = int(res.stdout.strip())
+    except ( subprocess.SubprocessError, OSError, ValueError ):
+        epoch = DEFAULT_SOURCE_DATE_EPOCH
+    os.environ["SOURCE_DATE_EPOCH"] = str(epoch)
+    return epoch
 
 
 type WidthInfo = tuple[str, str, int]

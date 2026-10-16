@@ -35,6 +35,7 @@ from config import (
     DEFAULT_STATIC_WEIGHTS,
     RegionConfig,
     StyleConfig,
+    ensure_source_date_epoch,
     ensure_supported_region,
 )
 
@@ -219,6 +220,7 @@ def export_instances(
     out_dir: Path,
 ) -> list[ManifestEntry]:
     ensure_supported_region(region)
+    ensure_source_date_epoch()  # Pin head.modified via SOURCE_DATE_EPOCH
     if not vf_path.exists():
         raise FileNotFoundError(
             f"Variable font not found: {vf_path}. Run `python scripts/build_vf.py --region {region.key}` first."
@@ -318,6 +320,7 @@ def main() -> None:
         help="Base distribution directory (default: dist)",
     )
     args = parser.parse_args()
+    ensure_source_date_epoch()
 
     region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
     style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]

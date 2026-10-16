@@ -57,6 +57,7 @@ from config import (
     CondensationParams,
     RegionConfig,
     StyleConfig,
+    ensure_source_date_epoch,
     ensure_supported_region,
 )
 
@@ -1116,6 +1117,7 @@ def main() -> None:
         help="Output base directory (default: dist)",
     )
     args = parser.parse_args()
+    ensure_source_date_epoch()
 
     region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
     style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]
