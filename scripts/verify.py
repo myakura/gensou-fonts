@@ -15,7 +15,8 @@ Checks:
    the cell boundary (`|lsb| <= 2` or `|rsb| <= 2`) at `wdth=100` (#4).
 6. OpenType table invariants (`fvar`, `avar` required -1/0/1 mappings, `STAT`,
    no unreferenced `nameID >= 256`).
-7. Static font GDI `nameID 1` length <= 31 chars and zero 31-char truncation collisions (#5).
+7. Static font GDI `nameID 1` length <= 31 chars, zero 31-char truncation collisions,
+   and consistent non-RIBBI width abbreviations per width (#5).
 8. CJK sidebearing (`lsb + rsb`) distribution summary across widths and weights (#3).
 
 Usage:
@@ -296,15 +297,23 @@ def verify_style(
         if static_paths:
             long_n1: list[tuple[str, str, int]] = []
             trunc_groups: dict[tuple[str, str], list[str]] = {}
+            non_ribbi_prefixes: dict[str, set[str]] = {}
             for sp in static_paths:
                 sf = TTFont(sp, lazy=True)
                 n1 = sf["name"].getName(1, 3, 1, 0x0409).toUnicode()
                 n2 = sf["name"].getName(2, 3, 1, 0x0409).toUnicode()
+                n16 = sf["name"].getName(16, 3, 1, 0x0409).toUnicode()
+                n17 = sf["name"].getName(17, 3, 1, 0x0409).toUnicode()
                 if len(n1) > 31:
                     long_n1.append((sp.name, n1, len(n1)))
                 key = (n1[:31].rstrip(), n2)
                 trunc_groups.setdefault(key, []).append(sp.name)
+                if n17 not in ("Regular", "Bold"):
+                    non_ribbi_prefixes.setdefault(n16, set()).add(n1.rsplit(" ", 1)[0])
             collisions = [(k, v) for k, v in trunc_groups.items() if len(v) > 1]
+            inconsistent_prefixes = {
+                k: sorted(v) for k, v in non_ribbi_prefixes.items() if len(v) > 1
+            }
             if long_n1:
                 errors.append(
                     f"[{family_ps}] {len(long_n1)} static fonts have nameID 1 > 31 chars: {long_n1[:5]}"
@@ -313,9 +322,14 @@ def verify_style(
                 errors.append(
                     f"[{family_ps}] Static font GDI 31-char truncation collisions: {collisions}"
                 )
-            if not long_n1 and not collisions:
+            if inconsistent_prefixes:
+                errors.append(
+                    f"[{family_ps}] Inconsistent GDI non-RIBBI width prefixes within same width: {inconsistent_prefixes}"
+                )
+            if not long_n1 and not collisions and not inconsistent_prefixes:
                 print(
-                    f"  [OK] {len(static_paths)} static fonts: all nameID 1 <= 31 chars, 0 GDI collisions"
+                    f"  [OK] {len(static_paths)} static fonts: all nameID 1 <= 31 chars, "
+                    f"0 GDI collisions, consistent width prefixes"
                 )
 
     # 7. Kanji sidebearing check (#3)

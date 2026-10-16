@@ -97,15 +97,16 @@ def format_gdi_legacy_family(
             return cand
         return f"{base_family_en} {GDI_WIDTH_SHORT.get(w_short, w_short)}"
 
-    cand = f"{base_family_en} {w_short} {wt_name}"
-    if len(cand) <= 31:
-        return cand
-    w_gdi = GDI_WIDTH_SHORT.get(w_short, w_short)
-    cand = f"{base_family_en} {w_gdi} {wt_name}"
+    w_non_ribbi = (
+        w_short
+        if len(f"{base_family_en} {w_short} Medium") <= 31
+        else GDI_WIDTH_SHORT.get(w_short, w_short)
+    )
+    cand = f"{base_family_en} {w_non_ribbi} {wt_name}"
     if len(cand) <= 31:
         return cand
     wt_gdi = GDI_WEIGHT_SHORT.get(wt_name, wt_name)
-    return f"{base_family_en} {w_gdi} {wt_gdi}"
+    return f"{base_family_en} {w_non_ribbi} {wt_gdi}"
 
 
 def update_static_metadata(
