@@ -45,11 +45,15 @@ def create_zip_archive(
     zip_path: Path,
     root_folder: str,
     files_to_pack: list[tuple[Path, str]],
+    inline_texts: list[tuple[str, str]] | None = None,
 ) -> tuple[int, str]:
     zip_path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(
         zip_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
     ) as zf:
+        for rel_dest, text_content in inline_texts or []:
+            arcname = f"{root_folder}/{rel_dest}"
+            zf.writestr(arcname, text_content)
         for src_path, rel_dest in files_to_pack:
             arcname = f"{root_folder}/{rel_dest}"
             zf.write(src_path, arcname=arcname)
@@ -58,9 +62,19 @@ def create_zip_archive(
     return size_bytes, sha256
 
 
+def render_style_ofl_text(repo_root: Path, style: StyleConfig) -> str:
+    ofl_path = repo_root / "OFL.txt"
+    text = ofl_path.read_text(encoding="utf-8")
+    return text.replace(
+        "Copyright 2014-2025 Adobe",
+        f"Copyright {style.copyright_years} Adobe",
+        1,
+    )
+
+
 def collect_doc_files(repo_root: Path) -> list[tuple[Path, str]]:
     docs: list[tuple[Path, str]] = []
-    for name in ("OFL.txt", "README.md", "README.ja.md"):
+    for name in ("LICENSE", "README.md", "README.ja.md"):
         p = repo_root / name
         if p.exists():
             docs.append((p, name))
@@ -99,6 +113,7 @@ def package_style(
     include_static: bool = True,
 ) -> list[dict[str, str | int]]:
     doc_files = collect_doc_files(repo_root)
+    ofl_inline = [("OFL.txt", render_style_ofl_text(repo_root, style))]
     assets: list[dict[str, str | int]] = []
     family_en, family_ps, family_local = style.family_names(region)
 
@@ -111,7 +126,7 @@ def package_style(
     if len(var_files) > len(doc_files):
         stem = f"{family_ps}-Variable-{version_tag}"
         zip_path = style_release_dir / f"{stem}.zip"
-        size_b, sha = create_zip_archive(zip_path, stem, var_files)
+        size_b, sha = create_zip_archive(zip_path, stem, var_files, inline_texts=ofl_inline)
         print(f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}...")
         assets.append(
             {
@@ -149,7 +164,9 @@ def package_style(
             )
             stem = f"{family_ps}-Static-{version_tag}"
             zip_path = style_release_dir / f"{stem}.zip"
-            size_b, sha = create_zip_archive(zip_path, stem, static_files)
+            size_b, sha = create_zip_archive(
+                zip_path, stem, static_files, inline_texts=ofl_inline
+            )
             print(
                 f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}..."
             )
