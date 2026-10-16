@@ -418,16 +418,26 @@ def build_variable_font(
 
         skel_pts = pts_250 - gamma_skel * delta_250_900
 
-        xmin_400 = float(np.min(pts_400[:, 0]))
-        xmax_400 = float(np.max(pts_400[:, 0]))
+        oncurve_indices = [
+            idx_pt - 1
+            for idx_pt in np.cumsum([len(args) for _, args in ops_250 if args])
+        ]
+        xmin_400 = float(np.min(pts_400[oncurve_indices, 0]))
+        xmax_400 = float(np.max(pts_400[oncurve_indices, 0]))
+        lsb_400 = xmin_400
+        rsb_400 = adv_w - xmax_400
         yakumono_kind = (
             None
             if (is_proportional or is_halfwidth_cjk or is_zero_adv)
-            else classify_yakumono(ch_glyph, xmin_400, adv_w - xmax_400)
+            else classify_yakumono(ch_glyph, lsb_400, rsb_400)
         )
 
         new_adv = int(round(adv_w * 0.70))
+        touches_left = False
+        touches_right = False
         if not is_proportional and not is_zero_adv and yakumono_kind is None:
+            touches_left = adv_w >= 800 and abs(lsb_400) <= 2.0
+            touches_right = adv_w >= 800 and abs(rsb_400) <= 2.0
             is_kumimoji = 0x3300 <= cp_glyph <= 0x33FF
             is_cell_tiling = (
                 (0x23BE <= cp_glyph <= 0x23CC)
@@ -437,7 +447,10 @@ def build_variable_font(
             )
             h_strokes = fast_count_horizontal_strokes(ops_250)
             density = float(np.clip((h_strokes - 1.5) / 5.5, 0.0, 1.0))
-            s_skel = 0.70 if (is_cell_tiling or is_kumimoji) else (0.735 if adv_w >= 800 else 0.72)
+            if is_cell_tiling or is_kumimoji or touches_left or touches_right:
+                s_skel = 0.70
+            else:
+                s_skel = 0.735 if adv_w >= 800 else 0.72
             x_center_orig = adv_w * 0.5
             x_center_new = new_adv * 0.5
             skel_cond = np.copy(skel_pts)
@@ -465,15 +478,15 @@ def build_variable_font(
                 cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
                 new_adv_w = 0
             elif is_proportional:
-                xmin_w = float(np.min(pts_w[:, 0]))
-                xmax_w = float(np.max(pts_w[:, 0]))
+                xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
+                xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
                 lsb_w = xmin_w
                 rsb_w = aw - xmax_w
                 ink_c = 0.5 * (xmin_w + xmax_w)
                 alpha_prop = alpha_prop_base - 0.08 * w_norm
                 cond_x = ink_c + 0.78 * (skel_pts[:, 0] - ink_c) + alpha_prop * r_vec[:, 0]
-                c_xmin = float(np.min(cond_x))
-                c_xmax = float(np.max(cond_x))
+                c_xmin = float(np.min(cond_x[oncurve_indices]))
+                c_xmax = float(np.max(cond_x[oncurve_indices]))
                 c_width = c_xmax - c_xmin
                 if ch_glyph in TABULAR_DIGITS:
                     new_adv_w = int(round(aw * 0.80))
@@ -487,14 +500,14 @@ def build_variable_font(
                 cond_pts[:, 0] = np.round(cond_x + (target_xmin - c_xmin), 2)
                 cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
             elif yakumono_kind is not None:
-                xmin_w = float(np.min(pts_w[:, 0]))
-                xmax_w = float(np.max(pts_w[:, 0]))
+                xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
+                xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
                 lsb_w = xmin_w
                 rsb_w = aw - xmax_w
                 ink_c = 0.5 * (xmin_w + xmax_w)
                 cond_x = ink_c + 0.85 * (skel_pts[:, 0] - ink_c) + 0.95 * r_vec[:, 0]
-                c_xmin = float(np.min(cond_x))
-                c_xmax = float(np.max(cond_x))
+                c_xmin = float(np.min(cond_x[oncurve_indices]))
+                c_xmax = float(np.max(cond_x[oncurve_indices]))
                 c_width = c_xmax - c_xmin
                 if yakumono_kind == "opening":
                     new_lsb = int(round(0.35 * lsb_w))
@@ -512,8 +525,29 @@ def build_variable_font(
             else:
                 alpha_x = (0.99 - 0.04 * density) - (0.06 + 0.09 * density) * (w_norm**1.15)
                 new_adv_w = new_adv
+                cond_x = skel_cond[:, 0] + alpha_x * r_vec[:, 0]
+                if touches_left or touches_right:
+                    lsb_w = float(np.min(pts_w[oncurve_indices, 0]))
+                    rsb_w = float(aw - np.max(pts_w[oncurve_indices, 0]))
+                    c_xmin = float(np.min(cond_x[oncurve_indices]))
+                    c_xmax = float(np.max(cond_x[oncurve_indices]))
+                    if touches_left and touches_right:
+                        target_xmin = 0.70 * lsb_w
+                        target_xmax = new_adv_w - 0.70 * rsb_w
+                        if c_xmax > c_xmin:
+                            cond_x = target_xmin + (cond_x - c_xmin) * (
+                                (target_xmax - target_xmin) / (c_xmax - c_xmin)
+                            )
+                        else:
+                            cond_x = cond_x + (target_xmin - c_xmin)
+                    elif touches_left:
+                        target_xmin = 0.70 * lsb_w
+                        cond_x = cond_x + (target_xmin - c_xmin)
+                    else:
+                        target_xmax = new_adv_w - 0.70 * rsb_w
+                        cond_x = cond_x + (target_xmax - c_xmax)
                 cond_pts = np.empty_like(pts_w)
-                cond_pts[:, 0] = np.round(skel_cond[:, 0] + alpha_x * r_vec[:, 0], 2)
+                cond_pts[:, 0] = np.round(cond_x, 2)
                 cond_pts[:, 1] = np.round(skel_cond[:, 1] + r_vec[:, 1], 2)
 
             pts_70_lists.append(cond_pts.tolist())
