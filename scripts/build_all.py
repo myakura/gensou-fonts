@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Build both Variable Fonts (`wght` x `wdth`) and Static condensed
-(ExtraCondensed / Condensed / SemiCondensed / Narrow / SemiNarrow)
+(ExtraCondensed / Condensed / MediumCondensed / SemiCondensed)
 font families for GenSou Sans and GenSou Serif.
 
 Usage:
@@ -27,6 +27,7 @@ from config import (
 from build_vf import prepare_working_font, build_variable_font
 from export_static import export_instances
 from package_release import package_region
+from verify import verify_style
 
 
 def main() -> None:
@@ -64,7 +65,7 @@ def main() -> None:
         type=int,
         nargs="+",
         default=DEFAULT_STATIC_WIDTHS,
-        help="Static width (wdth) presets to export (default: 70 75 80 88 94)",
+        help="Static width (wdth) presets to export (default: 70 75 80 88)",
     )
     parser.add_argument(
         "--wght",
@@ -79,6 +80,11 @@ def main() -> None:
         help="Only build Variable Fonts and skip static instance export",
     )
     parser.add_argument(
+        "--skip-verify",
+        action="store_true",
+        help="Skip post-build verification checks",
+    )
+    parser.add_argument(
         "--package",
         action="store_true",
         help="Package built fonts into release ZIP archives and generate RELEASE_NOTES.md",
@@ -90,6 +96,7 @@ def main() -> None:
     region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
     style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]
 
+    all_errors: list[str] = []
     for r_key in region_keys:
         region = REGIONS[r_key]
         ensure_supported_region(region)
@@ -119,6 +126,22 @@ def main() -> None:
                     wght_list=args.wght,
                     out_dir=static_dir,
                 )
+
+            if not args.skip_verify:
+                errs = verify_style(
+                    region=region,
+                    style=style,
+                    sources_dir=args.sources_dir,
+                    dist_dir=args.out_dir,
+                    check_static=not args.skip_static,
+                )
+                all_errors.extend(errs)
+
+        if all_errors:
+            print(f"\n[FAIL] Post-build verification found {len(all_errors)} issue(s):")
+            for e in all_errors:
+                print(f"  - {e}")
+            sys.exit(1)
 
         if args.package:
             version_tag = f"v{FONT_VERSION}"

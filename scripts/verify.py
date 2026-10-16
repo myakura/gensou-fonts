@@ -8,8 +8,8 @@ Checks:
 2. Zero lost outlines (every upstream glyph with contours has contours in output).
 3. `wdth=100` fidelity across weights (250, 300, 350, 400, 500, 600, 700, 900):
    - Advance width difference <= 0.5 UPM across all glyphs.
-   - Glyph area difference (`||area_u| - |area_o||`) <= 1,500 UPM^2 across all glyphs
-     at wght = 250, 400, 700, 900 (preventing contour-closing distortion #1).
+   - Perimeter-normalized area difference (`||area_u| - |area_o|| / perimeter`) <= 0.50 UPM
+     across all glyphs at wght = 250, 400, 700, 900 without weight-specific exceptions (#1).
 4. TrueType contour winding direction (clockwise outer contours -> negative AreaPen area).
 5. Cell-edge contact preservation at `wdth=70` for full-width glyphs that touch
    the cell boundary (`|lsb| <= 2` or `|rsb| <= 2`) at `wdth=100` (#4).
@@ -17,7 +17,8 @@ Checks:
    no unreferenced `nameID >= 256`).
 7. Static font GDI `nameID 1` length <= 31 chars, zero 31-char truncation collisions,
    and consistent non-RIBBI width abbreviations per width (#5).
-8. CJK sidebearing (`lsb + rsb`) distribution summary across widths and weights (#3).
+8. CJK sidebearing (`lsb + rsb`) distribution across all named widths (`100, 88, 80, 75, 70`)
+   and minimum floor verification (`>= 19.0 UPM` at `wdth=70`) (#3).
 
 Usage:
   python scripts/verify.py --region jp --style all
@@ -30,15 +31,22 @@ import numpy as np
 from fontTools.ttLib import TTFont
 from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.boundsPen import BoundsPen
+from fontTools.pens.perimeterPen import PerimeterPen
 from fontTools.pens.recordingPen import RecordingPen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import REGIONS, STYLES, RegionConfig, StyleConfig
+from config import REGIONS, STYLES, VF_NAMED_WIDTHS, RegionConfig, StyleConfig
 from build_vf import patch_unmapped_uvs_base_chars
 
 
 def glyph_area(glyph_set, gname: str) -> float:
     pen = AreaPen(glyph_set)
+    glyph_set[gname].draw(pen)
+    return float(pen.value)
+
+
+def glyph_perimeter(glyph_set, gname: str) -> float:
+    pen = PerimeterPen(glyph_set)
     glyph_set[gname].draw(pen)
     return float(pen.value)
 
@@ -57,7 +65,7 @@ def verify_style(
     check_clockwise: bool = True,
     check_edge_contact: bool = True,
     check_static: bool = True,
-    max_area_diff: float = 1500.0,
+    max_mean_shift: float = 0.50,
 ) -> list[str]:
     errors: list[str] = []
     _, family_ps, _ = style.family_names(region)
@@ -156,10 +164,9 @@ def verify_style(
         else:
             print(f"  [OK] TrueType clockwise contour direction verified ({len(sample_glyphs)} sampled glyphs)")
 
-    # 3. wdth=100 advance width and area fidelity across weights
+    # 3. wdth=100 advance width and perimeter-normalized area fidelity across weights
     test_weights = (250, 300, 350, 400, 500, 600, 700, 900)
     area_check_weights = {250, 400, 700, 900}
-    max_all_area_diff = 2700.0
     for w in test_weights:
         ug = u_font.getGlyphSet(location={"wght": float(w)}, normalized=False)
         og = o_font.getGlyphSet(location={"wght": float(w), "wdth": 100.0}, normalized=False)
@@ -172,43 +179,54 @@ def verify_style(
             )
 
         if w in area_check_weights:
-            gap_limit = max(max_area_diff, 2200.0) if w == 400 else max_area_diff
+            worst_shift = 0.0
             worst_area_diff = 0.0
             worst_gname = ""
+            worst_gap_shift = 0.0
             worst_gap_diff = 0.0
             worst_gap_gname = ""
-            bad_area_count = 0
+            bad_shift_count = 0
             bad_gap_count = 0
             for u_g, o_g in non_empty_pairs:
                 au = glyph_area(ug, u_g)
                 ao = glyph_area(og, o_g)
                 diff = abs(abs(au) - abs(ao))
-                if diff > worst_area_diff:
+                is_gap = o_g in closing_gap_glyphs
+                if diff > 10.0 or is_gap:
+                    perim = max(glyph_perimeter(ug, u_g), 1.0)
+                    mean_shift = diff / perim
+                else:
+                    mean_shift = 0.0
+                if mean_shift > worst_shift:
+                    worst_shift = mean_shift
                     worst_area_diff = diff
                     worst_gname = o_g
-                if diff > max_all_area_diff:
-                    bad_area_count += 1
-                if o_g in closing_gap_glyphs:
-                    if diff > worst_gap_diff:
+                if mean_shift > max_mean_shift:
+                    bad_shift_count += 1
+                if is_gap:
+                    if mean_shift > worst_gap_shift:
+                        worst_gap_shift = mean_shift
                         worst_gap_diff = diff
                         worst_gap_gname = o_g
-                    if diff > gap_limit:
+                    if mean_shift > max_mean_shift:
                         bad_gap_count += 1
             if bad_gap_count > 0:
                 errors.append(
                     f"[{family_ps}] wght={w} wdth=100: {bad_gap_count}/{len(closing_gap_glyphs)} closing-gap glyphs "
-                    f"exceed {gap_limit:.0f} UPM^2 (worst: {worst_gap_gname} = {worst_gap_diff:.1f} UPM^2)"
+                    f"exceed {max_mean_shift:.2f} UPM mean shift (worst: {worst_gap_gname} = {worst_gap_shift:.3f} UPM, "
+                    f"area diff={worst_gap_diff:.0f} UPM^2)"
                 )
-            if bad_area_count > 0:
+            if bad_shift_count > 0:
                 errors.append(
-                    f"[{family_ps}] wght={w} wdth=100: {bad_area_count} glyphs exceed area diff "
-                    f"{max_all_area_diff:.0f} UPM^2 (worst: {worst_gname} = {worst_area_diff:.1f} UPM^2)"
+                    f"[{family_ps}] wght={w} wdth=100: {bad_shift_count} glyphs exceed "
+                    f"{max_mean_shift:.2f} UPM mean shift (worst: {worst_gname} = {worst_shift:.3f} UPM, "
+                    f"area diff={worst_area_diff:.0f} UPM^2)"
                 )
-            if bad_gap_count == 0 and bad_area_count == 0:
+            if bad_gap_count == 0 and bad_shift_count == 0:
                 print(
                     f"  [OK] wght={w:3d} wdth=100: max adv diff={max_adv_diff:.2f} UPM, "
-                    f"closing-gap max area diff={worst_gap_diff:.1f} UPM^2 ({worst_gap_gname}), "
-                    f"overall max={worst_area_diff:.1f} UPM^2 ({worst_gname})"
+                    f"closing-gap max shift={worst_gap_shift:.3f} UPM ({worst_gap_gname}, {worst_gap_diff:.0f} UPM^2), "
+                    f"overall max shift={worst_shift:.3f} UPM ({worst_gname}, {worst_area_diff:.0f} UPM^2)"
                 )
 
     # 4. Cell-edge contact at wdth=70 (#4)
@@ -333,9 +351,11 @@ def verify_style(
                 )
 
     # 7. Kanji sidebearing check (#3)
+    # Post-cu2qu + integer rounding can shift each side by up to ~0.7 UPM (~1.4 UPM combined)
     kanji_glyphs = sorted({g for cp, g in o_cmap.items() if 0x4E00 <= cp <= 0x9FFF})
+    min_sb_floor = style.condensation.cjk_min_sb_sum - 1.5
     print(f"  [INFO] CJK Unified Ideographs ({len(kanji_glyphs)} glyphs) lsb+rsb summary:")
-    for wdth in (100, 80, 75, 70):
+    for wdth in reversed(VF_NAMED_WIDTHS):
         parts: list[str] = []
         for wght in (400, 700, 900):
             gs = o_font.getGlyphSet(
@@ -348,12 +368,17 @@ def verify_style(
                     sums.append(b[0] + gs[g].width - b[2])
             arr = np.array(sums, dtype=np.float64)
             neg_count = int(np.sum(arr < 0))
+            min_val = float(np.min(arr))
             if wdth < 100 and neg_count > 0:
                 errors.append(
-                    f"[{family_ps}] wdth={wdth} wght={wght}: {neg_count} CJK glyphs have negative lsb+rsb (min={np.min(arr):.1f})"
+                    f"[{family_ps}] wdth={wdth} wght={wght}: {neg_count} CJK glyphs have negative lsb+rsb (min={min_val:.1f})"
+                )
+            if wdth == 70 and min_val < min_sb_floor:
+                errors.append(
+                    f"[{family_ps}] wdth=70 wght={wght}: CJK min(lsb+rsb)={min_val:.2f} UPM < floor {min_sb_floor:.1f} UPM"
                 )
             parts.append(
-                f"w{wght}: med={np.median(arr):5.1f}, min={np.min(arr):5.1f}, <0={100.0 * np.mean(arr < 0):4.1f}%"
+                f"w{wght}: med={np.median(arr):5.1f}, min={min_val:5.1f}, <0={100.0 * np.mean(arr < 0):4.1f}%"
             )
         print(f"    wdth={wdth:3d} | " + " | ".join(parts))
 
