@@ -347,14 +347,6 @@ def classify_glyph(
     )
 
 
-_CUBIC_TS = np.array([0.2, 0.35, 0.5, 0.65, 0.8], dtype=np.float64)[:, None]
-_CUBIC_US = 1.0 - _CUBIC_TS
-CUBIC_W0 = _CUBIC_US**3
-CUBIC_W1 = 3.0 * (_CUBIC_US**2) * _CUBIC_TS
-CUBIC_W2 = 3.0 * _CUBIC_US * (_CUBIC_TS**2)
-CUBIC_W3 = _CUBIC_TS**3
-
-
 def extract_curve_quads(
     ops: RecordingOps,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
@@ -383,6 +375,73 @@ def extract_curve_quads(
         np.array(c2, dtype=np.intp),
         np.array(c3, dtype=np.intp),
     )
+
+
+def cubic_x_bounds_and_skel(
+    dx_skel: np.ndarray,
+    dx_r: np.ndarray,
+    x_center_new: float,
+    s_w: float,
+    oncurve_indices: list[int],
+    curve_quads: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
+) -> tuple[float, float, float, float]:
+    """
+    Compute the exact horizontal bounding box `(xmin, xmax)` and corresponding
+    skeleton derivatives `(sk_min, sk_max)` for `cx = x_center_new + s_w * dx_skel + dx_r`
+    by evaluating on-curve endpoints and analytical roots of `dX(t)/dt = 0` on `t in (0, 1)`.
+    """
+    cx = x_center_new + s_w * dx_skel + dx_r
+    cx_on = cx[oncurve_indices]
+    sk_on = dx_skel[oncurve_indices]
+    i_min_on = int(np.argmin(cx_on))
+    i_max_on = int(np.argmax(cx_on))
+    xmin = float(cx_on[i_min_on])
+    sk_min = float(sk_on[i_min_on])
+    xmax = float(cx_on[i_max_on])
+    sk_max = float(sk_on[i_max_on])
+    if curve_quads is None:
+        return xmin, xmax, sk_min, sk_max
+
+    c0, c1, c2, c3 = curve_quads
+    x0, x1, x2, x3 = cx[c0], cx[c1], cx[c2], cx[c3]
+    a = -x0 + 3.0 * x1 - 3.0 * x2 + x3
+    b = x0 - 2.0 * x1 + x2
+    c = x1 - x0
+    disc = np.maximum(0.0, b * b - a * c)
+    sqrt_d = np.sqrt(disc)
+    linear = np.abs(a) <= 1e-9
+    safe_a = np.where(linear, 1.0, a)
+    safe_b = np.where(np.abs(b) <= 1e-9, 1.0, b)
+    t_lin = np.where(np.abs(b) > 1e-9, -0.5 * c / safe_b, -1.0)
+    t1 = np.where(linear, t_lin, (-b + sqrt_d) / safe_a)
+    t2 = np.where(linear, -1.0, (-b - sqrt_d) / safe_a)
+
+    for t in (t1, t2):
+        valid = (t > 0.0) & (t < 1.0)
+        if not np.any(valid):
+            continue
+        tv = t[valid]
+        uv = 1.0 - tv
+        w0 = uv**3
+        w1 = 3.0 * (uv**2) * tv
+        w2 = 3.0 * uv * (tv**2)
+        w3 = tv**3
+        bx = w0 * x0[valid] + w1 * x1[valid] + w2 * x2[valid] + w3 * x3[valid]
+        bsk = (
+            w0 * dx_skel[c0[valid]]
+            + w1 * dx_skel[c1[valid]]
+            + w2 * dx_skel[c2[valid]]
+            + w3 * dx_skel[c3[valid]]
+        )
+        jmin = int(np.argmin(bx))
+        if float(bx[jmin]) < xmin:
+            xmin = float(bx[jmin])
+            sk_min = float(bsk[jmin])
+        jmax = int(np.argmax(bx))
+        if float(bx[jmax]) > xmax:
+            xmax = float(bx[jmax])
+            sk_max = float(bsk[jmax])
+    return xmin, xmax, sk_min, sk_max
 
 
 def transform_condensed_glyph(
@@ -532,49 +591,32 @@ def transform_condensed_glyph(
                 x_center_orig = cls.adv_w * 0.5
                 x_center_new = new_adv_w * 0.5
                 dx_skel = skel_pts[:, 0] - x_center_orig
-                if curve_quads is not None:
-                    c0, c1, c2, c3 = curve_quads
-                    skel_samples = np.concatenate(
-                        [
-                            dx_skel[oncurve_indices],
-                            (
-                                CUBIC_W0 * dx_skel[c0]
-                                + CUBIC_W1 * dx_skel[c1]
-                                + CUBIC_W2 * dx_skel[c2]
-                                + CUBIC_W3 * dx_skel[c3]
-                            ).ravel(),
-                        ]
-                    )
-                    r_samples = np.concatenate(
-                        [
-                            dx_r[oncurve_indices],
-                            (
-                                CUBIC_W0 * dx_r[c0]
-                                + CUBIC_W1 * dx_r[c1]
-                                + CUBIC_W2 * dx_r[c2]
-                                + CUBIC_W3 * dx_r[c3]
-                            ).ravel(),
-                        ]
-                    )
-                else:
-                    skel_samples = dx_skel[oncurve_indices]
-                    r_samples = dx_r[oncurve_indices]
                 s_w = params.skel_scale_fullwidth
                 target_span = float(new_adv_w) - params.cjk_min_sb_sum
                 for _ in range(3):
-                    cx_on = x_center_new + s_w * skel_samples + r_samples
-                    i_min = int(np.argmin(cx_on))
-                    i_max = int(np.argmax(cx_on))
-                    cur_span = float(cx_on[i_max] - cx_on[i_min])
+                    c_xmin, c_xmax, sk_min, sk_max = cubic_x_bounds_and_skel(
+                        dx_skel,
+                        dx_r,
+                        x_center_new,
+                        s_w,
+                        oncurve_indices,
+                        curve_quads,
+                    )
+                    cur_span = c_xmax - c_xmin
                     if cur_span <= target_span:
                         break
-                    skel_diff = float(skel_samples[i_max] - skel_samples[i_min])
+                    skel_diff = sk_max - sk_min
                     if skel_diff <= 1e-3:
                         break
                     s_w = max(0.50, s_w - (cur_span - target_span) / skel_diff)
-                cx_final = x_center_new + s_w * skel_samples + r_samples
-                c_xmin = float(np.min(cx_final))
-                c_xmax = float(np.max(cx_final))
+                c_xmin, c_xmax, _, _ = cubic_x_bounds_and_skel(
+                    dx_skel,
+                    dx_r,
+                    x_center_new,
+                    s_w,
+                    oncurve_indices,
+                    curve_quads,
+                )
                 cond_x = x_center_new + s_w * dx_skel + dx_r
                 min_single = params.cjk_min_sb_sum * 0.5
                 if c_xmin < min_single and (new_adv_w - c_xmax) < min_single:
