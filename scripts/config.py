@@ -83,6 +83,7 @@ class CondensationParams:
     cjk_alpha_weight_base: float = 0.06
     cjk_alpha_weight_density_slope: float = 0.09
     cjk_alpha_weight_exp: float = 1.15
+    cjk_min_sb_sum: float = 20.0
     v_stem_density_min: float = 1.5
     v_stem_density_span: float = 5.5
     scan_y_min: float = -40.0

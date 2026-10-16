@@ -347,6 +347,44 @@ def classify_glyph(
     )
 
 
+_CUBIC_TS = np.array([0.2, 0.35, 0.5, 0.65, 0.8], dtype=np.float64)[:, None]
+_CUBIC_US = 1.0 - _CUBIC_TS
+CUBIC_W0 = _CUBIC_US**3
+CUBIC_W1 = 3.0 * (_CUBIC_US**2) * _CUBIC_TS
+CUBIC_W2 = 3.0 * _CUBIC_US * (_CUBIC_TS**2)
+CUBIC_W3 = _CUBIC_TS**3
+
+
+def extract_curve_quads(
+    ops: RecordingOps,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+    """Return `(c0, c1, c2, c3)` point index arrays for all cubic `curveTo` segments."""
+    idx = 0
+    prev_idx = 0
+    c0: list[int] = []
+    c1: list[int] = []
+    c2: list[int] = []
+    c3: list[int] = []
+    for op, args in ops:
+        if args:
+            n = len(args)
+            if op == "curveTo":
+                c0.append(prev_idx)
+                c1.append(idx)
+                c2.append(idx + 1)
+                c3.append(idx + 2)
+            prev_idx = idx + n - 1
+            idx += n
+    if not c0:
+        return None
+    return (
+        np.array(c0, dtype=np.intp),
+        np.array(c1, dtype=np.intp),
+        np.array(c2, dtype=np.intp),
+        np.array(c3, dtype=np.intp),
+    )
+
+
 def transform_condensed_glyph(
     ops_250: RecordingOps,
     pts_by_w: dict[float, np.ndarray],
@@ -371,6 +409,7 @@ def transform_condensed_glyph(
     xmax_400 = float(np.max(pts_400[oncurve_indices, 0]))
 
     new_adv = int(round(cls.adv_w * params.target_wdth_ratio))
+    curve_quads: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None
     if not cls.is_proportional and not cls.is_zero_adv and cls.yakumono_kind is None:
         v_stems = fast_count_vertical_stems(ops_250, ys_scan)
         density = float(
@@ -388,6 +427,8 @@ def transform_condensed_glyph(
                 if cls.adv_w >= params.fullwidth_adv_threshold
                 else params.skel_scale_narrow
             )
+            if cls.adv_w >= params.fullwidth_adv_threshold:
+                curve_quads = extract_curve_quads(ops_250)
         x_center_orig = cls.adv_w * 0.5
         x_center_new = new_adv * 0.5
         skel_cond = np.copy(skel_pts)
@@ -486,7 +527,64 @@ def transform_condensed_glyph(
                 + params.cjk_alpha_weight_density_slope * density
             ) * (w_norm**params.cjk_alpha_weight_exp)
             new_adv_w = new_adv
-            cond_x = skel_cond[:, 0] + alpha_x * r_vec[:, 0]
+            dx_r = alpha_x * r_vec[:, 0]
+            if not cls.is_cell_or_edge_locked and cls.adv_w >= params.fullwidth_adv_threshold:
+                x_center_orig = cls.adv_w * 0.5
+                x_center_new = new_adv_w * 0.5
+                dx_skel = skel_pts[:, 0] - x_center_orig
+                if curve_quads is not None:
+                    c0, c1, c2, c3 = curve_quads
+                    skel_samples = np.concatenate(
+                        [
+                            dx_skel[oncurve_indices],
+                            (
+                                CUBIC_W0 * dx_skel[c0]
+                                + CUBIC_W1 * dx_skel[c1]
+                                + CUBIC_W2 * dx_skel[c2]
+                                + CUBIC_W3 * dx_skel[c3]
+                            ).ravel(),
+                        ]
+                    )
+                    r_samples = np.concatenate(
+                        [
+                            dx_r[oncurve_indices],
+                            (
+                                CUBIC_W0 * dx_r[c0]
+                                + CUBIC_W1 * dx_r[c1]
+                                + CUBIC_W2 * dx_r[c2]
+                                + CUBIC_W3 * dx_r[c3]
+                            ).ravel(),
+                        ]
+                    )
+                else:
+                    skel_samples = dx_skel[oncurve_indices]
+                    r_samples = dx_r[oncurve_indices]
+                s_w = params.skel_scale_fullwidth
+                target_span = float(new_adv_w) - params.cjk_min_sb_sum
+                for _ in range(3):
+                    cx_on = x_center_new + s_w * skel_samples + r_samples
+                    i_min = int(np.argmin(cx_on))
+                    i_max = int(np.argmax(cx_on))
+                    cur_span = float(cx_on[i_max] - cx_on[i_min])
+                    if cur_span <= target_span:
+                        break
+                    skel_diff = float(skel_samples[i_max] - skel_samples[i_min])
+                    if skel_diff <= 1e-3:
+                        break
+                    s_w = max(0.50, s_w - (cur_span - target_span) / skel_diff)
+                cx_final = x_center_new + s_w * skel_samples + r_samples
+                c_xmin = float(np.min(cx_final))
+                c_xmax = float(np.max(cx_final))
+                cond_x = x_center_new + s_w * dx_skel + dx_r
+                min_single = params.cjk_min_sb_sum * 0.5
+                if c_xmin < min_single and (new_adv_w - c_xmax) < min_single:
+                    cond_x = cond_x + (x_center_new - 0.5 * (c_xmin + c_xmax))
+                elif c_xmin < min_single:
+                    cond_x = cond_x + (min_single - c_xmin)
+                elif (new_adv_w - c_xmax) < min_single:
+                    cond_x = cond_x + ((new_adv_w - min_single) - c_xmax)
+            else:
+                cond_x = skel_cond[:, 0] + dx_r
             if cls.touches_left or cls.touches_right:
                 lsb_w = float(np.min(pts_w[oncurve_indices, 0]))
                 rsb_w = float(aw - np.max(pts_w[oncurve_indices, 0]))

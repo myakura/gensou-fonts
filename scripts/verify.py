@@ -318,7 +318,7 @@ def verify_style(
                     f"  [OK] {len(static_paths)} static fonts: all nameID 1 <= 31 chars, 0 GDI collisions"
                 )
 
-    # 7. Kanji sidebearing summary (#3)
+    # 7. Kanji sidebearing check (#3)
     kanji_glyphs = sorted({g for cp, g in o_cmap.items() if 0x4E00 <= cp <= 0x9FFF})
     print(f"  [INFO] CJK Unified Ideographs ({len(kanji_glyphs)} glyphs) lsb+rsb summary:")
     for wdth in (100, 80, 75, 70):
@@ -333,6 +333,11 @@ def verify_style(
                 if b:
                     sums.append(b[0] + gs[g].width - b[2])
             arr = np.array(sums, dtype=np.float64)
+            neg_count = int(np.sum(arr < 0))
+            if wdth < 100 and neg_count > 0:
+                errors.append(
+                    f"[{family_ps}] wdth={wdth} wght={wght}: {neg_count} CJK glyphs have negative lsb+rsb (min={np.min(arr):.1f})"
+                )
             parts.append(
                 f"w{wght}: med={np.median(arr):5.1f}, min={np.min(arr):5.1f}, <0={100.0 * np.mean(arr < 0):4.1f}%"
             )
