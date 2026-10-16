@@ -55,12 +55,19 @@ def fetch_source(
         )
         return
 
+    import shutil
+
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     print(f"[GET]  {url}\n   ->  {dest_path} ({spec_info})")
     tmp_path = dest_path.with_suffix(f"{dest_path.suffix}.part")
-    urllib.request.urlretrieve(url, tmp_path)
-    verify_sha256(tmp_path, expected_sha)
-    tmp_path.move(dest_path)
+    try:
+        with urllib.request.urlopen(url, timeout=60) as resp, tmp_path.open("wb") as out_f:
+            shutil.copyfileobj(resp, out_f)
+        verify_sha256(tmp_path, expected_sha)
+        tmp_path.move(dest_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     size_mb = dest_path.stat().st_size / (1024 * 1024)
     print(
         f"[DONE] Saved {dest_path} ({size_mb:.1f} MB)"
