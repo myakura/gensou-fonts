@@ -30,11 +30,10 @@ from config import (
     REGIONS,
     STYLES,
     FONT_VERSION,
-    DEFAULT_STATIC_WIDTHS,
-    DEFAULT_STATIC_WEIGHTS,
     RegionConfig,
     StyleConfig,
     compute_sha256,
+    ensure_supported_region,
 )
 
 
@@ -68,6 +67,27 @@ def collect_doc_files(repo_root: Path) -> list[tuple[Path, str]]:
     return docs
 
 
+def count_static_dimensions(
+    family_ps: str,
+    ttf_paths: list[Path],
+    manifest: list[dict[str, str | int]] | None,
+) -> tuple[int, int]:
+    if manifest:
+        n_widths = len({int(m["wdth"]) for m in manifest})
+        n_weights = len({int(m["wght"]) for m in manifest})
+        return n_widths, n_weights
+    widths_seen: set[str] = set()
+    weights_seen: set[str] = set()
+    for p in ttf_paths:
+        stem = p.stem
+        if stem.startswith(family_ps) and "-" in stem:
+            rest = stem[len(family_ps) :]
+            w_part, wt_part = rest.split("-", 1)
+            widths_seen.add(w_part)
+            weights_seen.add(wt_part)
+    return len(widths_seen), len(weights_seen)
+
+
 def package_style(
     region: RegionConfig,
     style: StyleConfig,
@@ -75,6 +95,8 @@ def package_style(
     style_release_dir: Path,
     version_tag: str,
     repo_root: Path,
+    static_manifest: list[dict[str, str | int]] | None = None,
+    include_static: bool = True,
 ) -> list[dict[str, str | int]]:
     doc_files = collect_doc_files(repo_root)
     assets: list[dict[str, str | int]] = []
@@ -95,6 +117,7 @@ def package_style(
             {
                 "filename": zip_path.name,
                 "kind": "Variable",
+                "description": "Variable / バリアブルフォント (`wght: 250–900`, `wdth: 70–100`, `.ttf`)",
                 "style": style.key,
                 "family_local": family_local,
                 "family_en": family_en,
@@ -104,27 +127,47 @@ def package_style(
         )
 
     # 2. Static Font ZIP
-    static_base = dist_dir / region.key / "static"
-    static_files: list[tuple[Path, str]] = [*doc_files]
-    if static_base.exists():
-        for f_path in sorted(static_base.glob(f"{family_ps}*.ttf")):
-            static_files.append((f_path, f_path.name))
-    if len(static_files) > len(doc_files):
-        stem = f"{family_ps}-Static-{version_tag}"
-        zip_path = style_release_dir / f"{stem}.zip"
-        size_b, sha = create_zip_archive(zip_path, stem, static_files)
-        print(f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}...")
-        assets.append(
-            {
-                "filename": zip_path.name,
-                "kind": "Static",
-                "style": style.key,
-                "family_local": family_local,
-                "family_en": family_en,
-                "size_mb": format_size_mb(size_b),
-                "sha256": sha,
-            }
-        )
+    if include_static:
+        static_ttfs: list[Path] = []
+        if static_manifest is not None:
+            for m in static_manifest:
+                p = Path(str(m["ttf_path"]))
+                if p.exists():
+                    static_ttfs.append(p)
+        else:
+            static_base = dist_dir / region.key / "static"
+            if static_base.exists():
+                static_ttfs = sorted(static_base.glob(f"{family_ps}*.ttf"))
+
+        if static_ttfs:
+            static_files: list[tuple[Path, str]] = [
+                *doc_files,
+                *((p, p.name) for p in static_ttfs),
+            ]
+            n_widths, n_weights = count_static_dimensions(
+                family_ps, static_ttfs, static_manifest
+            )
+            stem = f"{family_ps}-Static-{version_tag}"
+            zip_path = style_release_dir / f"{stem}.zip"
+            size_b, sha = create_zip_archive(zip_path, stem, static_files)
+            print(
+                f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}..."
+            )
+            assets.append(
+                {
+                    "filename": zip_path.name,
+                    "kind": "Static",
+                    "description": (
+                        f"Static / スタティックフォント "
+                        f"({n_widths} widths × {n_weights} weights, `.ttf`)"
+                    ),
+                    "style": style.key,
+                    "family_local": family_local,
+                    "family_en": family_en,
+                    "size_mb": format_size_mb(size_b),
+                    "sha256": sha,
+                }
+            )
 
     return assets
 
@@ -137,15 +180,9 @@ def generate_release_notes(
 ) -> str:
     family_en, _, family_local = style.family_names(region)
     src_file = style.source_filename(region)
-    n_widths = len(DEFAULT_STATIC_WIDTHS)
-    n_weights = len(DEFAULT_STATIC_WEIGHTS)
 
-    file_descriptions = {
-        "Variable": "Variable / バリアブルフォント (`wght: 250–900`, `wdth: 70–100`, `.ttf`)",
-        "Static": f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
-    }
     file_lines = "\n".join(
-        f"- `{a['filename']}` ({a['size_mb']}) — {file_descriptions.get(str(a['kind']), str(a['kind']))}"
+        f"- `{a['filename']}` ({a['size_mb']}) — {a.get('description', a['kind'])}"
         for a in assets
     )
     checksum_lines = "\n".join(f"{a['sha256']}  {a['filename']}" for a in assets)
@@ -180,11 +217,17 @@ def package_region(
     releases_base_dir: Path,
     version_tag: str,
     repo_root: Path,
+    static_manifests: dict[str, list[dict[str, str | int]]] | None = None,
+    include_static: bool = True,
 ) -> dict[str, list[dict[str, str | int]]]:
+    ensure_supported_region(region)
     results: dict[str, list[dict[str, str | int]]] = {}
     for s_key in style_keys:
         style = STYLES[s_key]
         style_release_dir = releases_base_dir / f"{style.key}-{version_tag}"
+        style_manifest = (
+            static_manifests.get(s_key) if static_manifests is not None else None
+        )
         assets = package_style(
             region=region,
             style=style,
@@ -192,6 +235,8 @@ def package_region(
             style_release_dir=style_release_dir,
             version_tag=version_tag,
             repo_root=repo_root,
+            static_manifest=style_manifest,
+            include_static=include_static,
         )
         if not assets:
             continue

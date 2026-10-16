@@ -91,6 +91,7 @@ def main() -> None:
     for r_key in region_keys:
         region = REGIONS[r_key]
         ensure_supported_region(region)
+        static_manifests: dict[str, list[dict[str, str | int]]] = {}
         for s_key in style_keys:
             style = STYLES[s_key]
             src_path = style.source_path(args.sources_dir, region)
@@ -108,7 +109,7 @@ def main() -> None:
 
             if not args.skip_static:
                 static_dir = args.out_dir / region.key / "static"
-                export_instances(
+                static_manifests[s_key] = export_instances(
                     vf_path=out_ttf,
                     region=region,
                     style=style,
@@ -129,6 +130,8 @@ def main() -> None:
                 releases_base_dir=releases_base_dir,
                 version_tag=version_tag,
                 repo_root=repo_root,
+                static_manifests=static_manifests if not args.skip_static else {},
+                include_static=not args.skip_static,
             )
 
     print(f"\nAll builds completed in {time.time() - t_start:.1f}s.")

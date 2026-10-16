@@ -228,6 +228,9 @@ def export_instances(
     if "STAT" in vf:
         del vf["STAT"]
     out_dir.mkdir(parents=True, exist_ok=True)
+    _, base_family_ps, _ = style.family_names(region)
+    for stale_ttf in out_dir.glob(f"{base_family_ps}*.ttf"):
+        stale_ttf.unlink()
 
     manifest: list[ManifestEntry] = []
     for wdth in wdth_list:
