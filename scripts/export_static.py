@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """
-Export non-variable (static) ExtraCondensed / Condensed / SemiCondensed / Narrow / SemiNarrow
+Export non-variable (static) ExtraCondensed / Condensed / MediumCondensed / SemiCondensed
 font families from GenSou Sans / GenSou Serif Variable Fonts (`GenSou{Sans,Serif}{REGION}-VF.ttf`).
 
 Default width (`wdth`) presets:
 - wdth=70 (ExtraCondensed): Lower bound of the width axis for ultra-tight headlines and labels
-- wdth=75 (Condensed): Matches Katakana condensed ratio & advance width (~74.5-78%)
-- wdth=80 (SemiCondensed): Matches Corporate Logo & Yu Gothic UI Hiragana ratio (~80-82.5%)
-- wdth=88 (Narrow): Matches Meiryo UI Hiragana proportion (~88-90%)
-- wdth=94 (SemiNarrow): Matches Corporate Logo Kanji width (~94.5%) and subtle 6% editorial condensation
+- wdth=75 (Condensed): Matches CSS `condensed` (`75%`) & Katakana condensed ratio (~74.5-78%)
+- wdth=80 (MediumCondensed): Matches Corporate Logo & Yu Gothic UI Hiragana ratio (~80-82.5%)
+- wdth=88 (SemiCondensed): Matches CSS `semi-condensed` (`87.5%`) & Meiryo UI Hiragana proportion (~88-90%)
 
 Default weight (`wght`) presets:
 - wght=400 (Regular), 500 (Medium), 700 (Bold), 900 (Black)
 
 Usage:
   python scripts/export_static.py --region jp --style all
-  python scripts/export_static.py --region jp --wdth 70 75 80 88 94 --wght 400 500 700 900
+  python scripts/export_static.py --region jp --wdth 70 75 80 88 --wght 400 500 700 900
 """
 
 import argparse
@@ -67,10 +66,10 @@ def get_weight_info(wght: int) -> tuple[str, str, int, bool]:
 
 GDI_WIDTH_SHORT: dict[str, str] = {
     "ExtraCond": "ExCond",
-    "SemiNarrow": "SmNarrow",
-    "SlightNarrow": "SlNarrow",
-    "SemiCond82": "SmCond82",
+    "MedCond82": "MdCond82",
     "SemiCond85": "SmCond85",
+    "SemiCond90": "SmCond90",
+    "SlightNarrow": "SlNarrow",
 }
 
 GDI_WEIGHT_SHORT: dict[str, str] = {
@@ -302,7 +301,7 @@ def main() -> None:
         type=int,
         nargs="+",
         default=DEFAULT_STATIC_WIDTHS,
-        help="Width (wdth) values to export (70..100). Default: 70 75 80 88 94",
+        help="Width (wdth) values to export (70..100). Default: 70 75 80 88",
     )
     parser.add_argument(
         "--wght",

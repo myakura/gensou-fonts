@@ -14,6 +14,7 @@ from pathlib import Path
 DEFAULT_SOURCE_DATE_EPOCH = 1767225600
 os.environ.setdefault("SOURCE_DATE_EPOCH", str(DEFAULT_SOURCE_DATE_EPOCH))
 
+
 type WidthInfo = tuple[str, str, int]
 type WeightInfo = tuple[str, str, int, bool]
 
@@ -174,9 +175,9 @@ REGIONS: dict[str, RegionConfig] = {
         width_names_local={
             70: "エクストラコンデンス",
             75: "コンデンス",
-            80: "セミコンデンス",
-            88: "ナロー",
-            94: "セミナロー",
+            80: "ミディアムコンデンス",
+            88: "セミコンデンス",
+            94: "ナロー",
             100: "標準",
         },
         supported=True,
@@ -195,8 +196,8 @@ REGIONS: dict[str, RegionConfig] = {
         width_names_local={
             70: "特窄",
             75: "窄体",
-            80: "半窄",
-            88: "窄",
+            80: "中窄",
+            88: "半窄",
             94: "微窄",
             100: "标准",
         },
@@ -216,8 +217,8 @@ REGIONS: dict[str, RegionConfig] = {
         width_names_local={
             70: "特窄",
             75: "窄體",
-            80: "半窄",
-            88: "窄",
+            80: "中窄",
+            88: "半窄",
             94: "微窄",
             100: "標準",
         },
@@ -237,8 +238,8 @@ REGIONS: dict[str, RegionConfig] = {
         width_names_local={
             70: "特窄",
             75: "窄體",
-            80: "半窄",
-            88: "窄",
+            80: "中窄",
+            88: "半窄",
             94: "微窄",
             100: "標準",
         },
@@ -258,9 +259,9 @@ REGIONS: dict[str, RegionConfig] = {
         width_names_local={
             70: "엑스트라컨덴스드",
             75: "컨덴스드",
-            80: "세미컨덴스드",
-            88: "내로우",
-            94: "세미내로우",
+            80: "미디엄컨덴스드",
+            88: "세미컨덴스드",
+            94: "내로우",
             100: "보통",
         },
         supported=False,
@@ -309,12 +310,12 @@ WIDTH_META: dict[int, WidthInfo] = {
     70: ("ExtraCondensed", "ExtraCond", 2),
     75: ("Condensed", "Cond", 3),
     78: ("Condensed78", "Cond78", 3),
-    80: ("SemiCondensed", "SemiCond", 4),
-    82: ("SemiCondensed82", "SemiCond82", 4),
+    80: ("MediumCondensed", "MedCond", 4),
+    82: ("MediumCondensed82", "MedCond82", 4),
     85: ("SemiCondensed85", "SemiCond85", 4),
-    88: ("Narrow", "Narrow", 4),
-    90: ("Narrow90", "Narrow90", 4),
-    94: ("SemiNarrow", "SemiNarrow", 4),
+    88: ("SemiCondensed", "SemiCond", 4),
+    90: ("SemiCondensed90", "SemiCond90", 4),
+    94: ("Narrow", "Narrow", 4),
     95: ("SlightlyNarrow", "SlightNarrow", 5),
     100: ("Normal", "Normal", 5),
 }
@@ -333,10 +334,10 @@ WEIGHT_META: dict[int, WeightInfo] = {
     900: ("Black", "Black", 900, False),
 }
 
-DEFAULT_STATIC_WIDTHS = [70, 75, 80, 88, 94]
+DEFAULT_STATIC_WIDTHS = [70, 75, 80, 88]
 DEFAULT_STATIC_WEIGHTS = [400, 500, 700, 900]
 
-VF_NAMED_WIDTHS = [70, 75, 80, 88, 94, 100]
+VF_NAMED_WIDTHS = [70, 75, 80, 88, 100]
 VF_NAMED_WEIGHTS = [250, 300, 400, 500, 600, 700, 900]
 VF_MASTER_WEIGHTS = [250.0, 400.0, 900.0]
 VF_MASTER_WIDTHS = [100.0, 70.0]
