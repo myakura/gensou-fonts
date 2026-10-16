@@ -89,6 +89,7 @@ class CondensationParams:
     skel_scale_yakumono: float = 0.85
     stroke_scale_yakumono: float = 0.95
     tabular_digit_adv_ratio: float = 0.80
+    combining_mark_pos_scale: float = 0.80
     empty_prop_adv_ratio: float = 0.82
     prop_sb_scale: float = 0.85
     prop_min_sb: int = 18

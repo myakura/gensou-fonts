@@ -66,6 +66,9 @@ type RecordingOp = tuple[str, tuple[Point2D, ...]]
 type RecordingOps = list[RecordingOp]
 type MasterKey = tuple[float, float]
 
+IDX_MASTER_250 = VF_MASTER_WEIGHTS.index(250.0)
+IDX_MASTER_900 = VF_MASTER_WEIGHTS.index(900.0)
+
 OPENING_YAKUMONO = set("〈《「『【〔〖〘〚〝（［｛｟“‘")
 CLOSING_YAKUMONO = set("、。，．〉》」』】〕〗〙〛〞〟）］｝｠”’")
 CENTERED_YAKUMONO = set("・：；！？‧")
@@ -158,14 +161,14 @@ def draw_masters_to_multi_pen(
                 last_i = end_idx - 1
                 need_explicit_close_line = False
                 if is_last_seg:
-                    # Check across 250 (master 0) and 900 (master 2) whether this
-                    # segment already returns to the contour start point (within
-                    # closing_drift_tol UPM to absorb CFF2 fixed-point accumulation
-                    # drift) or leaves an implied closing line segment.
-                    p250_s = master_pts_lists[0][start_idx]
-                    p250_e = master_pts_lists[0][last_i]
-                    p900_s = master_pts_lists[2][start_idx]
-                    p900_e = master_pts_lists[2][last_i]
+                    # Check across 250 and 900 masters whether this segment already
+                    # returns to the contour start point (within closing_drift_tol UPM
+                    # to absorb CFF2 fixed-point accumulation drift) or leaves an
+                    # implied closing line segment.
+                    p250_s = master_pts_lists[IDX_MASTER_250][start_idx]
+                    p250_e = master_pts_lists[IDX_MASTER_250][last_i]
+                    p900_s = master_pts_lists[IDX_MASTER_900][start_idx]
+                    p900_e = master_pts_lists[IDX_MASTER_900][last_i]
                     d250 = max(abs(p250_e[0] - p250_s[0]), abs(p250_e[1] - p250_s[1]))
                     d900 = max(abs(p900_e[0] - p900_s[0]), abs(p900_e[1] - p900_s[1]))
                     if d250 <= closing_drift_tol and d900 <= closing_drift_tol:
@@ -232,9 +235,6 @@ def fast_count_vertical_stems(
     crossings = np.sum((y1 <= ys_scan) ^ (y2 <= ys_scan), axis=0) * 0.5
     valid = crossings[crossings >= 1.0]
     return float(np.percentile(valid, 75)) if len(valid) else 1.0
-
-
-fast_count_horizontal_strokes = fast_count_vertical_stems
 
 
 def eval_avar_wght(
@@ -511,7 +511,11 @@ def transform_condensed_glyph(
 
         if cls.is_zero_adv:
             alpha_prop = style.alpha_prop_base - params.prop_weight_decay * w_norm
-            s_zero = params.target_wdth_ratio if xmax_400 <= 0.0 else params.tabular_digit_adv_ratio
+            s_zero = (
+                params.target_wdth_ratio
+                if xmax_400 <= 0.0
+                else params.combining_mark_pos_scale
+            )
             cond_pts = np.empty_like(pts_w)
             cond_pts[:, 0] = np.round(s_zero * skel_pts[:, 0] + alpha_prop * r_vec[:, 0], 2)
             cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)

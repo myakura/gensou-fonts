@@ -10,6 +10,7 @@ Usage:
 
 import argparse
 from pathlib import Path
+import shutil
 import sys
 import urllib.request
 
@@ -54,8 +55,6 @@ def fetch_source(
             + (" [SHA-256 verified]" if expected_sha else "")
         )
         return
-
-    import shutil
 
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     print(f"[GET]  {url}\n   ->  {dest_path} ({spec_info})")
