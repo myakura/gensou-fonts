@@ -102,23 +102,7 @@ def prepare_working_font(source_path: Path) -> TTFont:
 def extract_recording(glyph) -> RecordingOps:
     pen = RecordingPen()
     glyph.draw(pen)
-    ops: RecordingOps = pen.value
-    start_pt: Point2D | None = None
-    for idx, (op, args) in enumerate(ops):
-        if op == "moveTo":
-            start_pt = args[0]
-        elif op in ("closePath", "endPath"):
-            if start_pt is not None and idx > 0 and ops[idx - 1][1]:
-                prev_op, prev_args = ops[idx - 1]
-                last_pt = prev_args[-1]
-                if (
-                    last_pt != start_pt
-                    and abs(last_pt[0] - start_pt[0]) <= 4
-                    and abs(last_pt[1] - start_pt[1]) <= 4
-                ):
-                    ops[idx - 1] = (prev_op, prev_args[:-1] + (start_pt,))
-            start_pt = None
-    return ops
+    return pen.value
 
 
 def flatten_ops_points(ops: RecordingOps) -> np.ndarray:
@@ -132,33 +116,18 @@ def draw_masters_to_multi_pen(
     multi_pen: Cu2QuMultiPen,
 ) -> None:
     idx = 0
-    start_idx: int | None = None
-    ref_start: Point2D | None = None
-    num_ops = len(ops_250)
-    for op_idx, (op, args) in enumerate(ops_250):
+    for op, args in ops_250:
         if args:
             n = len(args)
             end_idx = idx + n
             if op == "moveTo":
-                start_idx = idx
-                ref_start = args[0]
                 multi_pen.moveTo([(pts[idx],) for pts in master_pts_lists])
+            elif op == "lineTo":
+                multi_pen.lineTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+            elif op == "curveTo":
+                multi_pen.curveTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
             else:
-                if (
-                    start_idx is not None
-                    and op_idx + 1 < num_ops
-                    and ops_250[op_idx + 1][0] in ("closePath", "endPath")
-                    and args[-1] == ref_start
-                ):
-                    last_i = end_idx - 1
-                    for pts in master_pts_lists:
-                        pts[last_i] = pts[start_idx]
-                if op == "lineTo":
-                    multi_pen.lineTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
-                elif op == "curveTo":
-                    multi_pen.curveTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
-                else:
-                    getattr(multi_pen, op)([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+                getattr(multi_pen, op)([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
             idx = end_idx
         else:
             if op == "closePath":
@@ -167,8 +136,7 @@ def draw_masters_to_multi_pen(
                 multi_pen.endPath()
             else:
                 getattr(multi_pen, op)()
-            start_idx = None
-            ref_start = None
+
 
 
 def fast_count_horizontal_strokes(ops: RecordingOps) -> float:
