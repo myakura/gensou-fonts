@@ -88,10 +88,16 @@ def verify_style(
 
     order = o_font.getGlyphOrder()
     expected_glyphs = set(u_cmap.values()) | {".notdef"}
-    if set(order) != expected_glyphs:
+    u_to_o_gname: dict[str, str] = {".notdef": ".notdef"}
+    for cp, u_g in u_cmap.items():
+        if cp in o_cmap:
+            u_to_o_gname[u_g] = o_cmap[cp]
+    if len(order) != len(expected_glyphs) or set(u_to_o_gname.values()) != set(order):
         errors.append(
-            f"[{family_ps}] glyph order set mismatch: got {len(order)}, expected {len(expected_glyphs)}"
+            f"[{family_ps}] glyph order count/mapping mismatch: got {len(order)}, expected {len(expected_glyphs)}"
         )
+    u_order = [g for g in u_font.getGlyphOrder() if g in u_to_o_gname]
+    glyph_pairs = [(u_g, u_to_o_gname[u_g]) for u_g in u_order]
 
     # 2. Lost outlines check, #1 closing-gap candidates, & contour direction sample
     u_gs250 = u_font.getGlyphSet()
@@ -99,6 +105,7 @@ def verify_style(
     o_gs_def = o_font.getGlyphSet()
     lost_outlines: list[str] = []
     non_empty_glyphs: list[str] = []
+    non_empty_pairs: list[tuple[str, str]] = []
     closing_gap_glyphs: set[str] = set()
 
     def contour_gaps(gs, g: str) -> list[float]:
@@ -118,17 +125,18 @@ def verify_style(
                 start_pt = None
         return res
 
-    for gname in order:
-        gaps250 = contour_gaps(u_gs250, gname)
-        has_o = o_font["glyf"][gname].numberOfContours > 0
+    for u_gname, o_gname in glyph_pairs:
+        gaps250 = contour_gaps(u_gs250, u_gname)
+        has_o = o_font["glyf"][o_gname].numberOfContours > 0
         if gaps250 and not has_o:
-            lost_outlines.append(gname)
+            lost_outlines.append(o_gname)
         if has_o:
-            non_empty_glyphs.append(gname)
-            gaps900 = contour_gaps(u_gs900, gname)
+            non_empty_glyphs.append(o_gname)
+            non_empty_pairs.append((u_gname, o_gname))
+            gaps900 = contour_gaps(u_gs900, u_gname)
             for d250, d900 in zip(gaps250, gaps900):
                 if d250 <= 4.0 and d900 > 4.0:
-                    closing_gap_glyphs.add(gname)
+                    closing_gap_glyphs.add(o_gname)
                     break
 
     if lost_outlines:
@@ -154,7 +162,7 @@ def verify_style(
     for w in test_weights:
         ug = u_font.getGlyphSet(location={"wght": float(w)}, normalized=False)
         og = o_font.getGlyphSet(location={"wght": float(w), "wdth": 100.0}, normalized=False)
-        adv_diffs = [abs(ug[g].width - og[g].width) for g in order]
+        adv_diffs = [abs(ug[u_g].width - og[o_g].width) for u_g, o_g in glyph_pairs]
         max_adv_diff = max(adv_diffs)
         bad_adv = sum(1 for d in adv_diffs if d > 0.5)
         if bad_adv > 0:
@@ -170,19 +178,19 @@ def verify_style(
             worst_gap_gname = ""
             bad_area_count = 0
             bad_gap_count = 0
-            for g in non_empty_glyphs:
-                au = glyph_area(ug, g)
-                ao = glyph_area(og, g)
+            for u_g, o_g in non_empty_pairs:
+                au = glyph_area(ug, u_g)
+                ao = glyph_area(og, o_g)
                 diff = abs(abs(au) - abs(ao))
                 if diff > worst_area_diff:
                     worst_area_diff = diff
-                    worst_gname = g
+                    worst_gname = o_g
                 if diff > max_all_area_diff:
                     bad_area_count += 1
-                if g in closing_gap_glyphs:
+                if o_g in closing_gap_glyphs:
                     if diff > worst_gap_diff:
                         worst_gap_diff = diff
-                        worst_gap_gname = g
+                        worst_gap_gname = o_g
                     if diff > gap_limit:
                         bad_gap_count += 1
             if bad_gap_count > 0:

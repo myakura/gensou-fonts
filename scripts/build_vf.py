@@ -689,9 +689,7 @@ def assemble_master_ttfonts(
     maxp.maxComponentDepth = 0
     template_f["maxp"] = maxp
 
-    template_f["post"].formatType = 2.0
-    template_f["post"].extraNames = []
-    template_f["post"].mapping = {}
+    template_f["post"].formatType = 3.0
 
     master_ttfonts: dict[MasterKey, TTFont] = {}
     for k in master_keys:
