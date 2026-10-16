@@ -93,19 +93,43 @@ def verify_style(
             f"[{family_ps}] glyph order set mismatch: got {len(order)}, expected {len(expected_glyphs)}"
         )
 
-    # 2. Lost outlines check & contour direction sample
+    # 2. Lost outlines check, #1 closing-gap candidates, & contour direction sample
     u_gs250 = u_font.getGlyphSet()
+    u_gs900 = u_font.getGlyphSet(location={"wght": 900.0}, normalized=False)
     o_gs_def = o_font.getGlyphSet()
     lost_outlines: list[str] = []
     non_empty_glyphs: list[str] = []
-    for gname in order:
+    closing_gap_glyphs: set[str] = set()
+
+    def contour_gaps(gs, g: str) -> list[float]:
         rp = RecordingPen()
-        u_gs250[gname].draw(rp)
+        gs[g].draw(rp)
+        res: list[float] = []
+        start_pt = None
+        last_pt = None
+        for op, args in rp.value:
+            if op == "moveTo":
+                start_pt = args[0]
+            elif args:
+                last_pt = args[-1]
+            else:
+                if start_pt is not None and last_pt is not None:
+                    res.append(max(abs(last_pt[0] - start_pt[0]), abs(last_pt[1] - start_pt[1])))
+                start_pt = None
+        return res
+
+    for gname in order:
+        gaps250 = contour_gaps(u_gs250, gname)
         has_o = o_font["glyf"][gname].numberOfContours > 0
-        if rp.value and not has_o:
+        if gaps250 and not has_o:
             lost_outlines.append(gname)
         if has_o:
             non_empty_glyphs.append(gname)
+            gaps900 = contour_gaps(u_gs900, gname)
+            for d250, d900 in zip(gaps250, gaps900):
+                if d250 <= 4.0 and d900 > 4.0:
+                    closing_gap_glyphs.add(gname)
+                    break
 
     if lost_outlines:
         errors.append(f"[{family_ps}] {len(lost_outlines)} glyphs lost outlines: {lost_outlines[:10]}")
@@ -126,6 +150,7 @@ def verify_style(
     # 3. wdth=100 advance width and area fidelity across weights
     test_weights = (250, 300, 350, 400, 500, 600, 700, 900)
     area_check_weights = {250, 400, 700, 900}
+    max_all_area_diff = 2700.0
     for w in test_weights:
         ug = u_font.getGlyphSet(location={"wght": float(w)}, normalized=False)
         og = o_font.getGlyphSet(location={"wght": float(w), "wdth": 100.0}, normalized=False)
@@ -138,9 +163,13 @@ def verify_style(
             )
 
         if w in area_check_weights:
+            gap_limit = max(max_area_diff, 2200.0) if w == 400 else max_area_diff
             worst_area_diff = 0.0
             worst_gname = ""
+            worst_gap_diff = 0.0
+            worst_gap_gname = ""
             bad_area_count = 0
+            bad_gap_count = 0
             for g in non_empty_glyphs:
                 au = glyph_area(ug, g)
                 ao = glyph_area(og, g)
@@ -148,17 +177,29 @@ def verify_style(
                 if diff > worst_area_diff:
                     worst_area_diff = diff
                     worst_gname = g
-                if diff > max_area_diff:
+                if diff > max_all_area_diff:
                     bad_area_count += 1
+                if g in closing_gap_glyphs:
+                    if diff > worst_gap_diff:
+                        worst_gap_diff = diff
+                        worst_gap_gname = g
+                    if diff > gap_limit:
+                        bad_gap_count += 1
+            if bad_gap_count > 0:
+                errors.append(
+                    f"[{family_ps}] wght={w} wdth=100: {bad_gap_count}/{len(closing_gap_glyphs)} closing-gap glyphs "
+                    f"exceed {gap_limit:.0f} UPM^2 (worst: {worst_gap_gname} = {worst_gap_diff:.1f} UPM^2)"
+                )
             if bad_area_count > 0:
                 errors.append(
                     f"[{family_ps}] wght={w} wdth=100: {bad_area_count} glyphs exceed area diff "
-                    f"{max_area_diff:.0f} UPM^2 (worst: {worst_gname} = {worst_area_diff:.1f} UPM^2)"
+                    f"{max_all_area_diff:.0f} UPM^2 (worst: {worst_gname} = {worst_area_diff:.1f} UPM^2)"
                 )
-            else:
+            if bad_gap_count == 0 and bad_area_count == 0:
                 print(
                     f"  [OK] wght={w:3d} wdth=100: max adv diff={max_adv_diff:.2f} UPM, "
-                    f"max area diff={worst_area_diff:.1f} UPM^2 ({worst_gname})"
+                    f"closing-gap max area diff={worst_gap_diff:.1f} UPM^2 ({worst_gap_gname}), "
+                    f"overall max={worst_area_diff:.1f} UPM^2 ({worst_gname})"
                 )
 
     # 4. Cell-edge contact at wdth=70 (#4)

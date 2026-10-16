@@ -116,18 +116,48 @@ def draw_masters_to_multi_pen(
     multi_pen: Cu2QuMultiPen,
 ) -> None:
     idx = 0
-    for op, args in ops_250:
+    start_idx = 0
+    num_ops = len(ops_250)
+    for op_idx, (op, args) in enumerate(ops_250):
         if args:
             n = len(args)
             end_idx = idx + n
             if op == "moveTo":
+                start_idx = idx
                 multi_pen.moveTo([(pts[idx],) for pts in master_pts_lists])
-            elif op == "lineTo":
-                multi_pen.lineTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
-            elif op == "curveTo":
-                multi_pen.curveTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
             else:
-                getattr(multi_pen, op)([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+                is_last_seg = (
+                    op_idx + 1 < num_ops
+                    and ops_250[op_idx + 1][0] in ("closePath", "endPath")
+                )
+                last_i = end_idx - 1
+                need_explicit_close_line = False
+                if is_last_seg:
+                    # Check across 250 (master 0) and 900 (master 2) whether this
+                    # segment already returns to the contour start point (within 0.5 UPM
+                    # to absorb CFF2 fixed-point accumulation drift) or leaves an
+                    # implied closing line segment.
+                    p250_s = master_pts_lists[0][start_idx]
+                    p250_e = master_pts_lists[0][last_i]
+                    p900_s = master_pts_lists[2][start_idx]
+                    p900_e = master_pts_lists[2][last_i]
+                    d250 = max(abs(p250_e[0] - p250_s[0]), abs(p250_e[1] - p250_s[1]))
+                    d900 = max(abs(p900_e[0] - p900_s[0]), abs(p900_e[1] - p900_s[1]))
+                    if d250 <= 0.5 and d900 <= 0.5:
+                        for pts in master_pts_lists:
+                            pts[last_i] = pts[start_idx]
+                    elif any(pts[last_i] == pts[start_idx] for pts in master_pts_lists):
+                        need_explicit_close_line = True
+
+                if op == "lineTo":
+                    multi_pen.lineTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+                elif op == "curveTo":
+                    multi_pen.curveTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+                else:
+                    getattr(multi_pen, op)([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+
+                if need_explicit_close_line:
+                    multi_pen.lineTo([(pts[start_idx],) for pts in master_pts_lists])
             idx = end_idx
         else:
             if op == "closePath":
@@ -392,9 +422,9 @@ def build_variable_font(
     tt_glyphs_per_master: dict[MasterKey, dict] = {k: {} for k in master_keys}
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]] = {k: {} for k in master_keys}
     tt_pens = [
-        TTGlyphPen(None, outputImpliedClosingLine=True) for _ in master_keys
+        TTGlyphPen(None, outputImpliedClosingLine=False) for _ in master_keys
     ]
-    multi_pen = Cu2QuMultiPen(tt_pens, max_err=1.0)
+    multi_pen = Cu2QuMultiPen(tt_pens, max_err=1.0, reverse_direction=True)
 
     gname_to_char = {v: chr(k) for k, v in reversed(sorted(cmap.items()))}
 
