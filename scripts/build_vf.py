@@ -214,6 +214,38 @@ def classify_yakumono(ch: str, lsb: float, rsb: float) -> str | None:
     return None
 
 
+def validate_upstream_vf_structure(font: TTFont) -> None:
+    """
+    Assert that the upstream Source Han Variable OTF satisfies the structural
+    assumptions required for 2-master linear centerline extraction and 400-centered
+    avar remapping:
+    - `fvar` has `wght` with (minValue, defaultValue, maxValue) == (250.0, 250.0, 900.0)
+    - `CFF2` VarStore has a single linear region [(0.0, 1.0, 1.0)]
+    """
+    if "fvar" not in font:
+        raise ValueError("Upstream font is missing 'fvar' table.")
+    wght_axes = [a for a in font["fvar"].axes if a.axisTag == "wght"]
+    if len(wght_axes) != 1:
+        raise ValueError(f"Expected 1 'wght' axis in upstream fvar, found {len(wght_axes)}.")
+    ax = wght_axes[0]
+    if (ax.minValue, ax.defaultValue, ax.maxValue) != (250.0, 250.0, 900.0):
+        raise ValueError(
+            f"Unexpected upstream wght axis bounds: "
+            f"({ax.minValue}, {ax.defaultValue}, {ax.maxValue}) != (250.0, 250.0, 900.0)"
+        )
+    if "CFF2" not in font:
+        raise ValueError("Upstream font is missing 'CFF2' table.")
+    vs = font["CFF2"].cff.topDictIndex[0].VarStore.otVarStore
+    regions = [
+        [(r.StartCoord, r.PeakCoord, r.EndCoord) for r in reg.VarRegionAxis]
+        for reg in vs.VarRegionList.Region
+    ]
+    if regions != [[(0.0, 1.0, 1.0)]]:
+        raise ValueError(
+            f"Expected single linear CFF2 VarStore region [[(0.0, 1.0, 1.0)]], found {regions}."
+        )
+
+
 def configure_avar_table(vf: TTFont, wght_segments: dict[float, float]) -> None:
     """
     Remap the upstream Source Han `avar` weight curve (defined over [250 -> 0.0, 900 -> 1.0])
@@ -336,11 +368,12 @@ def build_variable_font(
     out_ttf: Path,
 ) -> TTFont:
     t0 = time.time()
+    validate_upstream_vf_structure(subset_font)
     cmap = subset_font.getBestCmap()
     mapped_gnames = set(cmap.values()) | {".notdef"}
     glyph_order = [g for g in subset_font.getGlyphOrder() if g in mapped_gnames]
 
-    gset250 = subset_font.getGlyphSet()
+    gset250 = subset_font.getGlyphSet(location={"wght": 250.0}, normalized=False)
     gset900 = subset_font.getGlyphSet(location={"wght": 900.0}, normalized=False)
 
     wght_avar_segments: dict[float, float] = (
