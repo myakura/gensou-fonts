@@ -21,6 +21,7 @@ def compute_sha256(path: Path) -> str:
 class RegionConfig:
     key: str
     code: str
+    upstream_code: str
     lang_id: int
     sans_name_local: str
     sans_name_en: str
@@ -52,7 +53,7 @@ class StyleConfig:
         return self.stem_250 / (self.stem_900 - self.stem_250)
 
     def source_filename(self, region: RegionConfig) -> str:
-        return f"{self.source_prefix}{region.code}-VF.otf"
+        return f"{self.source_prefix}{region.upstream_code}-VF.otf"
 
     def source_path(self, sources_dir: Path, region: RegionConfig) -> Path:
         return sources_dir / region.key / self.source_filename(region)
@@ -91,7 +92,7 @@ class StyleConfig:
 
     def version_string(self, region: RegionConfig) -> str:
         return (
-            f"Version {FONT_VERSION}; based on {self.source_prefix}{region.code}-VF "
+            f"Version {FONT_VERSION}; based on {self.source_prefix}{region.upstream_code}-VF "
             f"{self.upstream_version} ({self.upstream_release_tag})"
         )
 
@@ -100,6 +101,7 @@ REGIONS: dict[str, RegionConfig] = {
     "jp": RegionConfig(
         key="jp",
         code="JP",
+        upstream_code="JP",
         lang_id=0x0411,  # Japanese
         sans_name_local="ゲンソウゴシック JP",
         sans_name_en="GenSou Sans JP",
@@ -119,11 +121,12 @@ REGIONS: dict[str, RegionConfig] = {
     "sc": RegionConfig(
         key="sc",
         code="SC",
+        upstream_code="CN",
         lang_id=0x0804,  # Simplified Chinese (PRC)
-        sans_name_local="ゲンソウゴシック SC",
+        sans_name_local="源想黑体 SC",
         sans_name_en="GenSou Sans SC",
         sans_name_ps="GenSouSansSC",
-        serif_name_local="ゲンソウ明朝 SC",
+        serif_name_local="源想宋体 SC",
         serif_name_en="GenSou Serif SC",
         serif_name_ps="GenSouSerifSC",
         width_names_local={
@@ -138,11 +141,12 @@ REGIONS: dict[str, RegionConfig] = {
     "tc": RegionConfig(
         key="tc",
         code="TC",
+        upstream_code="TW",
         lang_id=0x0404,  # Traditional Chinese (Taiwan)
-        sans_name_local="ゲンソウゴシック TC",
+        sans_name_local="源想黑體 TC",
         sans_name_en="GenSou Sans TC",
         sans_name_ps="GenSouSansTC",
-        serif_name_local="ゲンソウ明朝 TC",
+        serif_name_local="源想明體 TC",
         serif_name_en="GenSou Serif TC",
         serif_name_ps="GenSouSerifTC",
         width_names_local={
@@ -157,11 +161,12 @@ REGIONS: dict[str, RegionConfig] = {
     "hk": RegionConfig(
         key="hk",
         code="HK",
+        upstream_code="HK",
         lang_id=0x0C04,  # Traditional Chinese (Hong Kong)
-        sans_name_local="ゲンソウゴシック HK",
+        sans_name_local="源想黑體 HK",
         sans_name_en="GenSou Sans HK",
         sans_name_ps="GenSouSansHK",
-        serif_name_local="ゲンソウ明朝 HK",
+        serif_name_local="源想明體 HK",
         serif_name_en="GenSou Serif HK",
         serif_name_ps="GenSouSerifHK",
         width_names_local={
@@ -176,20 +181,21 @@ REGIONS: dict[str, RegionConfig] = {
     "kr": RegionConfig(
         key="kr",
         code="KR",
+        upstream_code="KR",
         lang_id=0x0412,  # Korean
-        sans_name_local="ゲンソウゴシック KR",
+        sans_name_local="겐소 고딕 KR",
         sans_name_en="GenSou Sans KR",
         sans_name_ps="GenSouSansKR",
-        serif_name_local="ゲンソウ明朝 KR",
+        serif_name_local="겐소 명조 KR",
         serif_name_en="GenSou Serif KR",
         serif_name_ps="GenSouSerifKR",
         width_names_local={
-            70: "ExtraCondensed",
-            75: "Condensed",
-            80: "SemiCondensed",
-            88: "Narrow",
-            94: "SemiNarrow",
-            100: "Normal",
+            70: "엑스트라컨덴스드",
+            75: "컨덴스드",
+            80: "세미컨덴스드",
+            88: "내로우",
+            94: "세미내로우",
+            100: "보통",
         },
     ),
 }
