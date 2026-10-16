@@ -27,6 +27,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (
+    DEFAULT_SOURCE_DATE_EPOCH,
     REGIONS,
     STYLES,
     FONT_VERSION,
@@ -41,6 +42,16 @@ def format_size_mb(size_bytes: int) -> str:
     return f"{size_bytes / (1024 * 1024):.1f} MB"
 
 
+import datetime
+import os
+
+
+def get_reproducible_zip_datetime() -> tuple[int, int, int, int, int, int]:
+    epoch = int(os.environ.get("SOURCE_DATE_EPOCH", DEFAULT_SOURCE_DATE_EPOCH))
+    dt = datetime.datetime.fromtimestamp(epoch, tz=datetime.UTC)
+    return (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
+
+
 def create_zip_archive(
     zip_path: Path,
     root_folder: str,
@@ -48,15 +59,20 @@ def create_zip_archive(
     inline_texts: list[tuple[str, str]] | None = None,
 ) -> tuple[int, str]:
     zip_path.parent.mkdir(parents=True, exist_ok=True)
+    zip_dt = get_reproducible_zip_datetime()
     with zipfile.ZipFile(
         zip_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
     ) as zf:
         for rel_dest, text_content in inline_texts or []:
-            arcname = f"{root_folder}/{rel_dest}"
-            zf.writestr(arcname, text_content)
+            info = zipfile.ZipInfo(filename=f"{root_folder}/{rel_dest}", date_time=zip_dt)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            zf.writestr(info, text_content.encode("utf-8"))
         for src_path, rel_dest in files_to_pack:
-            arcname = f"{root_folder}/{rel_dest}"
-            zf.write(src_path, arcname=arcname)
+            info = zipfile.ZipInfo(filename=f"{root_folder}/{rel_dest}", date_time=zip_dt)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o100644 << 16
+            zf.writestr(info, src_path.read_bytes())
     size_bytes = zip_path.stat().st_size
     sha256 = compute_sha256(zip_path)
     return size_bytes, sha256

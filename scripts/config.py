@@ -6,7 +6,13 @@ Supports JP, SC, TC, HK, and KR subsets of Adobe Source Han Sans & Source Han Se
 
 from dataclasses import dataclass
 import hashlib
+import os
 from pathlib import Path
+
+# Default to 2026-01-01T00:00:00Z when SOURCE_DATE_EPOCH is not set in the environment
+# so fontTools (`head.modified`) and release ZIP archives are bit-for-bit reproducible.
+DEFAULT_SOURCE_DATE_EPOCH = 1767225600
+os.environ.setdefault("SOURCE_DATE_EPOCH", str(DEFAULT_SOURCE_DATE_EPOCH))
 
 type WidthInfo = tuple[str, str, int]
 type WeightInfo = tuple[str, str, int, bool]
