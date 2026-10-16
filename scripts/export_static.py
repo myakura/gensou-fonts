@@ -64,6 +64,50 @@ def get_weight_info(wght: int) -> tuple[str, str, int, bool]:
     return (f"W{wght}", f"W{wght}", wght, wght == 700)
 
 
+GDI_WIDTH_SHORT: dict[str, str] = {
+    "ExtraCond": "ExCond",
+    "SemiNarrow": "SmNarrow",
+    "SlightNarrow": "SlNarrow",
+    "SemiCond82": "SmCond82",
+    "SemiCond85": "SmCond85",
+}
+
+GDI_WEIGHT_SHORT: dict[str, str] = {
+    "ExtraLight": "ExLight",
+    "DemiLight": "DmLight",
+    "Medium": "Med",
+    "SemiBold": "SmBold",
+    "ExtraBold": "ExBold",
+}
+
+
+def format_gdi_legacy_family(
+    base_family_en: str,
+    w_name: str,
+    w_short: str,
+    wt_name: str,
+    is_ribbi: bool,
+) -> str:
+    if is_ribbi:
+        cand = f"{base_family_en} {w_name}"
+        if len(cand) <= 31:
+            return cand
+        cand = f"{base_family_en} {w_short}"
+        if len(cand) <= 31:
+            return cand
+        return f"{base_family_en} {GDI_WIDTH_SHORT.get(w_short, w_short)}"
+
+    cand = f"{base_family_en} {w_short} {wt_name}"
+    if len(cand) <= 31:
+        return cand
+    w_gdi = GDI_WIDTH_SHORT.get(w_short, w_short)
+    cand = f"{base_family_en} {w_gdi} {wt_name}"
+    if len(cand) <= 31:
+        return cand
+    wt_gdi = GDI_WEIGHT_SHORT.get(wt_name, wt_name)
+    return f"{base_family_en} {w_gdi} {wt_gdi}"
+
+
 def update_static_metadata(
     font: TTFont,
     region: RegionConfig,
@@ -79,12 +123,14 @@ def update_static_metadata(
     typo_family_local = f"{base_family_local} {w_local}"
     typo_subfamily = wt_name
 
-    if is_bold_ribbi or wt_name == "Regular":
-        legacy_family_en = typo_family_en
+    is_ribbi = is_bold_ribbi or wt_name == "Regular"
+    legacy_family_en = format_gdi_legacy_family(
+        base_family_en, w_name, w_short, wt_name, is_ribbi
+    )
+    if is_ribbi:
         legacy_family_local = typo_family_local
         legacy_subfamily = wt_name
     else:
-        legacy_family_en = f"{typo_family_en} {wt_name}"
         legacy_family_local = f"{typo_family_local} {wt_name}"
         legacy_subfamily = "Regular"
 
