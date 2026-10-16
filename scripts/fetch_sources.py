@@ -14,7 +14,14 @@ import sys
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import REGIONS, STYLES, RegionConfig, StyleConfig, compute_sha256
+from config import (
+    REGIONS,
+    STYLES,
+    RegionConfig,
+    StyleConfig,
+    compute_sha256,
+    ensure_supported_region,
+)
 
 
 def verify_sha256(path: Path, expected: str | None) -> None:
@@ -33,6 +40,7 @@ def fetch_source(
     sources_dir: Path,
     force: bool = False,
 ) -> None:
+    ensure_supported_region(region)
     url = style.source_url(region)
     dest_path = style.source_path(sources_dir, region)
     expected_sha = style.expected_sha256(region)

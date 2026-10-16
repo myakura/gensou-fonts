@@ -48,6 +48,7 @@ from config import (
     FONT_VERSION,
     RegionConfig,
     StyleConfig,
+    ensure_supported_region,
 )
 
 type Point2D = tuple[float, float]
@@ -398,6 +399,7 @@ def build_variable_font(
     out_ttf: Path,
 ) -> TTFont:
     t0 = time.time()
+    ensure_supported_region(region)
     validate_upstream_vf_structure(subset_font)
     cmap = subset_font.getBestCmap()
     mapped_gnames = set(cmap.values()) | {".notdef"}

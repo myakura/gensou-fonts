@@ -30,6 +30,15 @@ class RegionConfig:
     serif_name_en: str
     serif_name_ps: str
     width_names_local: dict[int, str]
+    supported: bool = False
+
+
+def ensure_supported_region(region: RegionConfig) -> None:
+    if not region.supported:
+        raise ValueError(
+            f"Region '{region.key}' ({region.code}, upstream {region.upstream_code}) "
+            f"is not yet verified/enabled in this release. Currently supported: ['jp']."
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +126,7 @@ REGIONS: dict[str, RegionConfig] = {
             94: "セミナロー",
             100: "標準",
         },
+        supported=True,
     ),
     "sc": RegionConfig(
         key="sc",
@@ -137,6 +147,7 @@ REGIONS: dict[str, RegionConfig] = {
             94: "微窄",
             100: "标准",
         },
+        supported=False,
     ),
     "tc": RegionConfig(
         key="tc",
@@ -157,6 +168,7 @@ REGIONS: dict[str, RegionConfig] = {
             94: "微窄",
             100: "標準",
         },
+        supported=False,
     ),
     "hk": RegionConfig(
         key="hk",
@@ -177,6 +189,7 @@ REGIONS: dict[str, RegionConfig] = {
             94: "微窄",
             100: "標準",
         },
+        supported=False,
     ),
     "kr": RegionConfig(
         key="kr",
@@ -197,6 +210,7 @@ REGIONS: dict[str, RegionConfig] = {
             94: "세미내로우",
             100: "보통",
         },
+        supported=False,
     ),
 }
 

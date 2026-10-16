@@ -36,6 +36,7 @@ from config import (
     DEFAULT_STATIC_WEIGHTS,
     RegionConfig,
     StyleConfig,
+    ensure_supported_region,
 )
 
 type ManifestEntry = dict[str, str | int]
@@ -217,6 +218,7 @@ def export_instances(
     wght_list: list[int],
     out_dir: Path,
 ) -> list[ManifestEntry]:
+    ensure_supported_region(region)
     if not vf_path.exists():
         raise FileNotFoundError(
             f"Variable font not found: {vf_path}. Run `python scripts/build_vf.py --region {region.key}` first."

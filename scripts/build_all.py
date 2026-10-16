@@ -21,6 +21,7 @@ from config import (
     FONT_VERSION,
     DEFAULT_STATIC_WIDTHS,
     DEFAULT_STATIC_WEIGHTS,
+    ensure_supported_region,
 )
 from build_vf import prepare_working_font, build_variable_font
 from export_static import export_instances
@@ -89,6 +90,7 @@ def main() -> None:
 
     for r_key in region_keys:
         region = REGIONS[r_key]
+        ensure_supported_region(region)
         for s_key in style_keys:
             style = STYLES[s_key]
             src_path = style.source_path(args.sources_dir, region)
