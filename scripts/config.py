@@ -49,6 +49,21 @@ def compute_sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def default_worker_count() -> int:
+    """
+    Return the worker process count for parallel build and verification steps.
+    Honors `GENSOU_WORKERS` when set (raising ValueError if < 1), otherwise
+    defaults to `min(os.cpu_count() or 1, 8)`.
+    """
+    env_val = os.environ.get("GENSOU_WORKERS")
+    if env_val is not None:
+        workers = int(env_val)
+        if workers < 1:
+            raise ValueError(f"GENSOU_WORKERS must be >= 1, got {workers}")
+        return workers
+    return max(1, min(os.cpu_count() or 1, 8))
+
+
 @dataclass(frozen=True, slots=True)
 class RegionConfig:
     key: str
