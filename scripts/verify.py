@@ -15,10 +15,10 @@ Checks:
    the cell boundary (`|lsb| <= 2` or `|rsb| <= 2`) at `wdth=100` (#4).
 6. OpenType table invariants (`fvar`, `avar` required -1/0/1 mappings, `STAT`,
    no unreferenced `nameID >= 256`).
-7. Static font GDI `nameID 1` length <= 31 chars, zero 31-char truncation collisions,
-   and consistent non-RIBBI width abbreviations per width (#5).
+7. Static font completeness, GDI `nameID 1` length <= 31 chars across `WIDTH_META x WEIGHT_META`
+   and built instances, zero 31-char truncation collisions, and consistent non-RIBBI width abbreviations (#5).
 8. CJK sidebearing (`lsb + rsb`) distribution across all named widths (`100, 88, 80, 75, 70`)
-   and minimum floor verification (`>= 19.0 UPM` at `wdth=70`) (#3).
+   and minimum floor verification (`>= 18.5 UPM`, 20.0 UPM target minus 1.5 UPM cu2qu/rounding tolerance at `wdth=70`) (#3).
 
 Usage:
   python scripts/verify.py --region jp --style all
@@ -27,6 +27,7 @@ Usage:
 import argparse
 from pathlib import Path
 import sys
+import tempfile
 import numpy as np
 from fontTools.ttLib import TTFont
 from fontTools.pens.areaPen import AreaPen
@@ -41,11 +42,19 @@ from config import (
     VF_NAMED_WIDTHS,
     WIDTH_META,
     WEIGHT_META,
+    DEFAULT_STATIC_WIDTHS,
+    DEFAULT_STATIC_WEIGHTS,
     RegionConfig,
     StyleConfig,
 )
 from build_vf import patch_unmapped_uvs_base_chars
-from export_static import format_gdi_legacy_family
+from export_static import (
+    export_instances,
+    format_gdi_legacy_family,
+    get_width_info,
+    get_weight_info,
+)
+from package_release import package_region
 
 
 def glyph_area(glyph_set, gname: str) -> float:
@@ -75,6 +84,9 @@ def verify_style(
     check_edge_contact: bool = True,
     check_static: bool = True,
     max_mean_shift: float = 0.50,
+    static_manifest: list[dict[str, str | int]] | None = None,
+    expected_wdth: list[int] | None = None,
+    expected_wght: list[int] | None = None,
 ) -> list[str]:
     errors: list[str] = []
     _, family_ps, _ = style.family_names(region)
@@ -381,46 +393,19 @@ def verify_style(
             f"[{family_ps}] WIDTH_META x WEIGHT_META inconsistent non-RIBBI prefixes: {matrix_inconsistent}"
         )
 
-    static_dir = dist_dir / region.key / "static"
-    if check_static and static_dir.exists():
-        static_paths = sorted(static_dir.glob(f"{family_ps}*.ttf"))
-        if static_paths:
-            long_n1: list[tuple[str, str, int]] = []
-            trunc_groups: dict[tuple[str, str], list[str]] = {}
-            non_ribbi_prefixes: dict[str, set[str]] = {}
-            for sp in static_paths:
-                sf = TTFont(sp, lazy=True)
-                n1 = sf["name"].getName(1, 3, 1, 0x0409).toUnicode()
-                n2 = sf["name"].getName(2, 3, 1, 0x0409).toUnicode()
-                n16 = sf["name"].getName(16, 3, 1, 0x0409).toUnicode()
-                n17 = sf["name"].getName(17, 3, 1, 0x0409).toUnicode()
-                if len(n1) > 31:
-                    long_n1.append((sp.name, n1, len(n1)))
-                key = (n1[:31].rstrip(), n2)
-                trunc_groups.setdefault(key, []).append(sp.name)
-                if n17 not in ("Regular", "Bold"):
-                    non_ribbi_prefixes.setdefault(n16, set()).add(n1.rsplit(" ", 1)[0])
-            collisions = [(k, v) for k, v in trunc_groups.items() if len(v) > 1]
-            inconsistent_prefixes = {
-                k: sorted(v) for k, v in non_ribbi_prefixes.items() if len(v) > 1
-            }
-            if long_n1:
-                errors.append(
-                    f"[{family_ps}] {len(long_n1)} static fonts have nameID 1 > 31 chars: {long_n1[:5]}"
-                )
-            if collisions:
-                errors.append(
-                    f"[{family_ps}] Static font GDI 31-char truncation collisions: {collisions}"
-                )
-            if inconsistent_prefixes:
-                errors.append(
-                    f"[{family_ps}] Inconsistent GDI non-RIBBI width prefixes within same width: {inconsistent_prefixes}"
-                )
-            if not long_n1 and not collisions and not inconsistent_prefixes:
-                print(
-                    f"  [OK] {len(static_paths)} static fonts: all nameID 1 <= 31 chars, "
-                    f"0 GDI collisions, consistent width prefixes"
-                )
+    if check_static:
+        static_errs = verify_static_fonts(
+            region=region,
+            style=style,
+            dist_dir=dist_dir,
+            static_manifest=static_manifest,
+            expected_wdth=expected_wdth,
+            expected_wght=expected_wght,
+        )
+        errors.extend(static_errs)
+
+    contract_errs = verify_pipeline_contracts(region, style, vf_path)
+    errors.extend(contract_errs)
 
     # 7. Kanji sidebearing check (#3)
     # Post-cu2qu + integer rounding can shift each side by up to ~0.7 UPM (~1.4 UPM combined)
@@ -457,6 +442,259 @@ def verify_style(
     return errors
 
 
+def verify_static_fonts(
+    region: RegionConfig,
+    style: StyleConfig,
+    dist_dir: Path,
+    static_manifest: list[dict[str, str | int]] | None = None,
+    expected_wdth: list[int] | None = None,
+    expected_wght: list[int] | None = None,
+    quiet: bool = False,
+) -> list[str]:
+    errors: list[str] = []
+    _, family_ps, _ = style.family_names(region)
+    static_dir = dist_dir / region.key / "static"
+    if not static_dir.exists():
+        errors.append(f"[{family_ps}] Missing static font directory: {static_dir}")
+        return errors
+
+    if static_manifest is not None:
+        if not static_manifest:
+            errors.append(f"[{family_ps}] Static manifest is empty")
+        expected_paths = [Path(str(m["ttf_path"])) for m in static_manifest]
+        if expected_wdth is not None and expected_wght is not None:
+            expected_total = len(expected_wdth) * len(expected_wght)
+            if len(expected_paths) != expected_total:
+                errors.append(
+                    f"[{family_ps}] Static manifest count ({len(expected_paths)}) != "
+                    f"expected ({expected_total})"
+                )
+    else:
+        wdth_list = (
+            expected_wdth if expected_wdth is not None else DEFAULT_STATIC_WIDTHS
+        )
+        wght_list = (
+            expected_wght if expected_wght is not None else DEFAULT_STATIC_WEIGHTS
+        )
+        expected_paths = [
+            static_dir
+            / f"{family_ps}{get_width_info(region, d)[1]}-{get_weight_info(w)[1]}.ttf"
+            for d in wdth_list
+            for w in wght_list
+        ]
+
+    missing_expected = [p.name for p in expected_paths if not p.exists()]
+    if missing_expected:
+        errors.append(
+            f"[{family_ps}] Missing {len(missing_expected)}/{len(expected_paths)} "
+            f"expected static font(s): {missing_expected[:5]}"
+        )
+
+    static_paths = sorted(static_dir.glob(f"{family_ps}*.ttf"))
+    if not static_paths:
+        errors.append(
+            f"[{family_ps}] No static font files found matching {family_ps}*.ttf in {static_dir}"
+        )
+        return errors
+
+    long_n1: list[tuple[str, str, int]] = []
+    trunc_groups: dict[tuple[str, str], list[str]] = {}
+    non_ribbi_prefixes: dict[str, set[str]] = {}
+    leftover_var_tables: list[tuple[str, list[str]]] = []
+    lsb_mismatches: list[tuple[str, int]] = []
+    for sp in static_paths:
+        with TTFont(sp, lazy=True) as sf:
+            n1 = sf["name"].getName(1, 3, 1, 0x0409).toUnicode()
+            n2 = sf["name"].getName(2, 3, 1, 0x0409).toUnicode()
+            n16 = sf["name"].getName(16, 3, 1, 0x0409).toUnicode()
+            n17 = sf["name"].getName(17, 3, 1, 0x0409).toUnicode()
+            if len(n1) > 31:
+                long_n1.append((sp.name, n1, len(n1)))
+            key = (n1[:31].rstrip(), n2)
+            trunc_groups.setdefault(key, []).append(sp.name)
+            if n17 not in ("Regular", "Bold"):
+                non_ribbi_prefixes.setdefault(n16, set()).add(n1.rsplit(" ", 1)[0])
+            rem_tables = [
+                t for t in ("fvar", "gvar", "HVAR", "STAT", "avar") if t in sf
+            ]
+            if rem_tables:
+                leftover_var_tables.append((sp.name, rem_tables))
+            glyf_tbl = sf["glyf"]
+            hmtx_tbl = sf["hmtx"]
+            wrong_lsb = sum(
+                1
+                for g in sf.getGlyphOrder()
+                if glyf_tbl[g].numberOfContours > 0
+                and glyf_tbl[g].xMin != hmtx_tbl[g][1]
+            )
+            if wrong_lsb:
+                lsb_mismatches.append((sp.name, wrong_lsb))
+    collisions = [(k, v) for k, v in trunc_groups.items() if len(v) > 1]
+    inconsistent_prefixes = {
+        k: sorted(v) for k, v in non_ribbi_prefixes.items() if len(v) > 1
+    }
+    if long_n1:
+        errors.append(
+            f"[{family_ps}] {len(long_n1)} static fonts have nameID 1 > 31 chars: {long_n1[:5]}"
+        )
+    if collisions:
+        errors.append(
+            f"[{family_ps}] Static font GDI 31-char truncation collisions: {collisions}"
+        )
+    if inconsistent_prefixes:
+        errors.append(
+            f"[{family_ps}] Inconsistent GDI non-RIBBI width prefixes within same width: {inconsistent_prefixes}"
+        )
+    if leftover_var_tables:
+        errors.append(
+            f"[{family_ps}] Static fonts contain variable tables: {leftover_var_tables[:5]}"
+        )
+    if lsb_mismatches:
+        errors.append(
+            f"[{family_ps}] Static fonts have glyf.xMin != hmtx.lsb: {lsb_mismatches[:5]}"
+        )
+    if not errors and not quiet:
+        print(
+            f"  [OK] {len(static_paths)} static fonts: all expected files present, "
+            f"nameID 1 <= 31 chars, 0 GDI collisions, consistent width prefixes"
+        )
+    return errors
+
+
+def verify_pipeline_contracts(
+    region: RegionConfig,
+    style: StyleConfig,
+    vf_path: Path,
+) -> list[str]:
+    """
+    Self-test pipeline boundary contracts on temporary directories:
+    - Out-of-range axis values (`wdth=60`, `wght=1000`) raise ValueError before deleting existing static files.
+    - `verify_static_fonts` fails when static dir is missing, empty, or missing manifest files.
+    - `package_region` fails before writing ZIPs when manifest files are missing, and removes stale Static ZIPs when re-run with `include_static=False`.
+    """
+    errors: list[str] = []
+    _, family_ps, _ = style.family_names(region)
+    repo_root = Path(__file__).resolve().parent.parent
+
+    with tempfile.TemporaryDirectory(prefix="gensou-contract-") as tmp_str:
+        tmp_root = Path(tmp_str)
+
+        # Contract 1: Out-of-range axis values must raise ValueError and preserve existing files
+        sentinel_dir = tmp_root / "static_sentinel"
+        sentinel_dir.mkdir(parents=True, exist_ok=True)
+        sentinel_file = sentinel_dir / f"{family_ps}Cond-Regular.ttf"
+        sentinel_file.write_bytes(b"sentinel")
+        for bad_wdth, bad_wght in (([60], [400]), ([70], [1000]), ([60], [1000])):
+            try:
+                export_instances(
+                    vf_path=vf_path,
+                    region=region,
+                    style=style,
+                    wdth_list=bad_wdth,
+                    wght_list=bad_wght,
+                    out_dir=sentinel_dir,
+                )
+                errors.append(
+                    f"[{family_ps}] export_instances accepted out-of-range axes wdth={bad_wdth}, wght={bad_wght}"
+                )
+            except ValueError as exc:
+                if "outside" not in str(exc):
+                    errors.append(f"[{family_ps}] Unexpected ValueError message: {exc}")
+            if not sentinel_file.exists():
+                errors.append(
+                    f"[{family_ps}] export_instances deleted existing static files before validating axes"
+                )
+
+        # Contract 2: verify_static_fonts must reject missing dir, empty dir, and incomplete manifest
+        empty_dist = tmp_root / "empty_dist"
+        if not verify_static_fonts(region, style, empty_dist, quiet=True):
+            errors.append(
+                f"[{family_ps}] verify_static_fonts did not fail when static directory is missing"
+            )
+        (empty_dist / region.key / "static").mkdir(parents=True, exist_ok=True)
+        if not verify_static_fonts(region, style, empty_dist, quiet=True):
+            errors.append(
+                f"[{family_ps}] verify_static_fonts did not fail when static directory is empty"
+            )
+
+        # Contract 3: package_region must reject incomplete manifest and clean stale ZIPs on re-package
+        pkg_dist = tmp_root / "pkg_dist"
+        var_dir = pkg_dist / region.key / "variable"
+        stat_dir = pkg_dist / region.key / "static"
+        rel_dir = pkg_dist / "releases"
+        var_dir.mkdir(parents=True, exist_ok=True)
+        stat_dir.mkdir(parents=True, exist_ok=True)
+        (var_dir / f"{family_ps}-VF.ttf").write_bytes(b"dummy-vf")
+        existing_stat = stat_dir / f"{family_ps}Cond-Regular.ttf"
+        existing_stat.write_bytes(b"dummy-static")
+        missing_stat = stat_dir / f"{family_ps}ExtraCond-Regular.ttf"
+
+        incomplete_manifest: list[dict[str, str | int]] = [
+            {"wdth": 75, "wght": 400, "ttf_path": str(existing_stat)},
+            {"wdth": 70, "wght": 400, "ttf_path": str(missing_stat)},
+        ]
+        try:
+            package_region(
+                region=region,
+                style_keys=[style.key],
+                dist_dir=pkg_dist,
+                releases_base_dir=rel_dir,
+                version_tag="v0.100",
+                repo_root=repo_root,
+                static_manifests={style.key: incomplete_manifest},
+                include_static=True,
+            )
+            errors.append(
+                f"[{family_ps}] package_region succeeded despite missing file in static_manifest"
+            )
+        except FileNotFoundError as exc:
+            if "Missing static font" not in str(exc):
+                errors.append(
+                    f"[{family_ps}] Unexpected FileNotFoundError message: {exc}"
+                )
+
+        valid_manifest: list[dict[str, str | int]] = [
+            {"wdth": 75, "wght": 400, "ttf_path": str(existing_stat)},
+        ]
+        res1 = package_region(
+            region=region,
+            style_keys=[style.key],
+            dist_dir=pkg_dist,
+            releases_base_dir=rel_dir,
+            version_tag="v0.100",
+            repo_root=repo_root,
+            static_manifests={style.key: valid_manifest},
+            include_static=True,
+        )
+        res2 = package_region(
+            region=region,
+            style_keys=[style.key],
+            dist_dir=pkg_dist,
+            releases_base_dir=rel_dir,
+            version_tag="v0.100",
+            repo_root=repo_root,
+            static_manifests={},
+            include_static=False,
+        )
+        bundle_dir = rel_dir / f"{style.key}-v0.100"
+        zips_on_disk = sorted(p.name for p in bundle_dir.glob("*.zip"))
+        zips_in_return = sorted(str(a["filename"]) for a in res2[style.key])
+        sha_lines = [
+            line.split()[-1]
+            for line in (bundle_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if len(res1[style.key]) != 2 or zips_on_disk != zips_in_return or zips_on_disk != sorted(sha_lines):
+            errors.append(
+                f"[{family_ps}] Stale ZIP or checksum mismatch after re-packaging: "
+                f"disk={zips_on_disk}, return={zips_in_return}, sha256sums={sha_lines}"
+            )
+
+    if not errors:
+        print("  [OK] Pipeline boundary contracts (axis bounds, static completeness, release staging) verified")
+    return errors
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Verify GenSou Font Variable and Static builds against upstream Source Han OTFs.",
@@ -486,6 +724,20 @@ def main() -> None:
         type=Path,
         default=Path("dist"),
         help="Distribution directory containing built fonts (default: dist)",
+    )
+    parser.add_argument(
+        "--wdth",
+        type=int,
+        nargs="+",
+        default=DEFAULT_STATIC_WIDTHS,
+        help="Expected static width (wdth) presets (default: 70 75 80 88)",
+    )
+    parser.add_argument(
+        "--wght",
+        type=int,
+        nargs="+",
+        default=DEFAULT_STATIC_WEIGHTS,
+        help="Expected static weight (wght) presets (default: 400 500 700 900)",
     )
     parser.add_argument(
         "--no-clockwise-check",
@@ -520,6 +772,8 @@ def main() -> None:
                 check_clockwise=not args.no_clockwise_check,
                 check_edge_contact=not args.no_edge_check,
                 check_static=not args.no_static_check,
+                expected_wdth=args.wdth,
+                expected_wght=args.wght,
             )
             all_errors.extend(errs)
 

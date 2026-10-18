@@ -134,6 +134,11 @@ def main() -> None:
                     sources_dir=args.sources_dir,
                     dist_dir=args.out_dir,
                     check_static=not args.skip_static,
+                    static_manifest=(
+                        static_manifests.get(s_key) if not args.skip_static else None
+                    ),
+                    expected_wdth=args.wdth,
+                    expected_wght=args.wght,
                 )
                 all_errors.extend(errs)
 
