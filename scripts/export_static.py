@@ -18,8 +18,10 @@ Usage:
 """
 
 import argparse
+import multiprocessing as mp
 from pathlib import Path
 import sys
+import tempfile
 import time
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont, OverlapMode
@@ -35,6 +37,7 @@ from config import (
     DEFAULT_STATIC_WEIGHTS,
     RegionConfig,
     StyleConfig,
+    default_worker_count,
     ensure_source_date_epoch,
     ensure_supported_region,
 )
@@ -257,6 +260,70 @@ def validate_axis_values(
             )
 
 
+_STATIC_WORKER_STATE: dict[str, object] = {}
+
+
+def _init_static_worker(
+    vf_path: Path,
+    region: RegionConfig,
+    style: StyleConfig,
+) -> None:
+    ensure_source_date_epoch()
+    vf = TTFont(vf_path)
+    if "STAT" in vf:
+        del vf["STAT"]
+    _STATIC_WORKER_STATE.clear()
+    _STATIC_WORKER_STATE.update(
+        vf=vf,
+        region=region,
+        style=style,
+    )
+
+
+def _export_one_static(
+    task: tuple[int, int, Path],
+) -> tuple[ManifestEntry, float]:
+    wdth, wght, stage_dir = task
+    t0 = time.time()
+    vf: TTFont = _STATIC_WORKER_STATE["vf"]  # type: ignore[assignment]
+    region: RegionConfig = _STATIC_WORKER_STATE["region"]  # type: ignore[assignment]
+    style: StyleConfig = _STATIC_WORKER_STATE["style"]  # type: ignore[assignment]
+
+    static_font = instantiateVariableFont(
+        vf,
+        {"wdth": float(wdth), "wght": float(wght)},
+        inplace=False,
+        overlap=OverlapMode.KEEP_AND_DONT_SET_FLAGS,
+        updateFontNames=False,
+    )
+
+    ps_name, full_name_en, full_name_local = update_static_metadata(
+        static_font,
+        region,
+        style,
+        wdth,
+        wght,
+    )
+
+    staged_ttf = stage_dir / f"{ps_name}.ttf"
+    static_font.flavor = None
+    static_font.save(staged_ttf)
+    ttf_kb = staged_ttf.stat().st_size // 1024
+
+    entry: ManifestEntry = {
+        "region": region.key,
+        "style": style.key,
+        "ps_name": ps_name,
+        "full_name_en": full_name_en,
+        "full_name_local": full_name_local,
+        "wdth": wdth,
+        "wght": wght,
+        "ttf_path": str(staged_ttf),
+        "ttf_kb": ttf_kb,
+    }
+    return entry, time.time() - t0
+
+
 def export_instances(
     vf_path: Path,
     region: RegionConfig,
@@ -264,6 +331,7 @@ def export_instances(
     wdth_list: list[int],
     wght_list: list[int],
     out_dir: Path,
+    workers: int | None = None,
 ) -> list[ManifestEntry]:
     ensure_supported_region(region)
     ensure_source_date_epoch()  # Pin head.modified via SOURCE_DATE_EPOCH
@@ -278,52 +346,59 @@ def export_instances(
         del vf["STAT"]
     out_dir.mkdir(parents=True, exist_ok=True)
     _, base_family_ps, _ = style.family_names(region)
-    for stale_ttf in out_dir.glob(f"{base_family_ps}*.ttf"):
-        stale_ttf.unlink()
+
+    spec_pairs = [(wdth, wght) for wdth in wdth_list for wght in wght_list]
+    n_workers = workers if workers is not None else default_worker_count()
+    if n_workers < 1:
+        raise ValueError(f"workers must be >= 1, got {n_workers}")
+    n_workers = min(n_workers, len(spec_pairs))
 
     manifest: list[ManifestEntry] = []
-    for wdth in wdth_list:
-        for wght in wght_list:
-            t0 = time.time()
-            static_font = instantiateVariableFont(
-                vf,
-                {"wdth": float(wdth), "wght": float(wght)},
-                inplace=False,
-                overlap=OverlapMode.KEEP_AND_DONT_SET_FLAGS,
-                updateFontNames=False,
+    with tempfile.TemporaryDirectory(
+        prefix=f".staging-{base_family_ps}-",
+        dir=out_dir,
+    ) as tmp_str:
+        stage_dir = Path(tmp_str)
+        tasks = [(wdth, wght, stage_dir) for wdth, wght in spec_pairs]
+
+        if n_workers == 1:
+            _STATIC_WORKER_STATE.clear()
+            _STATIC_WORKER_STATE.update(vf=vf, region=region, style=style)
+            results_iter = (_export_one_static(t) for t in tasks)
+            for entry, dt in results_iter:
+                print(
+                    f"  -> {str(entry['ps_name']):36s} ({entry['full_name_local']}) "
+                    f"| TTF: {int(entry['ttf_kb']):5d} KB ({dt:.2f}s)"
+                )
+                manifest.append(entry)
+        else:
+            with mp.Pool(
+                processes=n_workers,
+                initializer=_init_static_worker,
+                initargs=(vf_path, region, style),
+            ) as pool:
+                for entry, dt in pool.imap(_export_one_static, tasks):
+                    print(
+                        f"  -> {str(entry['ps_name']):36s} ({entry['full_name_local']}) "
+                        f"| TTF: {int(entry['ttf_kb']):5d} KB ({dt:.2f}s)"
+                    )
+                    manifest.append(entry)
+
+        if len(manifest) != len(spec_pairs):
+            raise RuntimeError(
+                f"Expected {len(spec_pairs)} static instances for {base_family_ps}, got {len(manifest)}."
             )
 
-            ps_name, full_name_en, full_name_local = update_static_metadata(
-                static_font,
-                region,
-                style,
-                wdth,
-                wght,
-            )
+        for stale_ttf in out_dir.glob(f"{base_family_ps}*.ttf"):
+            stale_ttf.unlink()
 
-            ttf_path = out_dir / f"{ps_name}.ttf"
-            static_font.flavor = None
-            static_font.save(ttf_path)
-            ttf_kb = ttf_path.stat().st_size // 1024
-
-            entry: ManifestEntry = {
-                "region": region.key,
-                "style": style.key,
-                "ps_name": ps_name,
-                "full_name_en": full_name_en,
-                "full_name_local": full_name_local,
-                "wdth": wdth,
-                "wght": wght,
-                "ttf_path": str(ttf_path),
-                "ttf_kb": ttf_kb,
-            }
-
-            dt = time.time() - t0
-            print(
-                f"  -> {ps_name:36s} ({full_name_local}) "
-                f"| TTF: {ttf_kb:5d} KB ({dt:.2f}s)"
-            )
-            manifest.append(entry)
+        for entry in manifest:
+            staged_path = Path(str(entry["ttf_path"]))
+            if not staged_path.exists():
+                raise FileNotFoundError(f"Missing staged static font: {staged_path}")
+            final_path = out_dir / staged_path.name
+            staged_path.replace(final_path)
+            entry["ttf_path"] = str(final_path)
 
     return manifest
 
