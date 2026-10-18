@@ -295,11 +295,41 @@ def verify_style(
         if inst.postscriptNameID != 0xFFFF:
             used_name_ids.add(inst.postscriptNameID)
     stat_tbl = o_font["STAT"].table
+    axis_tags = [ax.AxisTag for ax in stat_tbl.DesignAxisRecord.Axis]
+    wght_axis_idx = axis_tags.index("wght") if "wght" in axis_tags else -1
+    wght_400_av = None
+    wght_700_av = None
     for ax in stat_tbl.DesignAxisRecord.Axis:
         used_name_ids.add(ax.AxisNameID)
     for av in stat_tbl.AxisValueArray.AxisValue:
         used_name_ids.add(av.ValueNameID)
+        if getattr(av, "AxisIndex", None) == wght_axis_idx:
+            val = float(getattr(av, "Value", -1.0))
+            if abs(val - 400.0) < 1e-4:
+                wght_400_av = av
+            elif abs(val - 700.0) < 1e-4:
+                wght_700_av = av
     used_name_ids.add(stat_tbl.ElidedFallbackNameID)
+    if (
+        wght_400_av is None
+        or wght_400_av.Format != 3
+        or abs(float(getattr(wght_400_av, "LinkedValue", -1.0)) - 700.0) > 1e-4
+        or (wght_400_av.Flags & 0x2) == 0
+    ):
+        errors.append(
+            f"[{family_ps}] STAT wght=400 must be Format 3 with LinkedValue=700.0 and Flags=0x2, got {wght_400_av}"
+        )
+    elif (
+        wght_700_av is None
+        or wght_700_av.Format != 1
+        or hasattr(wght_700_av, "LinkedValue")
+    ):
+        errors.append(
+            f"[{family_ps}] STAT wght=700 must be Format 1 without LinkedValue, got {wght_700_av}"
+        )
+    else:
+        print("  [OK] STAT wght=400 Format 3 (linkedValue=700.0, flags=0x2) & wght=700 Format 1 verified")
+
     unreferenced = sorted(
         {n.nameID for n in o_font["name"].names if n.nameID >= 256 and n.nameID not in used_name_ids}
     )

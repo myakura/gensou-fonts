@@ -746,8 +746,7 @@ def configure_stat_and_names(
         entry: dict[str, object] = {"value": w, "name": w_en}
         if w == 400:
             entry["flags"] = 0x2
-        elif w == 700:
-            entry["linkedValue"] = 400
+            entry["linkedValue"] = 700
         wght_stat_values.append(entry)
 
     wdth_stat_values = []
