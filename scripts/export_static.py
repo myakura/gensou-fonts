@@ -221,6 +221,42 @@ def update_static_metadata(
     return ps_name, full_name_en, full_name_local
 
 
+def validate_axis_values(
+    vf: TTFont,
+    wdth_list: list[int],
+    wght_list: list[int],
+) -> None:
+    if not wdth_list:
+        raise ValueError("wdth_list must not be empty.")
+    if not wght_list:
+        raise ValueError("wght_list must not be empty.")
+    if len(set(wdth_list)) != len(wdth_list):
+        raise ValueError(f"Duplicate wdth values in request: {wdth_list}")
+    if len(set(wght_list)) != len(wght_list):
+        raise ValueError(f"Duplicate wght values in request: {wght_list}")
+    if "fvar" not in vf:
+        raise ValueError("Variable font is missing 'fvar' table.")
+    axis_bounds = {
+        ax.axisTag: (float(ax.minValue), float(ax.maxValue))
+        for ax in vf["fvar"].axes
+    }
+    for required_tag in ("wdth", "wght"):
+        if required_tag not in axis_bounds:
+            raise ValueError(f"Variable font 'fvar' is missing '{required_tag}' axis.")
+    min_wdth, max_wdth = axis_bounds["wdth"]
+    for wdth in wdth_list:
+        if not (min_wdth <= float(wdth) <= max_wdth):
+            raise ValueError(
+                f"Requested wdth={wdth} is outside the variable font 'wdth' axis range [{min_wdth:g}, {max_wdth:g}]."
+            )
+    min_wght, max_wght = axis_bounds["wght"]
+    for wght in wght_list:
+        if not (min_wght <= float(wght) <= max_wght):
+            raise ValueError(
+                f"Requested wght={wght} is outside the variable font 'wght' axis range [{min_wght:g}, {max_wght:g}]."
+            )
+
+
 def export_instances(
     vf_path: Path,
     region: RegionConfig,
@@ -237,6 +273,7 @@ def export_instances(
         )
     print(f"\nLoading variable font: {vf_path} ...")
     vf = TTFont(vf_path)
+    validate_axis_values(vf, wdth_list, wght_list)
     if "STAT" in vf:
         del vf["STAT"]
     out_dir.mkdir(parents=True, exist_ok=True)
