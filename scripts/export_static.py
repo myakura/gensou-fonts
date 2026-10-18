@@ -67,10 +67,11 @@ def get_weight_info(wght: int) -> tuple[str, str, int, bool]:
 
 GDI_WIDTH_SHORT: dict[str, str] = {
     "ExtraCond": "ExCond",
-    "MedCond82": "MdCond82",
-    "SemiCond85": "SmCond85",
-    "SemiCond90": "SmCond90",
-    "SlightNarrow": "SlNarrow",
+    "MedCond82": "MdCnd82",
+    "SemiCond": "SmCond",
+    "SemiCond85": "SmCnd85",
+    "SemiCond90": "SmCnd90",
+    "SlightNarrow": "SlNrw",
 }
 
 GDI_WEIGHT_SHORT: dict[str, str] = {
@@ -80,6 +81,12 @@ GDI_WEIGHT_SHORT: dict[str, str] = {
     "SemiBold": "SmBold",
     "ExtraBold": "ExBold",
 }
+
+MAX_GDI_NON_RIBBI_WEIGHT_LEN: int = max(
+    len(GDI_WEIGHT_SHORT.get(wt_name, wt_name))
+    for wt_name, _, _, is_bold_ribbi in WEIGHT_META.values()
+    if not is_bold_ribbi and wt_name != "Regular"
+)
 
 
 def format_gdi_legacy_family(
@@ -100,14 +107,17 @@ def format_gdi_legacy_family(
 
     w_non_ribbi = (
         w_short
-        if len(f"{base_family_en} {w_short} Medium") <= 31
+        if len(base_family_en) + 1 + len(w_short) + 1 + MAX_GDI_NON_RIBBI_WEIGHT_LEN <= 31
         else GDI_WIDTH_SHORT.get(w_short, w_short)
     )
     cand = f"{base_family_en} {w_non_ribbi} {wt_name}"
     if len(cand) <= 31:
         return cand
     wt_gdi = GDI_WEIGHT_SHORT.get(wt_name, wt_name)
-    return f"{base_family_en} {w_non_ribbi} {wt_gdi}"
+    cand = f"{base_family_en} {w_non_ribbi} {wt_gdi}"
+    if len(cand) <= 31:
+        return cand
+    return f"{base_family_en} {GDI_WIDTH_SHORT.get(w_short, w_short)} {wt_gdi}"
 
 
 def update_static_metadata(

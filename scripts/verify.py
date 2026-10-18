@@ -35,8 +35,17 @@ from fontTools.pens.perimeterPen import PerimeterPen
 from fontTools.pens.recordingPen import RecordingPen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import REGIONS, STYLES, VF_NAMED_WIDTHS, RegionConfig, StyleConfig
+from config import (
+    REGIONS,
+    STYLES,
+    VF_NAMED_WIDTHS,
+    WIDTH_META,
+    WEIGHT_META,
+    RegionConfig,
+    StyleConfig,
+)
 from build_vf import patch_unmapped_uvs_base_chars
+from export_static import format_gdi_legacy_family
 
 
 def glyph_area(glyph_set, gname: str) -> float:
@@ -338,7 +347,40 @@ def verify_style(
     else:
         print("  [OK] All nameIDs >= 256 are referenced by fvar or STAT")
 
-    # 6. Static fonts check (#5)
+    # 6. Static fonts & GDI naming matrix check (#5)
+    base_family_en, _, _ = style.family_names(region)
+    matrix_long: list[tuple[int, int, str, int]] = []
+    matrix_trunc: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    matrix_prefixes: dict[int, set[str]] = {}
+    for d_val, (w_en, w_short, _) in WIDTH_META.items():
+        for w_val, (wt_en, _, _, is_bold_ribbi) in WEIGHT_META.items():
+            is_ribbi = is_bold_ribbi or wt_en == "Regular"
+            n1 = format_gdi_legacy_family(
+                base_family_en, w_en, w_short, wt_en, is_ribbi
+            )
+            n2 = wt_en if is_ribbi else "Regular"
+            if len(n1) > 31:
+                matrix_long.append((d_val, w_val, n1, len(n1)))
+            matrix_trunc.setdefault((n1[:31].rstrip(), n2), []).append((d_val, w_val))
+            if not is_ribbi:
+                matrix_prefixes.setdefault(d_val, set()).add(n1.rsplit(" ", 1)[0])
+    matrix_collisions = [(k, v) for k, v in matrix_trunc.items() if len(v) > 1]
+    matrix_inconsistent = {
+        d: sorted(v) for d, v in matrix_prefixes.items() if len(v) > 1
+    }
+    if matrix_long:
+        errors.append(
+            f"[{family_ps}] WIDTH_META x WEIGHT_META has {len(matrix_long)} GDI nameID 1 > 31 chars: {matrix_long[:5]}"
+        )
+    if matrix_collisions:
+        errors.append(
+            f"[{family_ps}] WIDTH_META x WEIGHT_META GDI 31-char truncation collisions: {matrix_collisions[:5]}"
+        )
+    if matrix_inconsistent:
+        errors.append(
+            f"[{family_ps}] WIDTH_META x WEIGHT_META inconsistent non-RIBBI prefixes: {matrix_inconsistent}"
+        )
+
     static_dir = dist_dir / region.key / "static"
     if check_static and static_dir.exists():
         static_paths = sorted(static_dir.glob(f"{family_ps}*.ttf"))
