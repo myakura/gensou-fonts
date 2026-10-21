@@ -336,16 +336,15 @@ def export_instances(
     workers: int | None = None,
 ) -> list[ManifestEntry]:
     ensure_supported_region(region)
-    ensure_source_date_epoch()  # Pin head.modified via SOURCE_DATE_EPOCH
+    ensure_source_date_epoch()
     if not vf_path.exists():
         raise FileNotFoundError(
             f"Variable font not found: {vf_path}. Run `python scripts/build_vf.py --region {region.key}` first."
         )
+    with TTFont(vf_path, lazy=True) as vf_check:
+        validate_axis_values(vf_check, wdth_list, wght_list)
+
     print(f"\nLoading variable font: {vf_path} ...")
-    vf = TTFont(vf_path)
-    validate_axis_values(vf, wdth_list, wght_list)
-    if "STAT" in vf:
-        del vf["STAT"]
     out_dir.mkdir(parents=True, exist_ok=True)
     _, base_family_ps, _ = style.family_names(region)
 
@@ -356,14 +355,11 @@ def export_instances(
     n_workers = min(n_workers, len(spec_pairs))
 
     manifest: list[ManifestEntry] = []
-    with tempfile.TemporaryDirectory(
-        prefix=f".staging-{base_family_ps}-",
-        dir=out_dir,
-    ) as tmp_str:
+    with tempfile.TemporaryDirectory(prefix=f".staging-{base_family_ps}-", dir=out_dir) as tmp_str:
         stage_dir = Path(tmp_str)
         tasks = [(wdth, wght, stage_dir) for wdth, wght in spec_pairs]
 
-        def _consume_static_results(results_iterable) -> None:
+        def _consume(results_iterable) -> None:
             for entry, dt in results_iterable:
                 print(
                     f"  -> {str(entry['ps_name']):36s} ({entry['full_name_local']}) "
@@ -372,16 +368,15 @@ def export_instances(
                 manifest.append(entry)
 
         if n_workers == 1:
-            _STATIC_WORKER_STATE.clear()
-            _STATIC_WORKER_STATE.update(vf=vf, region=region, style=style)
-            _consume_static_results(_export_one_static(t) for t in tasks)
+            _init_static_worker(vf_path, region, style)
+            _consume(_export_one_static(t) for t in tasks)
         else:
             with mp.Pool(
                 processes=n_workers,
                 initializer=_init_static_worker,
                 initargs=(vf_path, region, style),
             ) as pool:
-                _consume_static_results(pool.imap(_export_one_static, tasks))
+                _consume(pool.imap(_export_one_static, tasks))
 
         if len(manifest) != len(spec_pairs):
             raise RuntimeError(
@@ -407,33 +402,11 @@ def main() -> None:
         description="Export static condensed font families from GenSou Variable Fonts.",
         suggest_on_error=True,
     )
-    parser.add_argument(
-        "--region",
-        default="jp",
-        help="Target region(s) to export, comma-separated (e.g. jp or JP,TC; default: jp)",
-    )
-    parser.add_argument(
-        "--style",
-        choices=[*STYLES.keys(), "all"],
-        default="all",
-        help="Target style(s) to export: sans, serif, or all (default: all)",
-    )
-    parser.add_argument(
-        "--wdth",
-        default=",".join(str(x) for x in DEFAULT_STATIC_WIDTHS),
-        help="Width (wdth) values to export (70..100), comma-separated (default: 70,75,80,88)",
-    )
-    parser.add_argument(
-        "--wght",
-        default=",".join(str(x) for x in DEFAULT_STATIC_WEIGHTS),
-        help="Weight (wght) values to export (250..900), comma-separated (default: 400,500,700,900)",
-    )
-    parser.add_argument(
-        "--dist-dir",
-        type=Path,
-        default=Path("dist"),
-        help="Base distribution directory (default: dist)",
-    )
+    parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")
+    parser.add_argument("--style", choices=[*STYLES.keys(), "all"], default="all", help="Target style(s) (default: all)")
+    parser.add_argument("--wdth", default=",".join(map(str, DEFAULT_STATIC_WIDTHS)), help="Width presets, comma-separated (default: 70,75,80,88)")
+    parser.add_argument("--wght", default=",".join(map(str, DEFAULT_STATIC_WEIGHTS)), help="Weight presets, comma-separated (default: 400,500,700,900)")
+    parser.add_argument("--dist-dir", type=Path, default=Path("dist"), help="Base distribution directory (default: dist)")
     args = parser.parse_args()
     ensure_source_date_epoch()
 
@@ -453,15 +426,7 @@ def main() -> None:
             _, family_ps, _ = style.family_names(region)
             vf_path = args.dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
             static_out_dir = args.dist_dir / region.key / "static"
-            manifest = export_instances(
-                vf_path=vf_path,
-                region=region,
-                style=style,
-                wdth_list=wdth_list,
-                wght_list=wght_list,
-                out_dir=static_out_dir,
-            )
-            total += len(manifest)
+            total += len(export_instances(vf_path, region, style, wdth_list, wght_list, static_out_dir))
 
     print(f"\nDone! Exported {total} static font instances.")
 

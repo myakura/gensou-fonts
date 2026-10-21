@@ -66,36 +66,24 @@ def default_worker_count() -> int:
 
 
 def parse_region_tokens(spec: str) -> list[str]:
-    """
-    Parse a comma-separated region specifier (case-insensitive, e.g.
-    `'jp'`, `'JP,TC'`, or `'all'`) into validated region keys.
-    """
+    """Parse a comma-separated region specifier (e.g. `'jp'`, `'JP,TC'`, `'all'`) into region keys."""
     if not spec.strip():
         raise ValueError("At least one region must be specified.")
-    valid_choices = {*REGIONS.keys(), "all"}
+    valid = {*REGIONS.keys(), "all"}
     items: list[str] = []
     for part in spec.split(","):
         val = part.strip().lower()
         if not val:
             raise ValueError(f"Empty region entry in '{spec}'.")
-        if val not in valid_choices:
-            raise ValueError(
-                f"Invalid region '{part.strip()}': choose from {sorted(valid_choices)}"
-            )
-        items.append(val)
-    if "all" in items:
-        return list(REGIONS.keys())
-    seen: list[str] = []
-    for k in items:
-        if k not in seen:
-            seen.append(k)
-    return seen
+        if val not in valid:
+            raise ValueError(f"Invalid region '{part.strip()}': choose from {sorted(valid)}")
+        if val not in items:
+            items.append(val)
+    return list(REGIONS.keys()) if "all" in items else items
 
 
 def parse_int_tokens(spec: str, flag_name: str) -> list[int]:
-    """
-    Parse a comma-separated integer specifier (e.g. `'70,75,80'`) into a list of integers.
-    """
+    """Parse a comma-separated integer specifier (e.g. `'70,75,80'`) into a list of ints."""
     if not spec.strip():
         raise ValueError(f"At least one value must be provided for {flag_name}.")
     values: list[int] = []

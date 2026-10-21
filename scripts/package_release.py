@@ -64,40 +64,32 @@ def create_zip_archive(
     with zipfile.ZipFile(
         zip_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
     ) as zf:
-        for rel_dest, text_content in inline_texts or []:
+        entries: list[tuple[str, bytes]] = [
+            *((rel, txt.encode("utf-8")) for rel, txt in (inline_texts or [])),
+            *((rel, src.read_bytes()) for src, rel in files_to_pack),
+        ]
+        for rel_dest, payload in entries:
             info = zipfile.ZipInfo(filename=f"{root_folder}/{rel_dest}", date_time=zip_dt)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.compress_level = 9
             info.external_attr = 0o100644 << 16
-            zf.writestr(info, text_content.encode("utf-8"))
-        for src_path, rel_dest in files_to_pack:
-            info = zipfile.ZipInfo(filename=f"{root_folder}/{rel_dest}", date_time=zip_dt)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            info.compress_level = 9
-            info.external_attr = 0o100644 << 16
-            zf.writestr(info, src_path.read_bytes())
-    size_bytes = zip_path.stat().st_size
-    sha256 = compute_sha256(zip_path)
-    return size_bytes, sha256
+            zf.writestr(info, payload)
+    return zip_path.stat().st_size, compute_sha256(zip_path)
 
 
 def render_style_ofl_text(repo_root: Path, style: StyleConfig) -> str:
-    ofl_path = repo_root / "OFL.txt"
-    text = ofl_path.read_text(encoding="utf-8")
+    text = (repo_root / "OFL.txt").read_text(encoding="utf-8")
     return text.replace(
-        "Copyright 2014-2025 Adobe",
-        f"Copyright {style.copyright_years} Adobe",
-        1,
+        "Copyright 2014-2025 Adobe", f"Copyright {style.copyright_years} Adobe", 1
     )
 
 
 def collect_doc_files(repo_root: Path) -> list[tuple[Path, str]]:
-    docs: list[tuple[Path, str]] = []
-    for name in ("LICENSE", "README.md", "README.ja.md"):
-        p = repo_root / name
-        if p.exists():
-            docs.append((p, name))
-    return docs
+    return [
+        (repo_root / name, name)
+        for name in ("LICENSE", "README.md", "README.ja.md")
+        if (repo_root / name).exists()
+    ]
 
 
 def count_static_dimensions(
@@ -106,16 +98,12 @@ def count_static_dimensions(
     manifest: list[dict[str, str | int]] | None,
 ) -> tuple[int, int]:
     if manifest:
-        n_widths = len({int(m["wdth"]) for m in manifest})
-        n_weights = len({int(m["wght"]) for m in manifest})
-        return n_widths, n_weights
+        return len({int(m["wdth"]) for m in manifest}), len({int(m["wght"]) for m in manifest})
     widths_seen: set[str] = set()
     weights_seen: set[str] = set()
     for p in ttf_paths:
-        stem = p.stem
-        if stem.startswith(family_ps) and "-" in stem:
-            rest = stem[len(family_ps) :]
-            w_part, wt_part = rest.split("-", 1)
+        if p.stem.startswith(family_ps) and "-" in p.stem:
+            w_part, wt_part = p.stem[len(family_ps) :].split("-", 1)
             widths_seen.add(w_part)
             weights_seen.add(wt_part)
     return len(widths_seen), len(weights_seen)
@@ -136,27 +124,21 @@ def package_style(
     assets: list[dict[str, str | int]] = []
     family_en, family_ps, family_local = style.family_names(region)
 
-    var_dir = dist_dir / region.key / "variable"
-    f_path = var_dir / f"{family_ps}-VF.ttf"
+    f_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
     if not f_path.exists():
-        raise FileNotFoundError(
-            f"Missing Variable Font for '{style.key}': {f_path}"
-        )
+        raise FileNotFoundError(f"Missing Variable Font for '{style.key}': {f_path}")
 
     static_ttfs: list[Path] = []
     if include_static:
         if static_manifest is not None:
             if not static_manifest:
-                raise FileNotFoundError(
-                    f"Static manifest for '{style.key}' is empty."
-                )
-            manifest_paths = [Path(str(m["ttf_path"])) for m in static_manifest]
-            missing = [str(p) for p in manifest_paths if not p.exists()]
+                raise FileNotFoundError(f"Static manifest for '{style.key}' is empty.")
+            static_ttfs = [Path(str(m["ttf_path"])) for m in static_manifest]
+            missing = [str(p) for p in static_ttfs if not p.exists()]
             if missing:
                 raise FileNotFoundError(
                     f"Missing static font file(s) referenced in manifest for '{style.key}': {missing}"
                 )
-            static_ttfs = manifest_paths
         else:
             static_base = dist_dir / region.key / "static"
             if static_base.exists():
@@ -170,56 +152,36 @@ def package_style(
         for stale_zip in style_release_dir.glob(f"{family_ps}-*.zip"):
             stale_zip.unlink()
 
-    # 1. Variable Font ZIP
-    var_files: list[tuple[Path, str]] = [*doc_files, (f_path, f_path.name)]
-    stem = f"{family_ps}-Variable-{version_tag}"
-    zip_path = style_release_dir / f"{stem}.zip"
-    size_b, sha = create_zip_archive(zip_path, stem, var_files, inline_texts=ofl_inline)
-    print(f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}...")
-    assets.append(
-        {
-            "filename": zip_path.name,
-            "kind": "Variable",
-            "description": "Variable / バリアブルフォント (`wght: 250–900`, `wdth: 70–100`, `.ttf`)",
-            "style": style.key,
-            "family_local": family_local,
-            "family_en": family_en,
-            "size_mb": format_size_mb(size_b),
-            "sha256": sha,
-        }
-    )
-
-    # 2. Static Font ZIP
-    if include_static:
-        static_files: list[tuple[Path, str]] = [
-            *doc_files,
-            *((p, p.name) for p in static_ttfs),
-        ]
-        n_widths, n_weights = count_static_dimensions(
-            family_ps, static_ttfs, static_manifest
-        )
-        stem = f"{family_ps}-Static-{version_tag}"
+    def _pack_bundle(kind: str, desc: str, font_paths: list[Path]) -> None:
+        stem = f"{family_ps}-{kind}-{version_tag}"
         zip_path = style_release_dir / f"{stem}.zip"
-        size_b, sha = create_zip_archive(
-            zip_path, stem, static_files, inline_texts=ofl_inline
-        )
-        print(
-            f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}..."
-        )
+        files = [*doc_files, *((p, p.name) for p in font_paths)]
+        size_b, sha = create_zip_archive(zip_path, stem, files, inline_texts=ofl_inline)
+        print(f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}...")
         assets.append(
             {
                 "filename": zip_path.name,
-                "kind": "Static",
-                "description": (
-                    f"Static / スタティックフォント "
-                    f"({n_widths} widths × {n_weights} weights, `.ttf`)"
-                ),
+                "kind": kind,
+                "description": desc,
                 "style": style.key,
                 "family_local": family_local,
                 "family_en": family_en,
                 "size_mb": format_size_mb(size_b),
                 "sha256": sha,
             }
+        )
+
+    _pack_bundle(
+        "Variable",
+        "Variable / バリアブルフォント (`wght: 250–900`, `wdth: 70–100`, `.ttf`)",
+        [f_path],
+    )
+    if include_static:
+        n_widths, n_weights = count_static_dimensions(family_ps, static_ttfs, static_manifest)
+        _pack_bundle(
+            "Static",
+            f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
+            static_ttfs,
         )
 
     return assets
@@ -233,7 +195,6 @@ def generate_release_notes(
 ) -> str:
     family_en, _, family_local = style.family_names(region)
     src_file = style.source_filename(region)
-
     file_lines = "\n".join(
         f"- `{a['filename']}` ({a['size_mb']}) — {a.get('description', a['kind'])}"
         for a in assets
@@ -298,13 +259,11 @@ def package_region(
                 include_static=include_static,
             )
 
-            sha_path = staging_dir / "SHA256SUMS.txt"
             sha_text = "\n".join(f"{a['sha256']}  {a['filename']}" for a in assets) + "\n"
-            sha_path.write_text(sha_text, encoding="utf-8")
-
-            notes_path = staging_dir / "RELEASE_NOTES.md"
-            notes_text = generate_release_notes(version_tag, region, style, assets)
-            notes_path.write_text(notes_text, encoding="utf-8")
+            (staging_dir / "SHA256SUMS.txt").write_text(sha_text, encoding="utf-8")
+            (staging_dir / "RELEASE_NOTES.md").write_text(
+                generate_release_notes(version_tag, region, style, assets), encoding="utf-8"
+            )
 
             backup_dir = releases_base_dir / f".{style.key}-{version_tag}.old-{os.getpid()}"
             if backup_dir.exists():
@@ -323,12 +282,10 @@ def package_region(
                 if backup_dir.exists():
                     shutil.rmtree(backup_dir)
 
-        final_sha_path = style_release_dir / "SHA256SUMS.txt"
-        final_notes_path = style_release_dir / "RELEASE_NOTES.md"
         print(f"[DONE] {style.label_en} release bundle written to {style_release_dir}/:")
         print(f"       - {len(assets)} ZIP archives")
-        print(f"       - {final_sha_path}")
-        print(f"       - {final_notes_path}")
+        print(f"       - {style_release_dir / 'SHA256SUMS.txt'}")
+        print(f"       - {style_release_dir / 'RELEASE_NOTES.md'}")
         results[s_key] = assets
 
     return results
@@ -339,28 +296,10 @@ def main() -> None:
         description="Package GenSou Font builds into per-style release bundles with SHA256SUMS.txt and RELEASE_NOTES.md.",
         suggest_on_error=True,
     )
-    parser.add_argument(
-        "--region",
-        default="jp",
-        help="Target region(s) to package, comma-separated (e.g. jp or JP,TC; default: jp)",
-    )
-    parser.add_argument(
-        "--style",
-        choices=[*STYLES.keys(), "all"],
-        default="all",
-        help="Target style(s) to package: sans, serif, or all (default: all)",
-    )
-    parser.add_argument(
-        "--dist-dir",
-        type=Path,
-        default=Path("dist"),
-        help="Base distribution directory (default: dist)",
-    )
-    parser.add_argument(
-        "--version",
-        default=f"v{FONT_VERSION}",
-        help=f"Release version tag (default: v{FONT_VERSION})",
-    )
+    parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")
+    parser.add_argument("--style", choices=[*STYLES.keys(), "all"], default="all")
+    parser.add_argument("--dist-dir", type=Path, default=Path("dist"))
+    parser.add_argument("--version", default=f"v{FONT_VERSION}")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent

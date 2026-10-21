@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
 """
 Multiprocessing glyph outline and metric verification workers for GenSou Font.
-
-Provides:
-- Pen-based glyph geometry helpers (`glyph_area`, `glyph_perimeter`, `glyph_bounds`)
-- Multiprocessing worker state and chunk evaluator (`_init_verify_worker`, `_verify_glyph_chunk`)
-- Pool runner and structured result container (`GlyphPoolResult`, `run_glyph_verification_pool`)
 """
 
 from dataclasses import dataclass
@@ -69,9 +64,7 @@ def _contour_gaps(gs, g: str) -> list[float]:
             last_pt = args[-1]
         else:
             if start_pt is not None and last_pt is not None:
-                res.append(
-                    max(abs(last_pt[0] - start_pt[0]), abs(last_pt[1] - start_pt[1]))
-                )
+                res.append(max(abs(last_pt[0] - start_pt[0]), abs(last_pt[1] - start_pt[1])))
             start_pt = None
     return res
 
@@ -79,17 +72,9 @@ def _contour_gaps(gs, g: str) -> list[float]:
 _VERIFY_WORKER_STATE: dict[str, object] = {}
 
 
-def _init_verify_worker(
-    src_path: Path,
-    vf_path: Path,
-    check_edge_contact: bool,
-) -> None:
+def _init_verify_worker(src_path: Path, vf_path: Path) -> None:
     u_font = TTFont(src_path)
     o_font = TTFont(vf_path)
-    glyf_tbl = o_font["glyf"]
-    gvar_vars = o_font["gvar"].variations
-    h_metrics = o_font["hmtx"].metrics
-
     area_weights = (250, 400, 700, 900)
     u_gs = {
         250: u_font.getGlyphSet(),
@@ -99,45 +84,34 @@ def _init_verify_worker(
     }
     o_gs_def = o_font.getGlyphSet()
     o_gs_100 = {
-        250: o_font.getGlyphSet(
-            location={"wght": 250.0, "wdth": 100.0}, normalized=False
-        ),
+        250: o_font.getGlyphSet(location={"wght": 250.0, "wdth": 100.0}, normalized=False),
         400: o_gs_def,
-        700: o_font.getGlyphSet(
-            location={"wght": 700.0, "wdth": 100.0}, normalized=False
-        ),
-        900: o_font.getGlyphSet(
-            location={"wght": 900.0, "wdth": 100.0}, normalized=False
-        ),
+        700: o_font.getGlyphSet(location={"wght": 700.0, "wdth": 100.0}, normalized=False),
+        900: o_font.getGlyphSet(location={"wght": 900.0, "wdth": 100.0}, normalized=False),
     }
-    o_gs_70_400 = o_font.getGlyphSet(
-        location={"wght": 400.0, "wdth": 70.0}, normalized=False
-    )
+    o_gs_70_400 = o_font.getGlyphSet(location={"wght": 400.0, "wdth": 70.0}, normalized=False)
 
     kanji_locs = []
     for wdth in reversed(VF_NAMED_WIDTHS):
         for wght in (400, 700, 900):
-            if wdth == 100 and wght == 400:
-                gs = o_gs_def
-            else:
-                gs = o_font.getGlyphSet(
-                    location={"wght": float(wght), "wdth": float(wdth)},
-                    normalized=False,
-                )
+            gs = (
+                o_gs_def
+                if (wdth == 100 and wght == 400)
+                else o_font.getGlyphSet(location={"wght": float(wght), "wdth": float(wdth)}, normalized=False)
+            )
             kanji_locs.append((wdth, wght, gs.location, gs))
 
     _VERIFY_WORKER_STATE.clear()
     _VERIFY_WORKER_STATE.update(
-        glyf_tbl=glyf_tbl,
-        gvar_vars=gvar_vars,
-        h_metrics=h_metrics,
+        glyf_tbl=o_font["glyf"],
+        gvar_vars=o_font["gvar"].variations,
+        h_metrics=o_font["hmtx"].metrics,
         area_weights=area_weights,
         u_gs=u_gs,
         o_gs_def=o_gs_def,
         o_gs_100=o_gs_100,
         o_gs_70_400=o_gs_70_400,
         kanji_locs=kanji_locs,
-        check_edge_contact=check_edge_contact,
         scalar_cache={},
     )
 
@@ -155,18 +129,7 @@ def _get_kanji_scalars(axes_list: list[dict], loc_tuples: list) -> np.ndarray:
     return cache[key]
 
 
-def _verify_glyph_chunk(
-    chunk: list[tuple[str, str, int, bool]],
-) -> tuple[
-    int,
-    list[str],
-    list[str],
-    list[str],
-    dict[int, list[tuple[float, float, str, bool]]],
-    int,
-    list[tuple[str, str, int, int, int, int]],
-    list[list[float]],
-]:
+def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
     st = _VERIFY_WORKER_STATE
     glyf_tbl = st["glyf_tbl"]
     gvar_vars: dict = st["gvar_vars"]  # type: ignore[assignment]
@@ -177,14 +140,11 @@ def _verify_glyph_chunk(
     o_gs_100: dict = st["o_gs_100"]  # type: ignore[assignment]
     o_gs_70_400 = st["o_gs_70_400"]
     kanji_locs: list = st["kanji_locs"]  # type: ignore[assignment]
-    check_edge_contact: bool = st["check_edge_contact"]  # type: ignore[assignment]
 
     lost_outlines: list[str] = []
     non_empty_glyphs: list[str] = []
     closing_gap_glyphs: list[str] = []
-    area_results: dict[int, list[tuple[float, float, str, bool]]] = {
-        w: [] for w in area_weights
-    }
+    area_results: dict[int, list[tuple[float, float, str, bool]]] = {w: [] for w in area_weights}
     touch_count = 0
     lost_contact: list[tuple[str, str, int, int, int, int]] = []
     kanji_sb_sums: list[list[float]] = [[] for _ in kanji_locs]
@@ -200,15 +160,10 @@ def _verify_glyph_chunk(
 
         non_empty_glyphs.append(o_gname)
         gaps900 = _contour_gaps(u_gs[900], u_gname)
-        is_gap = False
-        for d250, d900 in zip(gaps250, gaps900):
-            if d250 <= 4.0 and d900 > 4.0:
-                is_gap = True
-                closing_gap_glyphs.append(o_gname)
-                break
+        is_gap = any(d250 <= 4.0 and d900 > 4.0 for d250, d900 in zip(gaps250, gaps900))
+        if is_gap:
+            closing_gap_glyphs.append(o_gname)
 
-        # Expand IUP omitted deltas once per glyph using fontTools's exact endPts rule
-        # so all subsequent _getGlyphInstance calls (Step 3, Step 4, Step 7) reuse it.
         vars_g = gvar_vars.get(o_gname, ())
         orig_coords = None
         end_pts = None
@@ -218,107 +173,67 @@ def _verify_glyph_chunk(
                     orig_coords, control = glyf_tbl._getCoordinatesAndControls(  # type: ignore[attr-defined]
                         o_gname, h_metrics, None
                     )
-                    end_pts = (
-                        control[1]
-                        if control[0] >= 1
-                        else list(range(len(control[1])))
-                    )
+                    end_pts = control[1] if control[0] >= 1 else list(range(len(control[1])))
                 v.coordinates = iup_delta(v.coordinates, orig_coords, end_pts)
 
-        # Step 3: Perimeter-normalized area fidelity at wdth=100 across weights
         for w in area_weights:
             au = glyph_area(u_gs[w], u_gname)
             ao = glyph_area(o_gs_100[w], o_gname)
             diff = abs(abs(au) - abs(ao))
-            if diff > 10.0 or is_gap:
-                perim = max(glyph_perimeter(u_gs[w], u_gname), 1.0)
-                mean_shift = diff / perim
-            else:
-                mean_shift = 0.0
+            mean_shift = diff / max(glyph_perimeter(u_gs[w], u_gname), 1.0) if (diff > 10.0 or is_gap) else 0.0
             area_results[w].append((mean_shift, diff, o_gname, is_gap))
 
-        # Precompute base x-coordinates and on-curve mask for simple glyphs
-        is_simple = gl.numberOfContours > 0
-        if is_simple:
-            xs_base = np.array(gl.coordinates.array[::2], dtype=np.float64)
-            on_mask = (np.array(gl.flags, dtype=np.uint8) & 1) != 0
-            has_on = bool(np.any(on_mask))
-        else:
-            xs_base = np.empty(0, dtype=np.float64)
-            on_mask = np.empty(0, dtype=bool)
-            has_on = False
+        xs_base = np.array(gl.coordinates.array[::2], dtype=np.float64)
+        on_mask = (np.array(gl.flags, dtype=np.uint8) & 1) != 0
+        has_on = bool(np.any(on_mask))
 
-        # Step 4: Cell-edge contact at wdth=70 (for wght=400)
-        if check_edge_contact:
-            w100 = h_metrics[o_gname][0]
-            if w100 >= 900:
-                if (
-                    is_simple
-                    and has_on
-                    and float(xs_base.min()) == float(xs_base[on_mask].min())
-                    and float(xs_base.max()) == float(xs_base[on_mask].max())
-                ):
-                    b100: tuple[float, float, float, float] | None = (
-                        float(xs_base.min()),
-                        0.0,
-                        float(xs_base.max()),
-                        0.0,
-                    )
-                else:
-                    b100 = glyph_bounds(o_gs_def, o_gname)
-                if b100:
-                    l100 = b100[0]
-                    r100 = w100 - b100[2]
-                    if abs(l100) <= 2.0 or abs(r100) <= 2.0:
-                        touch_count += 1
-                        b70 = glyph_bounds(o_gs_70_400, o_gname)
-                        if b70:
-                            l70 = b70[0]
-                            r70 = o_gs_70_400[o_gname].width - b70[2]  # type: ignore[index]
-                            bad = (abs(l100) <= 2.0 and abs(l70) > 3.0) or (
-                                abs(r100) <= 2.0 and abs(r70) > 3.0
+        w100 = h_metrics[o_gname][0]
+        if w100 >= 900:
+            if (
+                has_on
+                and float(xs_base.min()) == float(xs_base[on_mask].min())
+                and float(xs_base.max()) == float(xs_base[on_mask].max())
+            ):
+                b100: tuple[float, float, float, float] | None = (
+                    float(xs_base.min()),
+                    0.0,
+                    float(xs_base.max()),
+                    0.0,
+                )
+            else:
+                b100 = glyph_bounds(o_gs_def, o_gname)
+            if b100:
+                l100, r100 = b100[0], w100 - b100[2]
+                if abs(l100) <= 2.0 or abs(r100) <= 2.0:
+                    touch_count += 1
+                    b70 = glyph_bounds(o_gs_70_400, o_gname)
+                    if b70:
+                        l70 = b70[0]
+                        r70 = o_gs_70_400[o_gname].width - b70[2]  # type: ignore[index]
+                        if (abs(l100) <= 2.0 and abs(l70) > 3.0) or (abs(r100) <= 2.0 and abs(r70) > 3.0):
+                            lost_contact.append(
+                                (hex(cp), chr(cp) if cp else "", round(l100), round(r100), round(l70), round(r70))
                             )
-                            if bad:
-                                lost_contact.append(
-                                    (
-                                        hex(cp),
-                                        chr(cp) if cp else "",
-                                        round(l100),
-                                        round(r100),
-                                        round(l70),
-                                        round(r70),
-                                    )
-                                )
 
-        # Step 7: Kanji sidebearings across 15 (wdth, wght) locations
         if is_kanji:
-            if is_simple and has_on:
+            if has_on:
                 n_pts = len(xs_base)
                 if vars_g:
                     S = _get_kanji_scalars([v.axes for v in vars_g], kanji_locs)
-                    deltas_x = np.array(
-                        [[pt[0] for pt in v.coordinates[:n_pts]] for v in vars_g],
-                        dtype=np.float64,
-                    )
+                    deltas_x = np.array([[pt[0] for pt in v.coordinates[:n_pts]] for v in vars_g], dtype=np.float64)
                     X = xs_base[None, :] + S @ deltas_x
                 else:
                     X = np.broadcast_to(xs_base[None, :], (len(kanji_locs), n_pts))
-                xmins_all = X.min(axis=1)
-                xmaxs_all = X.max(axis=1)
+                xmins_all, xmaxs_all = X.min(axis=1), X.max(axis=1)
                 X_on = X[:, on_mask]
-                xmins_on = X_on.min(axis=1)
-                xmaxs_on = X_on.max(axis=1)
+                xmins_on, xmaxs_on = X_on.min(axis=1), X_on.max(axis=1)
                 for i, (_, _, _, gs_loc) in enumerate(kanji_locs):
                     if xmins_all[i] == xmins_on[i] and xmaxs_all[i] == xmaxs_on[i]:
-                        kanji_sb_sums[i].append(
-                            float(xmins_all[i]) + gs_loc[o_gname].width - float(xmaxs_all[i])
-                        )
+                        kanji_sb_sums[i].append(float(xmins_all[i]) + gs_loc[o_gname].width - float(xmaxs_all[i]))
                     else:
                         b = glyph_bounds(gs_loc, o_gname)
                         if b:
-                            kanji_sb_sums[i].append(
-                                b[0] + gs_loc[o_gname].width - b[2]
-                            )
+                            kanji_sb_sums[i].append(b[0] + gs_loc[o_gname].width - b[2])
             else:
                 for i, (_, _, _, gs_loc) in enumerate(kanji_locs):
                     b = glyph_bounds(gs_loc, o_gname)
@@ -341,7 +256,6 @@ def run_glyph_verification_pool(
     src_path: Path,
     vf_path: Path,
     items: list[tuple[str, str, int, bool]],
-    check_edge_contact: bool,
     n_workers: int,
     area_check_weights: tuple[int, ...] = (250, 400, 700, 900),
 ) -> GlyphPoolResult:
@@ -352,14 +266,12 @@ def run_glyph_verification_pool(
     lost_outlines: list[str] = []
     non_empty_glyphs: list[str] = []
     closing_gap_glyphs: set[str] = set()
-    area_results: dict[int, list[tuple[float, float, str, bool]]] = {
-        w: [] for w in area_check_weights
-    }
+    area_results: dict[int, list[tuple[float, float, str, bool]]] = {w: [] for w in area_check_weights}
     touch_count = 0
     lost_contact: list[tuple[str, str, int, int, int, int]] = []
     all_kanji_sums: list[list[float]] = [[] for _ in range(num_kanji_locs)]
 
-    def _consume_chunks(chunk_results) -> None:
+    def _consume(chunk_results) -> None:
         nonlocal processed_pairs, touch_count
         for n_proc, lo, ne, cg, ar, tc, lc, ks in chunk_results:
             processed_pairs += n_proc
@@ -374,15 +286,11 @@ def run_glyph_verification_pool(
                 all_kanji_sums[i].extend(ks[i])
 
     if n_workers == 1:
-        _init_verify_worker(src_path, vf_path, check_edge_contact)
-        _consume_chunks(_verify_glyph_chunk(c) for c in chunks)
+        _init_verify_worker(src_path, vf_path)
+        _consume(_verify_glyph_chunk(c) for c in chunks)
     else:
-        with mp.Pool(
-            processes=n_workers,
-            initializer=_init_verify_worker,
-            initargs=(src_path, vf_path, check_edge_contact),
-        ) as pool:
-            _consume_chunks(pool.imap(_verify_glyph_chunk, chunks))
+        with mp.Pool(processes=n_workers, initializer=_init_verify_worker, initargs=(src_path, vf_path)) as pool:
+            _consume(pool.imap(_verify_glyph_chunk, chunks))
 
     return GlyphPoolResult(
         processed_pairs=processed_pairs,

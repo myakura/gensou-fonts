@@ -80,28 +80,10 @@ def main() -> None:
         description="Fetch and verify upstream Source Han Sans/Serif Variable OTF subset fonts.",
         suggest_on_error=True,
     )
-    parser.add_argument(
-        "--region",
-        default="jp",
-        help="Target region(s) to fetch, comma-separated (e.g. jp or JP,TC; default: jp)",
-    )
-    parser.add_argument(
-        "--style",
-        choices=[*STYLES.keys(), "all"],
-        default="all",
-        help="Target style(s) to fetch: sans, serif, or all (default: all)",
-    )
-    parser.add_argument(
-        "--sources-dir",
-        type=Path,
-        default=Path("sources"),
-        help="Base directory for source fonts (default: sources)",
-    )
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Re-download and overwrite existing source font files",
-    )
+    parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")
+    parser.add_argument("--style", choices=[*STYLES.keys(), "all"], default="all")
+    parser.add_argument("--sources-dir", type=Path, default=Path("sources"))
+    parser.add_argument("--force", action="store_true", help="Re-download existing files")
     args = parser.parse_args()
 
     try:
@@ -113,8 +95,7 @@ def main() -> None:
     for r_key in region_keys:
         region = REGIONS[r_key]
         for s_key in style_keys:
-            style = STYLES[s_key]
-            fetch_source(region, style, args.sources_dir, force=args.force)
+            fetch_source(region, STYLES[s_key], args.sources_dir, force=args.force)
 
 
 if __name__ == "__main__":

@@ -221,10 +221,9 @@ def assemble_master_ttfonts(
     template_f: TTFont,
     glyph_order: list[str],
     master_keys: list[MasterKey],
-    tt_glyphs_per_master: dict[MasterKey, dict],
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]],
 ) -> dict[MasterKey, TTFont]:
-    """Assemble the 6 TrueType master TTFont objects from synthesized glyf and hmtx dictionaries."""
+    """Assemble the 6 TrueType master TTFont objects from synthesized hmtx dictionaries."""
     for tbl in ("CFF2", "fvar", "avar", "HVAR", "STAT"):
         if tbl in template_f:
             del template_f[tbl]
@@ -247,38 +246,26 @@ def assemble_master_ttfonts(
     maxp.maxComponentElements = 0
     maxp.maxComponentDepth = 0
     template_f["maxp"] = maxp
-
     template_f["post"].formatType = 3.0
 
     master_ttfonts: dict[MasterKey, TTFont] = {}
     for k in master_keys:
-        is_base_master = k == (400.0, 100.0)
         base_f = copy.deepcopy(template_f)
-
         glyf_tbl = newTable("glyf")
-        glyf_tbl.glyphs = tt_glyphs_per_master[k]
+        glyf_tbl.glyphs = {}
         glyf_tbl.glyphOrder = glyph_order
         base_f["glyf"] = glyf_tbl
         base_f["loca"] = newTable("loca")
-
-        hmetrics = hmtx_per_master[k]
-        if is_base_master:
-            for gname, g in glyf_tbl.glyphs.items():
-                g.recalcBounds(glyf_tbl)
-                if g.numberOfContours > 0:
-                    hmetrics[gname] = (hmetrics[gname][0], g.xMin)
+        if k == (400.0, 100.0):
             gasp = newTable("gasp")
             gasp.version = 1
             gasp.gaspRange = {0xFFFF: 0x000F}
             base_f["gasp"] = gasp
-        base_f["hmtx"].metrics = hmetrics
-
+        base_f["hmtx"].metrics = hmtx_per_master[k]
         if "OS/2" in base_f:
-            _, d = k
-            scale_d = d / 100.0
+            scale_d = k[1] / 100.0
             base_f["OS/2"].ySubscriptXSize = int(round(base_f["OS/2"].ySubscriptXSize * scale_d))
             base_f["OS/2"].ySuperscriptXSize = int(round(base_f["OS/2"].ySuperscriptXSize * scale_d))
-
         master_ttfonts[k] = base_f
     return master_ttfonts
 

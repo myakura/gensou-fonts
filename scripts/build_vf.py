@@ -314,21 +314,11 @@ def build_variable_font(
     glyph_order = [g for g in subset_font.getGlyphOrder() if g in mapped_gnames]
 
     wght_avar_segments: dict[float, float] = (
-        dict(subset_font["avar"].segments.get("wght", {}))
-        if "avar" in subset_font
-        else {}
+        dict(subset_font["avar"].segments.get("wght", {})) if "avar" in subset_font else {}
     )
-    weights = list(VF_MASTER_WEIGHTS)
-    widths = list(VF_MASTER_WIDTHS)
-    master_keys: list[MasterKey] = [(w, d) for d in widths for w in weights]
+    master_keys: list[MasterKey] = [(w, d) for d in VF_MASTER_WIDTHS for w in VF_MASTER_WEIGHTS]
 
-    # Derive normalized master locations and axis order via fontTools.varLib.load_designspace
-    spec_ds = build_designspace(
-        master_keys,
-        {k: None for k in master_keys},  # type: ignore[arg-type]
-        region,
-        style,
-    )
+    spec_ds = build_designspace(master_keys, {k: None for k in master_keys}, region, style)  # type: ignore[arg-type]
     ds_loaded = load_designspace(spec_ds)
     normalized_master_locs = [
         {ds_loaded.axes[k].tag: v for k, v in loc.items()}
@@ -348,15 +338,13 @@ def build_variable_font(
 
     source_path = Path(subset_font.reader.file.name)
     base_glyphs: dict[str, object] = {}
-    hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]] = {
-        k: {} for k in master_keys
-    }
+    hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]] = {k: {} for k in master_keys}
     gvar_variations: dict[str, list[TupleVariation]] = {}
 
     processed = 0
     next_report = 2500
 
-    def _consume_synthesis_chunks(chunk_iterable) -> None:
+    def _consume(chunk_iterable) -> None:
         nonlocal processed, next_report
         for chunk_res in chunk_iterable:
             for gname, base_g, hmtx_g, gvar_list in chunk_res:
@@ -366,21 +354,19 @@ def build_variable_font(
                 gvar_variations[gname] = gvar_list
             processed += len(chunk_res)
             if processed >= next_report and processed < total_glyphs:
-                print(
-                    f"      Processed {processed}/{total_glyphs} glyphs ({time.time() - t0:.1f}s)..."
-                )
+                print(f"      Processed {processed}/{total_glyphs} glyphs ({time.time() - t0:.1f}s)...")
                 next_report += 2500
 
     if n_workers == 1:
         _init_vf_worker(source_path, style, normalized_master_locs, axis_tags)
-        _consume_synthesis_chunks(_synthesize_glyph_chunk(c) for c in chunks)
+        _consume(_synthesize_glyph_chunk(c) for c in chunks)
     else:
         with mp.Pool(
             processes=n_workers,
             initializer=_init_vf_worker,
             initargs=(source_path, style, normalized_master_locs, axis_tags),
         ) as pool:
-            _consume_synthesis_chunks(pool.imap(_synthesize_glyph_chunk, chunks))
+            _consume(pool.imap(_synthesize_glyph_chunk, chunks))
 
     if len(base_glyphs) != total_glyphs or len(gvar_variations) != total_glyphs:
         raise RuntimeError(
@@ -393,14 +379,7 @@ def build_variable_font(
     )
 
     t1 = time.time()
-    empty_glyphs_per_master: dict[MasterKey, dict] = {k: {} for k in master_keys}
-    master_ttfonts = assemble_master_ttfonts(
-        subset_font,
-        glyph_order,
-        master_keys,
-        empty_glyphs_per_master,
-        hmtx_per_master,
-    )
+    master_ttfonts = assemble_master_ttfonts(subset_font, glyph_order, master_keys, hmtx_per_master)
     ds = build_designspace(master_keys, master_ttfonts, region, style)
 
     vf, _, _ = varLib_build(ds, exclude=["STAT", "avar", "gvar"])
@@ -434,29 +413,10 @@ def main() -> None:
         description="Build 2-axis (wght x wdth) Variable Fonts for GenSou Sans and GenSou Serif.",
         suggest_on_error=True,
     )
-    parser.add_argument(
-        "--region",
-        default="jp",
-        help="Target region(s) to build, comma-separated (e.g. jp or JP,TC; default: jp)",
-    )
-    parser.add_argument(
-        "--style",
-        choices=[*STYLES.keys(), "all"],
-        default="all",
-        help="Target style(s) to build: sans, serif, or all (default: all)",
-    )
-    parser.add_argument(
-        "--sources-dir",
-        type=Path,
-        default=Path("sources"),
-        help="Directory containing regional source variable OTFs (default: sources)",
-    )
-    parser.add_argument(
-        "--out-dir",
-        type=Path,
-        default=Path("dist"),
-        help="Output base directory (default: dist)",
-    )
+    parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")
+    parser.add_argument("--style", choices=[*STYLES.keys(), "all"], default="all", help="Target style(s) (default: all)")
+    parser.add_argument("--sources-dir", type=Path, default=Path("sources"), help="Upstream OTF directory (default: sources)")
+    parser.add_argument("--out-dir", type=Path, default=Path("dist"), help="Output base directory (default: dist)")
     args = parser.parse_args()
     ensure_source_date_epoch()
 
@@ -476,11 +436,8 @@ def main() -> None:
                     f"Missing source font: {src_path}. Run `python scripts/fetch_sources.py --region {region.key}` first."
                 )
             _, family_ps, _ = style.family_names(region)
-            var_dir = args.out_dir / region.key / "variable"
-            out_ttf = var_dir / f"{family_ps}-VF.ttf"
-
-            subset_font = prepare_working_font(src_path)
-            build_variable_font(subset_font, region, style, out_ttf)
+            out_ttf = args.out_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+            build_variable_font(prepare_working_font(src_path), region, style, out_ttf)
 
 
 if __name__ == "__main__":

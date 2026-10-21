@@ -154,17 +154,12 @@ def write_png_atomic(path: Path, rgb: np.ndarray) -> None:
 
 
 def parse_codepoint(spec: str) -> int:
-    """
-    Parse a single character ('弣') or hexadecimal codepoint ('5f23', '0x5f23', 'U+5F23').
-    """
+    """Parse a single character ('弣') or hexadecimal codepoint ('5f23', '0x5f23', 'U+5F23')."""
     s = spec.strip()
     if not s:
         raise ValueError("Character/codepoint specification must not be empty")
-    upper = s.upper()
-    if upper.startswith("U+") or upper.startswith("0X"):
+    if s.upper().startswith(("U+", "0X")):
         return int(s[2:], 16)
-    if len(s) == 1 and not all(c in "0123456789abcdefABCDEF" for c in s):
-        return ord(s)
     if len(s) == 1:
         return ord(s)
     try:
@@ -179,13 +174,9 @@ def validate_axes(wdth: float, wght: float) -> None:
     min_wdth, max_wdth = min(VF_MASTER_WIDTHS), max(VF_MASTER_WIDTHS)
     min_wght, max_wght = min(VF_MASTER_WEIGHTS), max(VF_MASTER_WEIGHTS)
     if not (min_wdth <= wdth <= max_wdth):
-        raise ValueError(
-            f"wdth={wdth} is outside supported range [{min_wdth}, {max_wdth}]"
-        )
+        raise ValueError(f"wdth={wdth} is outside supported range [{min_wdth}, {max_wdth}]")
     if not (min_wght <= wght <= max_wght):
-        raise ValueError(
-            f"wght={wght} is outside supported range [{min_wght}, {max_wght}]"
-        )
+        raise ValueError(f"wght={wght} is outside supported range [{min_wght}, {max_wght}]")
 
 
 def parse_presets(spec: str) -> list[tuple[float, float]]:
@@ -196,12 +187,9 @@ def parse_presets(spec: str) -> list[tuple[float, float]]:
         if not part:
             continue
         if ":" not in part:
-            raise ValueError(
-                f"Invalid preset '{part}': expected 'wdth:wght' (e.g. '70:900')"
-            )
+            raise ValueError(f"Invalid preset '{part}': expected 'wdth:wght' (e.g. '70:900')")
         wdth_s, wght_s = part.split(":", 1)
-        wdth = float(wdth_s)
-        wght = float(wght_s)
+        wdth, wght = float(wdth_s), float(wght_s)
         validate_axes(wdth, wght)
         presets.append((wdth, wght))
     if not presets:
@@ -240,9 +228,7 @@ def render_glyph_diff(
         u_cmap = u_font.getBestCmap()
         o_cmap = o_font.getBestCmap()
         if cp not in o_cmap:
-            raise ValueError(
-                f"Codepoint U+{cp:04X} ({chr(cp)}) is not mapped in {vf_path.name}"
-            )
+            raise ValueError(f"Codepoint U+{cp:04X} ({chr(cp)}) is not mapped in {vf_path.name}")
         o_gname = o_cmap[cp]
         u_gname = u_cmap.get(cp, o_gname)
 
@@ -260,8 +246,7 @@ def render_glyph_diff(
         o_pen = FlattenPen(o_gs)
         o_gs[o_gname].draw(o_pen)
 
-    span = 1300.0
-    scale = size / span
+    scale = size / 1300.0
     mask_u = rasterize_contours(u_pen.contours, size, size, -150.0, 1100.0, scale)
     mask_o = rasterize_contours(o_pen.contours, size, size, -150.0, 1100.0, scale)
 
@@ -277,12 +262,8 @@ def render_glyph_diff(
     panel_diff[~mask_u & mask_o] = [0, 0, 220]
 
     sep = np.full((size, 6, 3), 128, dtype=np.uint8)
-    combined = np.concatenate([panel_u, sep, panel_o, sep, panel_diff], axis=1)
-    write_png_atomic(out_path, combined)
-
-    upstream_only = int((mask_u & ~mask_o).sum())
-    output_only = int((~mask_u & mask_o).sum())
-    return upstream_only, output_only
+    write_png_atomic(out_path, np.concatenate([panel_u, sep, panel_o, sep, panel_diff], axis=1))
+    return int((mask_u & ~mask_o).sum()), int((~mask_u & mask_o).sum())
 
 
 def render_line_specimen(
@@ -316,9 +297,7 @@ def render_line_specimen(
         cmap = o_font.getBestCmap()
         for ch in text:
             if ord(ch) not in cmap:
-                raise ValueError(
-                    f"Character '{ch}' (U+{ord(ch):04X}) is not mapped in {vf_path.name}"
-                )
+                raise ValueError(f"Character '{ch}' (U+{ord(ch):04X}) is not mapped in {vf_path.name}")
 
         for idx, (wdth, wght) in enumerate(presets):
             gs = o_font.getGlyphSet(
@@ -334,9 +313,7 @@ def render_line_specimen(
                     line_contours.append([(px + x_cursor, py) for px, py in contour])
                 x_cursor += gs[gname].width
 
-            mask = rasterize_contours(
-                line_contours, width_px, row_height, 0.0, 900.0, scale
-            )
+            mask = rasterize_contours(line_contours, width_px, row_height, 0.0, 900.0, scale)
             img = np.full((row_height, width_px, 3), 255, dtype=np.uint8)
             img[mask] = 0
             rows.append(img)
@@ -344,6 +321,13 @@ def render_line_specimen(
                 rows.append(np.full((6, width_px, 3), 200, dtype=np.uint8))
 
     write_png_atomic(out_path, np.concatenate(rows, axis=0))
+
+
+def _add_common_args(sub: argparse.ArgumentParser) -> None:
+    sub.add_argument("--region", choices=list(REGIONS.keys()), default="jp")
+    sub.add_argument("--style", choices=list(STYLES.keys()), default="sans")
+    sub.add_argument("--dist-dir", type=Path, default=Path("dist"))
+    sub.add_argument("-o", "--output", type=Path, required=True, help="Output PNG file path")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -358,115 +342,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Render a 3-panel upstream vs output diff PNG for a single glyph",
         suggest_on_error=True,
     )
-    glyph_p.add_argument(
-        "--region",
-        choices=list(REGIONS.keys()),
-        default="jp",
-        help="Target region key (default: jp)",
-    )
-    glyph_p.add_argument(
-        "--style",
-        choices=list(STYLES.keys()),
-        default="sans",
-        help="Target style: sans or serif (default: sans)",
-    )
-    glyph_p.add_argument(
-        "--char",
-        required=True,
-        help="Single character (e.g. '弣') or hex codepoint (e.g. '5f23', 'U+5F23')",
-    )
-    glyph_p.add_argument(
-        "--wght",
-        type=float,
-        default=900.0,
-        help="Weight axis value in [250, 900] (default: 900)",
-    )
-    glyph_p.add_argument(
-        "--wdth",
-        type=float,
-        default=100.0,
-        help="Width axis value in [70, 100] for output font (default: 100)",
-    )
-    glyph_p.add_argument(
-        "--size",
-        type=int,
-        default=300,
-        help="Panel square size in pixels (default: 300)",
-    )
-    glyph_p.add_argument(
-        "--sources-dir",
-        type=Path,
-        default=Path("sources"),
-        help="Directory containing upstream Variable OTFs (default: sources)",
-    )
-    glyph_p.add_argument(
-        "--dist-dir",
-        type=Path,
-        default=Path("dist"),
-        help="Distribution directory containing built fonts (default: dist)",
-    )
-    glyph_p.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        required=True,
-        help="Output PNG file path",
-    )
+    _add_common_args(glyph_p)
+    glyph_p.add_argument("--char", required=True, help="Single char ('弣') or hex ('5f23', 'U+5F23')")
+    glyph_p.add_argument("--wght", type=float, default=900.0)
+    glyph_p.add_argument("--wdth", type=float, default=100.0)
+    glyph_p.add_argument("--size", type=int, default=300)
+    glyph_p.add_argument("--sources-dir", type=Path, default=Path("sources"))
 
     line_p = subparsers.add_parser(
         "line",
         help="Render a multi-row line specimen PNG across (wdth, wght) presets",
         suggest_on_error=True,
     )
-    line_p.add_argument(
-        "--region",
-        choices=list(REGIONS.keys()),
-        default="jp",
-        help="Target region key (default: jp)",
-    )
-    line_p.add_argument(
-        "--style",
-        choices=list(STYLES.keys()),
-        default="sans",
-        help="Target style: sans or serif (default: sans)",
-    )
-    line_p.add_argument(
-        "--text",
-        required=True,
-        help="Specimen text string to render",
-    )
-    line_p.add_argument(
-        "--presets",
-        default="100:900,75:900,70:900,70:700",
-        help="Comma-separated 'wdth:wght' pairs (default: '100:900,75:900,70:900,70:700')",
-    )
-    line_p.add_argument(
-        "--scale",
-        type=float,
-        default=0.12,
-        help="Pixels per UPM unit (default: 0.12 -> 120 px per 1000 UPM)",
-    )
-    line_p.add_argument(
-        "--dist-dir",
-        type=Path,
-        default=Path("dist"),
-        help="Distribution directory containing built fonts (default: dist)",
-    )
-    line_p.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        required=True,
-        help="Output PNG file path",
-    )
-
+    _add_common_args(line_p)
+    line_p.add_argument("--text", required=True, help="Specimen text string to render")
+    line_p.add_argument("--presets", default="100:900,75:900,70:900,70:700")
+    line_p.add_argument("--scale", type=float, default=0.12)
     return parser
 
 
 def main() -> None:
-    parser = build_parser()
-    args = parser.parse_args()
-
+    args = build_parser().parse_args()
     if args.command == "glyph":
         cp = parse_codepoint(args.char)
         u_only, o_only = render_glyph_diff(
