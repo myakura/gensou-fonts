@@ -40,9 +40,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--region",
-        nargs="+",
-        default=["jp"],
-        help="Target region(s) to build, space- or comma-separated (e.g. jp or JP,TC; default: jp)",
+        default="jp",
+        help="Target region(s) to build, comma-separated (e.g. jp or JP,TC; default: jp)",
     )
     parser.add_argument(
         "--style",
@@ -64,15 +63,13 @@ def main() -> None:
     )
     parser.add_argument(
         "--wdth",
-        nargs="+",
-        default=[str(x) for x in DEFAULT_STATIC_WIDTHS],
-        help="Static width (wdth) presets to export, space- or comma-separated (default: 70,75,80,88)",
+        default=",".join(str(x) for x in DEFAULT_STATIC_WIDTHS),
+        help="Static width (wdth) presets to export, comma-separated (default: 70,75,80,88)",
     )
     parser.add_argument(
         "--wght",
-        nargs="+",
-        default=[str(x) for x in DEFAULT_STATIC_WEIGHTS],
-        help="Static weight (wght) presets to export, space- or comma-separated (default: 400,500,700,900)",
+        default=",".join(str(x) for x in DEFAULT_STATIC_WEIGHTS),
+        help="Static weight (wght) presets to export, comma-separated (default: 400,500,700,900)",
     )
     parser.add_argument(
         "--bail",

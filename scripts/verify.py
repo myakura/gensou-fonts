@@ -1247,24 +1247,38 @@ def verify_pipeline_contracts(
                 f"disk={zips_on_disk}, return={zips_in_return}, sha256sums={sha_lines}"
             )
 
-        # Contract 4: Comma/space CLI token parsing, glyph failure capping, and JSON failure export
-        if parse_region_tokens(["JP,TC", "hk"]) != ["jp", "tc", "hk"]:
-            errors.append(f"[{family_ps}] parse_region_tokens failed on mixed comma/space input")
-        if parse_region_tokens(["JP,all"]) != list(REGIONS.keys()):
+        # Contract 4: Comma-separated CLI token parsing, glyph failure capping, and JSON failure export
+        if parse_region_tokens("JP,TC,hk") != ["jp", "tc", "hk"]:
+            errors.append(f"[{family_ps}] parse_region_tokens failed on comma-separated input")
+        if parse_region_tokens("JP,all") != list(REGIONS.keys()):
             errors.append(f"[{family_ps}] parse_region_tokens failed on 'all' expansion")
-        if parse_int_tokens(["70,75", "80, 88"], "--wdth") != [70, 75, 80, 88]:
-            errors.append(f"[{family_ps}] parse_int_tokens failed on mixed comma/space input")
-        for bad_reg, expected_sub in (([], "At least one"), ([","], "At least one"), (["jp,invalid"], "Invalid region")):
+        if parse_int_tokens("70,75, 80,88", "--wdth") != [70, 75, 80, 88]:
+            errors.append(f"[{family_ps}] parse_int_tokens failed on comma-separated input")
+        for bad_reg, expected_sub in (
+            ("", "At least one"),
+            (",", "Empty region"),
+            ("jp,", "Empty region"),
+            ("jp,,tc", "Empty region"),
+            ("jp,invalid", "Invalid region"),
+            ("jp tc", "Invalid region"),
+        ):
             try:
                 parse_region_tokens(bad_reg)
-                errors.append(f"[{family_ps}] parse_region_tokens accepted invalid input {bad_reg}")
+                errors.append(f"[{family_ps}] parse_region_tokens accepted invalid input {bad_reg!r}")
             except ValueError as exc:
                 if expected_sub not in str(exc):
                     errors.append(f"[{family_ps}] Unexpected parse_region_tokens ValueError: {exc}")
-        for bad_ints, expected_sub in (([], "At least one"), ([","], "At least one"), (["70,abc"], "Invalid integer")):
+        for bad_ints, expected_sub in (
+            ("", "At least one"),
+            (",", "Empty value"),
+            ("70,", "Empty value"),
+            ("70,,80", "Empty value"),
+            ("70,abc", "Invalid integer"),
+            ("70 75", "Invalid integer"),
+        ):
             try:
                 parse_int_tokens(bad_ints, "--wdth")
-                errors.append(f"[{family_ps}] parse_int_tokens accepted invalid input {bad_ints}")
+                errors.append(f"[{family_ps}] parse_int_tokens accepted invalid input {bad_ints!r}")
             except ValueError as exc:
                 if expected_sub not in str(exc):
                     errors.append(f"[{family_ps}] Unexpected parse_int_tokens ValueError: {exc}")
@@ -1319,9 +1333,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--region",
-        nargs="+",
-        default=["jp"],
-        help="Target region(s) to verify, space- or comma-separated (e.g. jp or JP,TC; default: jp)",
+        default="jp",
+        help="Target region(s) to verify, comma-separated (e.g. jp or JP,TC; default: jp)",
     )
     parser.add_argument(
         "--style",
@@ -1343,15 +1356,13 @@ def main() -> None:
     )
     parser.add_argument(
         "--wdth",
-        nargs="+",
-        default=[str(x) for x in DEFAULT_STATIC_WIDTHS],
-        help="Expected static width (wdth) presets, space- or comma-separated (default: 70,75,80,88)",
+        default=",".join(str(x) for x in DEFAULT_STATIC_WIDTHS),
+        help="Expected static width (wdth) presets, comma-separated (default: 70,75,80,88)",
     )
     parser.add_argument(
         "--wght",
-        nargs="+",
-        default=[str(x) for x in DEFAULT_STATIC_WEIGHTS],
-        help="Expected static weight (wght) presets, space- or comma-separated (default: 400,500,700,900)",
+        default=",".join(str(x) for x in DEFAULT_STATIC_WEIGHTS),
+        help="Expected static weight (wght) presets, comma-separated (default: 400,500,700,900)",
     )
     parser.add_argument(
         "--bail",

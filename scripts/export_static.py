@@ -14,7 +14,7 @@ Default weight (`wght`) presets:
 
 Usage:
   python scripts/export_static.py --region jp --style all
-  python scripts/export_static.py --region jp --wdth 70 75 80 88 --wght 400 500 700 900
+  python scripts/export_static.py --region jp --wdth 70,75,80,88 --wght 400,500,700,900
 """
 
 import argparse
@@ -40,6 +40,8 @@ from config import (
     default_worker_count,
     ensure_source_date_epoch,
     ensure_supported_region,
+    parse_int_tokens,
+    parse_region_tokens,
 )
 
 type ManifestEntry = dict[str, str | int]
@@ -410,10 +412,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--region",
-        nargs="+",
-        choices=[*REGIONS.keys(), "all"],
-        default=["jp"],
-        help="Target region(s) to export (default: jp)",
+        default="jp",
+        help="Target region(s) to export, comma-separated (e.g. jp or JP,TC; default: jp)",
     )
     parser.add_argument(
         "--style",
@@ -423,17 +423,13 @@ def main() -> None:
     )
     parser.add_argument(
         "--wdth",
-        type=int,
-        nargs="+",
-        default=DEFAULT_STATIC_WIDTHS,
-        help="Width (wdth) values to export (70..100). Default: 70 75 80 88",
+        default=",".join(str(x) for x in DEFAULT_STATIC_WIDTHS),
+        help="Width (wdth) values to export (70..100), comma-separated (default: 70,75,80,88)",
     )
     parser.add_argument(
         "--wght",
-        type=int,
-        nargs="+",
-        default=DEFAULT_STATIC_WEIGHTS,
-        help="Weight (wght) values to export (250..900). Default: 400 500 700 900",
+        default=",".join(str(x) for x in DEFAULT_STATIC_WEIGHTS),
+        help="Weight (wght) values to export (250..900), comma-separated (default: 400,500,700,900)",
     )
     parser.add_argument(
         "--dist-dir",
@@ -444,7 +440,12 @@ def main() -> None:
     args = parser.parse_args()
     ensure_source_date_epoch()
 
-    region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
+    try:
+        region_keys = parse_region_tokens(args.region)
+        wdth_list = parse_int_tokens(args.wdth, "--wdth")
+        wght_list = parse_int_tokens(args.wght, "--wght")
+    except ValueError as exc:
+        parser.error(str(exc))
     style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]
 
     total = 0
@@ -459,8 +460,8 @@ def main() -> None:
                 vf_path=vf_path,
                 region=region,
                 style=style,
-                wdth_list=args.wdth,
-                wght_list=args.wght,
+                wdth_list=wdth_list,
+                wght_list=wght_list,
                 out_dir=static_out_dir,
             )
             total += len(manifest)

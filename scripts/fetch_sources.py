@@ -5,7 +5,7 @@ subset fonts into `sources/<region>/`.
 
 Usage:
   python scripts/fetch_sources.py --region jp --style all
-  python scripts/fetch_sources.py --region sc tc hk kr --style all
+  python scripts/fetch_sources.py --region sc,tc,hk,kr --style all
 """
 
 import argparse
@@ -22,6 +22,7 @@ from config import (
     StyleConfig,
     compute_sha256,
     ensure_supported_region,
+    parse_region_tokens,
 )
 
 
@@ -81,10 +82,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--region",
-        nargs="+",
-        choices=[*REGIONS.keys(), "all"],
-        default=["jp"],
-        help="Target region(s) to fetch (default: jp)",
+        default="jp",
+        help="Target region(s) to fetch, comma-separated (e.g. jp or JP,TC; default: jp)",
     )
     parser.add_argument(
         "--style",
@@ -105,7 +104,10 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
+    try:
+        region_keys = parse_region_tokens(args.region)
+    except ValueError as exc:
+        parser.error(str(exc))
     style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]
 
     for r_key in region_keys:

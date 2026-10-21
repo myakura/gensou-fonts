@@ -64,6 +64,7 @@ from config import (
     default_worker_count,
     ensure_source_date_epoch,
     ensure_supported_region,
+    parse_region_tokens,
 )
 
 type Point2D = tuple[float, float]
@@ -1304,10 +1305,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--region",
-        nargs="+",
-        choices=[*REGIONS.keys(), "all"],
-        default=["jp"],
-        help="Target region(s) to build (default: jp)",
+        default="jp",
+        help="Target region(s) to build, comma-separated (e.g. jp or JP,TC; default: jp)",
     )
     parser.add_argument(
         "--style",
@@ -1330,7 +1329,10 @@ def main() -> None:
     args = parser.parse_args()
     ensure_source_date_epoch()
 
-    region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
+    try:
+        region_keys = parse_region_tokens(args.region)
+    except ValueError as exc:
+        parser.error(str(exc))
     style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]
 
     for r_key in region_keys:

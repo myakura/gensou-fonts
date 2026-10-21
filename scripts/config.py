@@ -64,25 +64,24 @@ def default_worker_count() -> int:
     return max(1, min(os.cpu_count() or 1, 8))
 
 
-def parse_region_tokens(tokens: list[str]) -> list[str]:
+def parse_region_tokens(spec: str) -> list[str]:
     """
-    Parse space- or comma-separated region specifiers (case-insensitive, e.g.
-    `['jp']`, `['JP,TC']`, or `['jp', 'tc']`) into validated region keys.
+    Parse a comma-separated region specifier (case-insensitive, e.g.
+    `'jp'`, `'JP,TC'`, or `'all'`) into validated region keys.
     """
+    if not spec.strip():
+        raise ValueError("At least one region must be specified.")
     valid_choices = {*REGIONS.keys(), "all"}
     items: list[str] = []
-    for tok in tokens:
-        for part in tok.split(","):
-            val = part.strip().lower()
-            if not val:
-                continue
-            if val not in valid_choices:
-                raise ValueError(
-                    f"Invalid region '{part.strip()}': choose from {sorted(valid_choices)}"
-                )
-            items.append(val)
-    if not items:
-        raise ValueError("At least one region must be specified.")
+    for part in spec.split(","):
+        val = part.strip().lower()
+        if not val:
+            raise ValueError(f"Empty region entry in '{spec}'.")
+        if val not in valid_choices:
+            raise ValueError(
+                f"Invalid region '{part.strip()}': choose from {sorted(valid_choices)}"
+            )
+        items.append(val)
     if "all" in items:
         return list(REGIONS.keys())
     seen: list[str] = []
@@ -92,28 +91,21 @@ def parse_region_tokens(tokens: list[str]) -> list[str]:
     return seen
 
 
-def parse_int_tokens(tokens: list[str | int], flag_name: str) -> list[int]:
+def parse_int_tokens(spec: str, flag_name: str) -> list[int]:
     """
-    Parse space- or comma-separated integer tokens (e.g. `['70,75,80']` or
-    `['70', '75']`) into a list of integers.
+    Parse a comma-separated integer specifier (e.g. `'70,75,80'`) into a list of integers.
     """
-    values: list[int] = []
-    for tok in tokens:
-        if isinstance(tok, int):
-            values.append(tok)
-            continue
-        for part in str(tok).split(","):
-            s = part.strip()
-            if not s:
-                continue
-            try:
-                values.append(int(s))
-            except ValueError as exc:
-                raise ValueError(
-                    f"Invalid integer '{s}' for {flag_name}"
-                ) from exc
-    if not values:
+    if not spec.strip():
         raise ValueError(f"At least one value must be provided for {flag_name}.")
+    values: list[int] = []
+    for part in spec.split(","):
+        s = part.strip()
+        if not s:
+            raise ValueError(f"Empty value in {flag_name}: '{spec}'.")
+        try:
+            values.append(int(s))
+        except ValueError as exc:
+            raise ValueError(f"Invalid integer '{s}' for {flag_name}") from exc
     return values
 
 
