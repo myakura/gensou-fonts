@@ -22,9 +22,11 @@ Checks:
 
 Usage:
   python scripts/verify.py --region jp --style all
+  python scripts/verify.py --region jp --style sans --bail --wdth 70,75,80,88 --wght 400,700
 """
 
 import argparse
+import json
 import multiprocessing as mp
 from pathlib import Path
 import struct
@@ -51,6 +53,8 @@ from config import (
     RegionConfig,
     StyleConfig,
     default_worker_count,
+    parse_int_tokens,
+    parse_region_tokens,
 )
 from build_vf import patch_unmapped_uvs_base_chars
 from export_static import (
@@ -361,6 +365,20 @@ def _verify_glyph_chunk(
     )
 
 
+def _format_capped_glyph_items(
+    items: list[object],
+    max_failures: int,
+    item_noun: str = "failed glyphs",
+) -> str:
+    shown = items[:max_failures] if max_failures > 0 else []
+    extra = len(items) - len(shown)
+    if extra > 0:
+        if shown:
+            return f"{shown} ... and {extra} more {item_noun}"
+        return f"({extra} {item_noun} omitted; --max-failures=0)"
+    return f"{shown}"
+
+
 def verify_style(
     region: RegionConfig,
     style: StyleConfig,
@@ -374,32 +392,68 @@ def verify_style(
     expected_wdth: list[int] | None = None,
     expected_wght: list[int] | None = None,
     workers: int | None = None,
+    bail: bool = False,
+    max_failures: int = 10,
+    failure_records: list[dict[str, object]] | None = None,
 ) -> list[str]:
+    if max_failures < 0:
+        raise ValueError(f"max_failures must be >= 0, got {max_failures}")
     errors: list[str] = []
     _, family_ps, _ = style.family_names(region)
     src_path = style.source_path(sources_dir, region)
     vf_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
 
+    def _record_failure(
+        check_name: str,
+        message: str,
+        failed_glyphs: list[dict[str, object]] | None = None,
+    ) -> None:
+        errors.append(message)
+        if failure_records is not None:
+            entry: dict[str, object] = {
+                "region": region.key,
+                "style": style.key,
+                "family": family_ps,
+                "check": check_name,
+                "message": message,
+            }
+            if failed_glyphs is not None:
+                entry["total_failed_glyphs"] = len(failed_glyphs)
+                entry["failed_glyphs"] = failed_glyphs
+            failure_records.append(entry)
+
     print(f"\n=== Verifying {family_ps} ({region.code} / {style.label_en}) ===")
     if not src_path.exists():
-        errors.append(f"Missing upstream source font: {src_path}")
+        _record_failure("source_exists", f"Missing upstream source font: {src_path}")
         return errors
     if not vf_path.exists():
-        errors.append(f"Missing built Variable Font: {vf_path}")
+        _record_failure("vf_exists", f"Missing built Variable Font: {vf_path}")
         return errors
 
     u_font = TTFont(src_path)
     o_font = TTFont(vf_path)
 
-    # 1. cmap & glyph count parity
+    # 1. Fast metadata, OpenType table invariants (`fvar`, `avar`, `STAT`, `name`),
+    #    GDI 31-char limit, static font headers, and cmap parity (before multiprocessing).
     u_cmap = patch_unmapped_uvs_base_chars(u_font)
     o_cmap = dict(o_font.getBestCmap())
     if set(u_cmap.keys()) != set(o_cmap.keys()):
-        missing_cps = set(u_cmap.keys()) - set(o_cmap.keys())
-        extra_cps = set(o_cmap.keys()) - set(u_cmap.keys())
-        errors.append(
-            f"[{family_ps}] cmap mismatch: missing={len(missing_cps)}, extra={len(extra_cps)}"
+        missing_cps = sorted(set(u_cmap.keys()) - set(o_cmap.keys()))
+        extra_cps = sorted(set(o_cmap.keys()) - set(u_cmap.keys()))
+        _record_failure(
+            "cmap_parity",
+            f"[{family_ps}] cmap mismatch: missing={len(missing_cps)}, extra={len(extra_cps)}",
+            [
+                {"codepoint": f"U+{cp:04X}", "char": chr(cp), "status": "missing"}
+                for cp in missing_cps
+            ]
+            + [
+                {"codepoint": f"U+{cp:04X}", "char": chr(cp), "status": "extra"}
+                for cp in extra_cps
+            ],
         )
+        if bail:
+            return errors
     else:
         print(f"  [OK] cmap parity: {len(o_cmap)} mapped codepoints")
 
@@ -410,13 +464,214 @@ def verify_style(
         if cp in o_cmap:
             u_to_o_gname[u_g] = o_cmap[cp]
     if len(order) != len(expected_glyphs) or set(u_to_o_gname.values()) != set(order):
-        errors.append(
-            f"[{family_ps}] glyph order count/mapping mismatch: got {len(order)}, expected {len(expected_glyphs)}"
+        _record_failure(
+            "glyph_order",
+            f"[{family_ps}] glyph order count/mapping mismatch: got {len(order)}, expected {len(expected_glyphs)}",
         )
+        if bail:
+            return errors
+
+    if "avar" not in o_font:
+        _record_failure("avar_table", f"[{family_ps}] Missing avar table")
+        if bail:
+            return errors
+    else:
+        avar_Start_errs = len(errors)
+        for tag, seg in o_font["avar"].segments.items():
+            if seg.get(-1.0) != -1.0 or seg.get(0.0) != 0.0 or seg.get(1.0) != 1.0:
+                _record_failure(
+                    "avar_segments",
+                    f"[{family_ps}] avar axis '{tag}' missing required -1/0/1 mapping: {seg}",
+                )
+                if bail:
+                    return errors
+        if len(errors) == avar_Start_errs:
+            print("  [OK] avar table contains required -1.0 / 0.0 / 1.0 mappings")
+
+    if "fvar" not in o_font:
+        _record_failure("fvar_table", f"[{family_ps}] Missing fvar table")
+        if bail:
+            return errors
+    elif "STAT" not in o_font:
+        _record_failure("stat_table", f"[{family_ps}] Missing STAT table")
+        if bail:
+            return errors
+    else:
+        used_name_ids: set[int] = set()
+        for ax in o_font["fvar"].axes:
+            used_name_ids.add(ax.axisNameID)
+        for inst in o_font["fvar"].instances:
+            used_name_ids.add(inst.subfamilyNameID)
+            if inst.postscriptNameID != 0xFFFF:
+                used_name_ids.add(inst.postscriptNameID)
+        stat_tbl = o_font["STAT"].table
+        axis_tags = [ax.AxisTag for ax in stat_tbl.DesignAxisRecord.Axis]
+        wght_axis_idx = axis_tags.index("wght") if "wght" in axis_tags else -1
+        wght_400_av = None
+        wght_700_av = None
+        for ax in stat_tbl.DesignAxisRecord.Axis:
+            used_name_ids.add(ax.AxisNameID)
+        for av in stat_tbl.AxisValueArray.AxisValue:
+            used_name_ids.add(av.ValueNameID)
+            if getattr(av, "AxisIndex", None) == wght_axis_idx:
+                val = float(getattr(av, "Value", -1.0))
+                if abs(val - 400.0) < 1e-4:
+                    wght_400_av = av
+                elif abs(val - 700.0) < 1e-4:
+                    wght_700_av = av
+        used_name_ids.add(stat_tbl.ElidedFallbackNameID)
+        if (
+            wght_400_av is None
+            or wght_400_av.Format != 3
+            or abs(float(getattr(wght_400_av, "LinkedValue", -1.0)) - 700.0) > 1e-4
+            or (wght_400_av.Flags & 0x2) == 0
+        ):
+            _record_failure(
+                "stat_wght_400",
+                f"[{family_ps}] STAT wght=400 must be Format 3 with LinkedValue=700.0 and Flags=0x2, got {wght_400_av}",
+            )
+            if bail:
+                return errors
+        elif (
+            wght_700_av is None
+            or wght_700_av.Format != 1
+            or hasattr(wght_700_av, "LinkedValue")
+        ):
+            _record_failure(
+                "stat_wght_700",
+                f"[{family_ps}] STAT wght=700 must be Format 1 without LinkedValue, got {wght_700_av}",
+            )
+            if bail:
+                return errors
+        else:
+            print(
+                "  [OK] STAT wght=400 Format 3 (linkedValue=700.0, flags=0x2) & wght=700 Format 1 verified"
+            )
+
+        unreferenced = sorted(
+            {
+                n.nameID
+                for n in o_font["name"].names
+                if n.nameID >= 256 and n.nameID not in used_name_ids
+            }
+        )
+        if unreferenced:
+            _record_failure(
+                "name_unreferenced",
+                f"[{family_ps}] Unreferenced nameIDs >= 256: {unreferenced}",
+            )
+            if bail:
+                return errors
+        else:
+            print("  [OK] All nameIDs >= 256 are referenced by fvar or STAT")
+
+    # Fast GDI naming matrix check (#5)
+    base_family_en, _, _ = style.family_names(region)
+    matrix_long: list[tuple[int, int, str, int]] = []
+    matrix_trunc: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    matrix_prefixes: dict[int, set[str]] = {}
+    for d_val, (w_en, w_short, _) in WIDTH_META.items():
+        for w_val, (wt_en, _, _, is_bold_ribbi) in WEIGHT_META.items():
+            is_ribbi = is_bold_ribbi or wt_en == "Regular"
+            n1 = format_gdi_legacy_family(
+                base_family_en, w_en, w_short, wt_en, is_ribbi
+            )
+            n2 = wt_en if is_ribbi else "Regular"
+            if len(n1) > 31:
+                matrix_long.append((d_val, w_val, n1, len(n1)))
+            matrix_trunc.setdefault((n1[:31].rstrip(), n2), []).append((d_val, w_val))
+            if not is_ribbi:
+                matrix_prefixes.setdefault(d_val, set()).add(n1.rsplit(" ", 1)[0])
+    matrix_collisions = [(k, v) for k, v in matrix_trunc.items() if len(v) > 1]
+    matrix_inconsistent = {
+        d: sorted(v) for d, v in matrix_prefixes.items() if len(v) > 1
+    }
+    if matrix_long:
+        _record_failure(
+            "gdi_matrix_length",
+            f"[{family_ps}] WIDTH_META x WEIGHT_META has {len(matrix_long)} GDI nameID 1 > 31 chars: {matrix_long[:5]}",
+        )
+        if bail:
+            return errors
+    if matrix_collisions:
+        _record_failure(
+            "gdi_matrix_collisions",
+            f"[{family_ps}] WIDTH_META x WEIGHT_META GDI 31-char truncation collisions: {matrix_collisions[:5]}",
+        )
+        if bail:
+            return errors
+    if matrix_inconsistent:
+        _record_failure(
+            "gdi_matrix_prefixes",
+            f"[{family_ps}] WIDTH_META x WEIGHT_META inconsistent non-RIBBI prefixes: {matrix_inconsistent}",
+        )
+        if bail:
+            return errors
+
+    if check_static:
+        static_errs = verify_static_fonts(
+            region=region,
+            style=style,
+            dist_dir=dist_dir,
+            static_manifest=static_manifest,
+            expected_wdth=expected_wdth,
+            expected_wght=expected_wght,
+            bail=bail,
+        )
+        for se in static_errs:
+            _record_failure("static_fonts", se)
+        if static_errs and bail:
+            return errors
+
     u_order = [g for g in u_font.getGlyphOrder() if g in u_to_o_gname]
     glyph_pairs = [(u_g, u_to_o_gname[u_g]) for u_g in u_order]
-
     g2c = {g: cp for cp, g in sorted(o_cmap.items(), reverse=True)}
+
+    # Fast advance width check at wdth=100 across weights before multiprocessing pool
+    o_gs_def = o_font.getGlyphSet()
+    test_weights = (250, 300, 350, 400, 500, 600, 700, 900)
+    adv_max_by_weight: dict[int, float] = {}
+    for w in test_weights:
+        ug = u_font.getGlyphSet(location={"wght": float(w)}, normalized=False)
+        og = (
+            o_gs_def
+            if w == 400
+            else o_font.getGlyphSet(
+                location={"wght": float(w), "wdth": 100.0}, normalized=False
+            )
+        )
+        bad_adv_items: list[tuple[float, str, int]] = []
+        max_adv_diff = 0.0
+        for u_g, o_g in glyph_pairs:
+            d = abs(ug[u_g].width - og[o_g].width)
+            if d > max_adv_diff:
+                max_adv_diff = d
+            if d > 0.5:
+                bad_adv_items.append((d, o_g, g2c.get(o_g, 0)))
+        adv_max_by_weight[w] = max_adv_diff
+        if bad_adv_items:
+            bad_adv_items.sort(key=lambda x: (-x[0], x[1]))
+            formatted_adv = [
+                f"{g} (U+{cp:04X}: {d:.2f})" if cp else f"{g} ({d:.2f})"
+                for d, g, cp in bad_adv_items
+            ]
+            _record_failure(
+                f"advance_width_wght_{w}",
+                f"[{family_ps}] wght={w} wdth=100: {len(bad_adv_items)} glyphs exceed 0.5 UPM advance diff "
+                f"(max={max_adv_diff:.2f}): {_format_capped_glyph_items(formatted_adv, max_failures)}",
+                [
+                    {
+                        "glyph": g,
+                        "codepoint": f"U+{cp:04X}" if cp else None,
+                        "char": chr(cp) if cp else "",
+                        "adv_diff": round(d, 3),
+                    }
+                    for d, g, cp in bad_adv_items
+                ],
+            )
+            if bail:
+                return errors
+
     kanji_glyphs = sorted({g for cp, g in o_cmap.items() if 0x4E00 <= cp <= 0x9FFF})
     kanji_set = set(kanji_glyphs)
     items = [
@@ -494,92 +749,148 @@ def verify_style(
                     all_kanji_sums[i].extend(ks[i])
 
     if processed_pairs != len(glyph_pairs):
-        errors.append(
-            f"[{family_ps}] Worker chunk aggregation mismatch: processed {processed_pairs}/{len(glyph_pairs)} glyphs"
+        _record_failure(
+            "worker_chunk_aggregation",
+            f"[{family_ps}] Worker chunk aggregation mismatch: processed {processed_pairs}/{len(glyph_pairs)} glyphs",
         )
+        if bail:
+            return errors
 
     # 2. Lost outlines check, #1 closing-gap candidates, & contour direction sample
     if lost_outlines:
-        errors.append(
-            f"[{family_ps}] {len(lost_outlines)} glyphs lost outlines: {lost_outlines[:10]}"
+        formatted_lost = [
+            f"{g} (U+{g2c[g]:04X})" if g in g2c else g for g in lost_outlines
+        ]
+        _record_failure(
+            "lost_outlines",
+            f"[{family_ps}] {len(lost_outlines)} glyphs lost outlines: "
+            f"{_format_capped_glyph_items(formatted_lost, max_failures)}",
+            [
+                {
+                    "glyph": g,
+                    "codepoint": f"U+{g2c[g]:04X}" if g in g2c else None,
+                    "char": chr(g2c[g]) if g in g2c else "",
+                }
+                for g in lost_outlines
+            ],
         )
+        if bail:
+            return errors
     else:
         print(f"  [OK] Zero lost outlines ({len(non_empty_glyphs)} non-empty glyphs)")
 
-    o_gs_def = o_font.getGlyphSet()
     if check_clockwise:
         sample_glyphs = non_empty_glyphs[:: max(1, len(non_empty_glyphs) // 400)][:400]
-        ccw_count = sum(1 for g in sample_glyphs if glyph_area(o_gs_def, g) > 0)
-        if ccw_count > 0:
-            errors.append(
+        ccw_glyphs = [g for g in sample_glyphs if glyph_area(o_gs_def, g) > 0]
+        if ccw_glyphs:
+            _record_failure(
+                "clockwise_winding",
                 f"[{family_ps}] Expected TrueType clockwise contours (area < 0), "
-                f"but {ccw_count}/{len(sample_glyphs)} sampled glyphs have positive (CCW) area"
+                f"but {len(ccw_glyphs)}/{len(sample_glyphs)} sampled glyphs have positive (CCW) area: "
+                f"{_format_capped_glyph_items(ccw_glyphs, max_failures)}",
+                [
+                    {
+                        "glyph": g,
+                        "codepoint": f"U+{g2c[g]:04X}" if g in g2c else None,
+                        "char": chr(g2c[g]) if g in g2c else "",
+                    }
+                    for g in ccw_glyphs
+                ],
             )
+            if bail:
+                return errors
         else:
             print(
                 f"  [OK] TrueType clockwise contour direction verified ({len(sample_glyphs)} sampled glyphs)"
             )
 
-    # 3. wdth=100 advance width and perimeter-normalized area fidelity across weights
-    test_weights = (250, 300, 350, 400, 500, 600, 700, 900)
+    # 3. wdth=100 perimeter-normalized area fidelity across weights
     for w in test_weights:
-        ug = u_font.getGlyphSet(location={"wght": float(w)}, normalized=False)
-        og = (
-            o_gs_def
-            if w == 400
-            else o_font.getGlyphSet(
-                location={"wght": float(w), "wdth": 100.0}, normalized=False
-            )
-        )
-        adv_diffs = [abs(ug[u_g].width - og[o_g].width) for u_g, o_g in glyph_pairs]
-        max_adv_diff = max(adv_diffs)
-        bad_adv = sum(1 for d in adv_diffs if d > 0.5)
-        if bad_adv > 0:
-            errors.append(
-                f"[{family_ps}] wght={w} wdth=100: {bad_adv} glyphs exceed 0.5 UPM advance diff (max={max_adv_diff:.2f})"
-            )
-
+        max_adv_diff = adv_max_by_weight[w]
         if w in area_results:
             w_res = area_results[w]
             if len(w_res) != len(non_empty_glyphs):
-                errors.append(
-                    f"[{family_ps}] wght={w} area check count mismatch: got {len(w_res)}, expected {len(non_empty_glyphs)}"
+                _record_failure(
+                    f"area_count_wght_{w}",
+                    f"[{family_ps}] wght={w} area check count mismatch: got {len(w_res)}, expected {len(non_empty_glyphs)}",
                 )
+                if bail:
+                    return errors
             worst_shift = 0.0
             worst_area_diff = 0.0
             worst_gname = ""
             worst_gap_shift = 0.0
             worst_gap_diff = 0.0
             worst_gap_gname = ""
-            bad_shift_count = 0
-            bad_gap_count = 0
+            bad_shift_items: list[tuple[float, float, str]] = []
+            bad_gap_items: list[tuple[float, float, str]] = []
             for mean_shift, diff, o_g, is_gap in w_res:
                 if mean_shift > worst_shift:
                     worst_shift = mean_shift
                     worst_area_diff = diff
                     worst_gname = o_g
                 if mean_shift > max_mean_shift:
-                    bad_shift_count += 1
+                    bad_shift_items.append((mean_shift, diff, o_g))
                 if is_gap:
                     if mean_shift > worst_gap_shift:
                         worst_gap_shift = mean_shift
                         worst_gap_diff = diff
                         worst_gap_gname = o_g
                     if mean_shift > max_mean_shift:
-                        bad_gap_count += 1
-            if bad_gap_count > 0:
-                errors.append(
-                    f"[{family_ps}] wght={w} wdth=100: {bad_gap_count}/{len(closing_gap_glyphs)} closing-gap glyphs "
+                        bad_gap_items.append((mean_shift, diff, o_g))
+            if bad_gap_items:
+                bad_gap_items.sort(key=lambda x: (-x[0], x[2]))
+                formatted_gap = [
+                    f"{g} (U+{g2c[g]:04X}: {ms:.3f} UPM)"
+                    if g in g2c
+                    else f"{g} ({ms:.3f} UPM)"
+                    for ms, _, g in bad_gap_items
+                ]
+                _record_failure(
+                    f"closing_gap_area_wght_{w}",
+                    f"[{family_ps}] wght={w} wdth=100: {len(bad_gap_items)}/{len(closing_gap_glyphs)} closing-gap glyphs "
                     f"exceed {max_mean_shift:.2f} UPM mean shift (worst: {worst_gap_gname} = {worst_gap_shift:.3f} UPM, "
-                    f"area diff={worst_gap_diff:.0f} UPM^2)"
+                    f"area diff={worst_gap_diff:.0f} UPM^2): {_format_capped_glyph_items(formatted_gap, max_failures)}",
+                    [
+                        {
+                            "glyph": g,
+                            "codepoint": f"U+{g2c[g]:04X}" if g in g2c else None,
+                            "char": chr(g2c[g]) if g in g2c else "",
+                            "mean_shift": round(ms, 4),
+                            "area_diff": round(df, 1),
+                        }
+                        for ms, df, g in bad_gap_items
+                    ],
                 )
-            if bad_shift_count > 0:
-                errors.append(
-                    f"[{family_ps}] wght={w} wdth=100: {bad_shift_count} glyphs exceed "
+                if bail:
+                    return errors
+            if bad_shift_items:
+                bad_shift_items.sort(key=lambda x: (-x[0], x[2]))
+                formatted_shift = [
+                    f"{g} (U+{g2c[g]:04X}: {ms:.3f} UPM)"
+                    if g in g2c
+                    else f"{g} ({ms:.3f} UPM)"
+                    for ms, _, g in bad_shift_items
+                ]
+                _record_failure(
+                    f"area_shift_wght_{w}",
+                    f"[{family_ps}] wght={w} wdth=100: {len(bad_shift_items)} glyphs exceed "
                     f"{max_mean_shift:.2f} UPM mean shift (worst: {worst_gname} = {worst_shift:.3f} UPM, "
-                    f"area diff={worst_area_diff:.0f} UPM^2)"
+                    f"area diff={worst_area_diff:.0f} UPM^2): {_format_capped_glyph_items(formatted_shift, max_failures)}",
+                    [
+                        {
+                            "glyph": g,
+                            "codepoint": f"U+{g2c[g]:04X}" if g in g2c else None,
+                            "char": chr(g2c[g]) if g in g2c else "",
+                            "mean_shift": round(ms, 4),
+                            "area_diff": round(df, 1),
+                        }
+                        for ms, df, g in bad_shift_items
+                    ],
                 )
-            if bad_gap_count == 0 and bad_shift_count == 0:
+                if bail:
+                    return errors
+            if not bad_gap_items and not bad_shift_items:
                 print(
                     f"  [OK] wght={w:3d} wdth=100: max adv diff={max_adv_diff:.2f} UPM, "
                     f"closing-gap max shift={worst_gap_shift:.3f} UPM ({worst_gap_gname}, {worst_gap_diff:.0f} UPM^2), "
@@ -589,132 +900,30 @@ def verify_style(
     # 4. Cell-edge contact at wdth=70 (#4)
     if check_edge_contact:
         if lost_contact:
-            errors.append(
+            _record_failure(
+                "cell_edge_contact",
                 f"[{family_ps}] {len(lost_contact)}/{touch_count} cell-edge glyphs lost contact at wdth=70: "
-                f"{lost_contact[:10]}"
+                f"{_format_capped_glyph_items(lost_contact, max_failures)}",
+                [
+                    {
+                        "codepoint": hx,
+                        "char": ch,
+                        "lsb_100": l100,
+                        "rsb_100": r100,
+                        "lsb_70": l70,
+                        "rsb_70": r70,
+                    }
+                    for hx, ch, l100, r100, l70, r70 in lost_contact
+                ],
             )
+            if bail:
+                return errors
         else:
             print(
                 f"  [OK] Cell-edge contact preserved at wdth=70 ({touch_count} touching full-width glyphs)"
             )
 
-    # 5. avar / STAT / fvar / name table checks (#6)
-    if "avar" not in o_font:
-        errors.append(f"[{family_ps}] Missing avar table")
-    else:
-        for tag, seg in o_font["avar"].segments.items():
-            if seg.get(-1.0) != -1.0 or seg.get(0.0) != 0.0 or seg.get(1.0) != 1.0:
-                errors.append(
-                    f"[{family_ps}] avar axis '{tag}' missing required -1/0/1 mapping: {seg}"
-                )
-        print("  [OK] avar table contains required -1.0 / 0.0 / 1.0 mappings")
-
-    used_name_ids: set[int] = set()
-    for ax in o_font["fvar"].axes:
-        used_name_ids.add(ax.axisNameID)
-    for inst in o_font["fvar"].instances:
-        used_name_ids.add(inst.subfamilyNameID)
-        if inst.postscriptNameID != 0xFFFF:
-            used_name_ids.add(inst.postscriptNameID)
-    stat_tbl = o_font["STAT"].table
-    axis_tags = [ax.AxisTag for ax in stat_tbl.DesignAxisRecord.Axis]
-    wght_axis_idx = axis_tags.index("wght") if "wght" in axis_tags else -1
-    wght_400_av = None
-    wght_700_av = None
-    for ax in stat_tbl.DesignAxisRecord.Axis:
-        used_name_ids.add(ax.AxisNameID)
-    for av in stat_tbl.AxisValueArray.AxisValue:
-        used_name_ids.add(av.ValueNameID)
-        if getattr(av, "AxisIndex", None) == wght_axis_idx:
-            val = float(getattr(av, "Value", -1.0))
-            if abs(val - 400.0) < 1e-4:
-                wght_400_av = av
-            elif abs(val - 700.0) < 1e-4:
-                wght_700_av = av
-    used_name_ids.add(stat_tbl.ElidedFallbackNameID)
-    if (
-        wght_400_av is None
-        or wght_400_av.Format != 3
-        or abs(float(getattr(wght_400_av, "LinkedValue", -1.0)) - 700.0) > 1e-4
-        or (wght_400_av.Flags & 0x2) == 0
-    ):
-        errors.append(
-            f"[{family_ps}] STAT wght=400 must be Format 3 with LinkedValue=700.0 and Flags=0x2, got {wght_400_av}"
-        )
-    elif (
-        wght_700_av is None
-        or wght_700_av.Format != 1
-        or hasattr(wght_700_av, "LinkedValue")
-    ):
-        errors.append(
-            f"[{family_ps}] STAT wght=700 must be Format 1 without LinkedValue, got {wght_700_av}"
-        )
-    else:
-        print(
-            "  [OK] STAT wght=400 Format 3 (linkedValue=700.0, flags=0x2) & wght=700 Format 1 verified"
-        )
-
-    unreferenced = sorted(
-        {
-            n.nameID
-            for n in o_font["name"].names
-            if n.nameID >= 256 and n.nameID not in used_name_ids
-        }
-    )
-    if unreferenced:
-        errors.append(f"[{family_ps}] Unreferenced nameIDs >= 256: {unreferenced}")
-    else:
-        print("  [OK] All nameIDs >= 256 are referenced by fvar or STAT")
-
-    # 6. Static fonts & GDI naming matrix check (#5)
-    base_family_en, _, _ = style.family_names(region)
-    matrix_long: list[tuple[int, int, str, int]] = []
-    matrix_trunc: dict[tuple[str, str], list[tuple[int, int]]] = {}
-    matrix_prefixes: dict[int, set[str]] = {}
-    for d_val, (w_en, w_short, _) in WIDTH_META.items():
-        for w_val, (wt_en, _, _, is_bold_ribbi) in WEIGHT_META.items():
-            is_ribbi = is_bold_ribbi or wt_en == "Regular"
-            n1 = format_gdi_legacy_family(
-                base_family_en, w_en, w_short, wt_en, is_ribbi
-            )
-            n2 = wt_en if is_ribbi else "Regular"
-            if len(n1) > 31:
-                matrix_long.append((d_val, w_val, n1, len(n1)))
-            matrix_trunc.setdefault((n1[:31].rstrip(), n2), []).append((d_val, w_val))
-            if not is_ribbi:
-                matrix_prefixes.setdefault(d_val, set()).add(n1.rsplit(" ", 1)[0])
-    matrix_collisions = [(k, v) for k, v in matrix_trunc.items() if len(v) > 1]
-    matrix_inconsistent = {
-        d: sorted(v) for d, v in matrix_prefixes.items() if len(v) > 1
-    }
-    if matrix_long:
-        errors.append(
-            f"[{family_ps}] WIDTH_META x WEIGHT_META has {len(matrix_long)} GDI nameID 1 > 31 chars: {matrix_long[:5]}"
-        )
-    if matrix_collisions:
-        errors.append(
-            f"[{family_ps}] WIDTH_META x WEIGHT_META GDI 31-char truncation collisions: {matrix_collisions[:5]}"
-        )
-    if matrix_inconsistent:
-        errors.append(
-            f"[{family_ps}] WIDTH_META x WEIGHT_META inconsistent non-RIBBI prefixes: {matrix_inconsistent}"
-        )
-
-    if check_static:
-        static_errs = verify_static_fonts(
-            region=region,
-            style=style,
-            dist_dir=dist_dir,
-            static_manifest=static_manifest,
-            expected_wdth=expected_wdth,
-            expected_wght=expected_wght,
-        )
-        errors.extend(static_errs)
-
-    contract_errs = verify_pipeline_contracts(region, style, vf_path)
-    errors.extend(contract_errs)
-
-    # 7. Kanji sidebearing check (#3)
+    # 5. Kanji sidebearing check (#3)
     # Post-cu2qu + integer rounding can shift each side by up to ~0.7 UPM (~1.4 UPM combined)
     min_sb_floor = style.condensation.cjk_min_sb_sum - 1.5
     print(
@@ -727,24 +936,40 @@ def verify_style(
             sums = all_kanji_sums[loc_idx]
             loc_idx += 1
             if len(sums) != len(kanji_glyphs):
-                errors.append(
-                    f"[{family_ps}] wdth={wdth} wght={wght}: CJK sidebearing sample count ({len(sums)}) != expected ({len(kanji_glyphs)})"
+                _record_failure(
+                    f"cjk_sb_count_{wdth}_{wght}",
+                    f"[{family_ps}] wdth={wdth} wght={wght}: CJK sidebearing sample count ({len(sums)}) != expected ({len(kanji_glyphs)})",
                 )
+                if bail:
+                    return errors
             arr = np.array(sums, dtype=np.float64)
             neg_count = int(np.sum(arr < 0))
             min_val = float(np.min(arr)) if len(arr) > 0 else 0.0
             if wdth < 100 and neg_count > 0:
-                errors.append(
-                    f"[{family_ps}] wdth={wdth} wght={wght}: {neg_count} CJK glyphs have negative lsb+rsb (min={min_val:.1f})"
+                _record_failure(
+                    f"cjk_sb_negative_{wdth}_{wght}",
+                    f"[{family_ps}] wdth={wdth} wght={wght}: {neg_count} CJK glyphs have negative lsb+rsb (min={min_val:.1f})",
                 )
+                if bail:
+                    return errors
             if wdth == 70 and min_val < min_sb_floor:
-                errors.append(
-                    f"[{family_ps}] wdth=70 wght={wght}: CJK min(lsb+rsb)={min_val:.2f} UPM < floor {min_sb_floor:.1f} UPM"
+                _record_failure(
+                    f"cjk_sb_floor_{wdth}_{wght}",
+                    f"[{family_ps}] wdth=70 wght={wght}: CJK min(lsb+rsb)={min_val:.2f} UPM < floor {min_sb_floor:.1f} UPM",
                 )
+                if bail:
+                    return errors
             parts.append(
                 f"w{wght}: med={np.median(arr):5.1f}, min={min_val:5.1f}, <0={100.0 * np.mean(arr < 0):4.1f}%"
             )
         print(f"    wdth={wdth:3d} | " + " | ".join(parts))
+
+    # 6. Pipeline boundary self-tests
+    contract_errs = verify_pipeline_contracts(region, style, vf_path)
+    for ce in contract_errs:
+        _record_failure("pipeline_contracts", ce)
+    if contract_errs and bail:
+        return errors
 
     return errors
 
@@ -757,6 +982,7 @@ def verify_static_fonts(
     expected_wdth: list[int] | None = None,
     expected_wght: list[int] | None = None,
     quiet: bool = False,
+    bail: bool = False,
 ) -> list[str]:
     errors: list[str] = []
     _, family_ps, _ = style.family_names(region)
@@ -768,6 +994,8 @@ def verify_static_fonts(
     if static_manifest is not None:
         if not static_manifest:
             errors.append(f"[{family_ps}] Static manifest is empty")
+            if bail:
+                return errors
         expected_paths = [Path(str(m["ttf_path"])) for m in static_manifest]
         if expected_wdth is not None and expected_wght is not None:
             expected_total = len(expected_wdth) * len(expected_wght)
@@ -776,6 +1004,8 @@ def verify_static_fonts(
                     f"[{family_ps}] Static manifest count ({len(expected_paths)}) != "
                     f"expected ({expected_total})"
                 )
+                if bail:
+                    return errors
     else:
         wdth_list = (
             expected_wdth if expected_wdth is not None else DEFAULT_STATIC_WIDTHS
@@ -796,6 +1026,8 @@ def verify_static_fonts(
             f"[{family_ps}] Missing {len(missing_expected)}/{len(expected_paths)} "
             f"expected static font(s): {missing_expected[:5]}"
         )
+        if bail:
+            return errors
 
     static_paths = sorted(static_dir.glob(f"{family_ps}*.ttf"))
     if not static_paths:
@@ -1015,9 +1247,69 @@ def verify_pipeline_contracts(
                 f"disk={zips_on_disk}, return={zips_in_return}, sha256sums={sha_lines}"
             )
 
+        # Contract 4: Comma/space CLI token parsing, glyph failure capping, and JSON failure export
+        if parse_region_tokens(["JP,TC", "hk"]) != ["jp", "tc", "hk"]:
+            errors.append(f"[{family_ps}] parse_region_tokens failed on mixed comma/space input")
+        if parse_region_tokens(["JP,all"]) != list(REGIONS.keys()):
+            errors.append(f"[{family_ps}] parse_region_tokens failed on 'all' expansion")
+        if parse_int_tokens(["70,75", "80, 88"], "--wdth") != [70, 75, 80, 88]:
+            errors.append(f"[{family_ps}] parse_int_tokens failed on mixed comma/space input")
+        for bad_reg, expected_sub in (([], "At least one"), ([","], "At least one"), (["jp,invalid"], "Invalid region")):
+            try:
+                parse_region_tokens(bad_reg)
+                errors.append(f"[{family_ps}] parse_region_tokens accepted invalid input {bad_reg}")
+            except ValueError as exc:
+                if expected_sub not in str(exc):
+                    errors.append(f"[{family_ps}] Unexpected parse_region_tokens ValueError: {exc}")
+        for bad_ints, expected_sub in (([], "At least one"), ([","], "At least one"), (["70,abc"], "Invalid integer")):
+            try:
+                parse_int_tokens(bad_ints, "--wdth")
+                errors.append(f"[{family_ps}] parse_int_tokens accepted invalid input {bad_ints}")
+            except ValueError as exc:
+                if expected_sub not in str(exc):
+                    errors.append(f"[{family_ps}] Unexpected parse_int_tokens ValueError: {exc}")
+        sample_240 = [f"uni{0x4E00 + i:04X}" for i in range(240)]
+        capped_10 = _format_capped_glyph_items(sample_240, 10)
+        if not capped_10.endswith("... and 230 more failed glyphs"):
+            errors.append(f"[{family_ps}] Unexpected capped summary for max_failures=10: {capped_10}")
+        capped_0 = _format_capped_glyph_items(sample_240, 0)
+        if "240 failed glyphs omitted" not in capped_0:
+            errors.append(f"[{family_ps}] Unexpected capped summary for max_failures=0: {capped_0}")
+        json_out = tmp_root / "failures.json"
+        _write_failures_json(
+            json_out,
+            [f"[{family_ps}] test error"],
+            [{"check": "test", "total_failed_glyphs": 240, "failed_glyphs": sample_240}],
+        )
+        loaded_json = json.loads(json_out.read_text(encoding="utf-8"))
+        if (
+            loaded_json.get("error_count") != 1
+            or len(loaded_json.get("checks", [])[0].get("failed_glyphs", [])) != 240
+        ):
+            errors.append(f"[{family_ps}] _write_failures_json output mismatch")
+
     if not errors:
         print("  [OK] Pipeline boundary contracts (axis bounds, static completeness, release staging) verified")
     return errors
+
+
+def _write_failures_json(
+    out_path: Path,
+    errors: list[str],
+    records: list[dict[str, object]],
+) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.with_suffix(f"{out_path.suffix}.tmp")
+    payload = {
+        "error_count": len(errors),
+        "errors": errors,
+        "checks": records,
+    }
+    tmp_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    tmp_path.replace(out_path)
 
 
 def main() -> None:
@@ -1028,9 +1320,8 @@ def main() -> None:
     parser.add_argument(
         "--region",
         nargs="+",
-        choices=[*REGIONS.keys(), "all"],
         default=["jp"],
-        help="Target region(s) to verify (default: jp)",
+        help="Target region(s) to verify, space- or comma-separated (e.g. jp or JP,TC; default: jp)",
     )
     parser.add_argument(
         "--style",
@@ -1052,17 +1343,34 @@ def main() -> None:
     )
     parser.add_argument(
         "--wdth",
-        type=int,
         nargs="+",
-        default=DEFAULT_STATIC_WIDTHS,
-        help="Expected static width (wdth) presets (default: 70 75 80 88)",
+        default=[str(x) for x in DEFAULT_STATIC_WIDTHS],
+        help="Expected static width (wdth) presets, space- or comma-separated (default: 70,75,80,88)",
     )
     parser.add_argument(
         "--wght",
-        type=int,
         nargs="+",
-        default=DEFAULT_STATIC_WEIGHTS,
-        help="Expected static weight (wght) presets (default: 400 500 700 900)",
+        default=[str(x) for x in DEFAULT_STATIC_WEIGHTS],
+        help="Expected static weight (wght) presets, space- or comma-separated (default: 400,500,700,900)",
+    )
+    parser.add_argument(
+        "--bail",
+        action="store_true",
+        help="Stop immediately on the first failing check or font and exit with code 1",
+    )
+    parser.add_argument(
+        "--max-failures",
+        type=int,
+        default=10,
+        metavar="N",
+        help="Maximum failed glyphs to display per check on stdout before summarizing (default: 10)",
+    )
+    parser.add_argument(
+        "--failures-out",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Write full failure records (including all failed glyphs) to a JSON file",
     )
     parser.add_argument(
         "--no-clockwise-check",
@@ -1081,10 +1389,19 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    region_keys = list(REGIONS.keys()) if "all" in args.region else args.region
+    try:
+        region_keys = parse_region_tokens(args.region)
+        wdth_list = parse_int_tokens(args.wdth, "--wdth")
+        wght_list = parse_int_tokens(args.wght, "--wght")
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.max_failures < 0:
+        parser.error(f"--max-failures must be >= 0, got {args.max_failures}")
+
     style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]
 
     all_errors: list[str] = []
+    failure_records: list[dict[str, object]] = []
     for r_key in region_keys:
         region = REGIONS[r_key]
         for s_key in style_keys:
@@ -1097,10 +1414,21 @@ def main() -> None:
                 check_clockwise=not args.no_clockwise_check,
                 check_edge_contact=not args.no_edge_check,
                 check_static=not args.no_static_check,
-                expected_wdth=args.wdth,
-                expected_wght=args.wght,
+                expected_wdth=wdth_list,
+                expected_wght=wght_list,
+                bail=args.bail,
+                max_failures=args.max_failures,
+                failure_records=failure_records,
             )
             all_errors.extend(errs)
+            if errs and args.bail:
+                break
+        if all_errors and args.bail:
+            break
+
+    if args.failures_out is not None:
+        _write_failures_json(args.failures_out, all_errors, failure_records)
+        print(f"  [INFO] Failure report written to {args.failures_out}")
 
     if all_errors:
         print(f"\n[FAIL] Verification found {len(all_errors)} issue(s):")

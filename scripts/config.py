@@ -64,6 +64,59 @@ def default_worker_count() -> int:
     return max(1, min(os.cpu_count() or 1, 8))
 
 
+def parse_region_tokens(tokens: list[str]) -> list[str]:
+    """
+    Parse space- or comma-separated region specifiers (case-insensitive, e.g.
+    `['jp']`, `['JP,TC']`, or `['jp', 'tc']`) into validated region keys.
+    """
+    valid_choices = {*REGIONS.keys(), "all"}
+    items: list[str] = []
+    for tok in tokens:
+        for part in tok.split(","):
+            val = part.strip().lower()
+            if not val:
+                continue
+            if val not in valid_choices:
+                raise ValueError(
+                    f"Invalid region '{part.strip()}': choose from {sorted(valid_choices)}"
+                )
+            items.append(val)
+    if not items:
+        raise ValueError("At least one region must be specified.")
+    if "all" in items:
+        return list(REGIONS.keys())
+    seen: list[str] = []
+    for k in items:
+        if k not in seen:
+            seen.append(k)
+    return seen
+
+
+def parse_int_tokens(tokens: list[str | int], flag_name: str) -> list[int]:
+    """
+    Parse space- or comma-separated integer tokens (e.g. `['70,75,80']` or
+    `['70', '75']`) into a list of integers.
+    """
+    values: list[int] = []
+    for tok in tokens:
+        if isinstance(tok, int):
+            values.append(tok)
+            continue
+        for part in str(tok).split(","):
+            s = part.strip()
+            if not s:
+                continue
+            try:
+                values.append(int(s))
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid integer '{s}' for {flag_name}"
+                ) from exc
+    if not values:
+        raise ValueError(f"At least one value must be provided for {flag_name}.")
+    return values
+
+
 @dataclass(frozen=True, slots=True)
 class RegionConfig:
     key: str
