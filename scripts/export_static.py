@@ -363,28 +363,25 @@ def export_instances(
         stage_dir = Path(tmp_str)
         tasks = [(wdth, wght, stage_dir) for wdth, wght in spec_pairs]
 
-        if n_workers == 1:
-            _STATIC_WORKER_STATE.clear()
-            _STATIC_WORKER_STATE.update(vf=vf, region=region, style=style)
-            results_iter = (_export_one_static(t) for t in tasks)
-            for entry, dt in results_iter:
+        def _consume_static_results(results_iterable) -> None:
+            for entry, dt in results_iterable:
                 print(
                     f"  -> {str(entry['ps_name']):36s} ({entry['full_name_local']}) "
                     f"| TTF: {int(entry['ttf_kb']):5d} KB ({dt:.2f}s)"
                 )
                 manifest.append(entry)
+
+        if n_workers == 1:
+            _STATIC_WORKER_STATE.clear()
+            _STATIC_WORKER_STATE.update(vf=vf, region=region, style=style)
+            _consume_static_results(_export_one_static(t) for t in tasks)
         else:
             with mp.Pool(
                 processes=n_workers,
                 initializer=_init_static_worker,
                 initargs=(vf_path, region, style),
             ) as pool:
-                for entry, dt in pool.imap(_export_one_static, tasks):
-                    print(
-                        f"  -> {str(entry['ps_name']):36s} ({entry['full_name_local']}) "
-                        f"| TTF: {int(entry['ttf_kb']):5d} KB ({dt:.2f}s)"
-                    )
-                    manifest.append(entry)
+                _consume_static_results(pool.imap(_export_one_static, tasks))
 
         if len(manifest) != len(spec_pairs):
             raise RuntimeError(

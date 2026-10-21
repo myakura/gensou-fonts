@@ -451,6 +451,205 @@ def cubic_x_bounds_and_skel(
     return xmin, xmax, sk_min, sk_max
 
 
+def _transform_zero_adv_weight(
+    pts_w: np.ndarray,
+    skel_pts: np.ndarray,
+    r_vec: np.ndarray,
+    w_norm: float,
+    xmax_400: float,
+    style: StyleConfig,
+) -> tuple[np.ndarray, int]:
+    params = style.condensation
+    alpha_prop = style.alpha_prop_base - params.prop_weight_decay * w_norm
+    s_zero = (
+        params.target_wdth_ratio
+        if xmax_400 <= 0.0
+        else params.combining_mark_pos_scale
+    )
+    cond_pts = np.empty_like(pts_w)
+    cond_pts[:, 0] = np.round(s_zero * skel_pts[:, 0] + alpha_prop * r_vec[:, 0], 2)
+    cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
+    return cond_pts, 0
+
+
+def _transform_proportional_weight(
+    pts_w: np.ndarray,
+    aw: int,
+    skel_pts: np.ndarray,
+    r_vec: np.ndarray,
+    w_norm: float,
+    oncurve_indices: list[int],
+    cls: GlyphClassification,
+    style: StyleConfig,
+) -> tuple[np.ndarray, int]:
+    params = style.condensation
+    xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
+    xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
+    lsb_w = xmin_w
+    rsb_w = aw - xmax_w
+    ink_c = 0.5 * (xmin_w + xmax_w)
+    alpha_prop = style.alpha_prop_base - params.prop_weight_decay * w_norm
+    cond_x = (
+        ink_c
+        + params.skel_scale_proportional * (skel_pts[:, 0] - ink_c)
+        + alpha_prop * r_vec[:, 0]
+    )
+    c_xmin = float(np.min(cond_x[oncurve_indices]))
+    c_xmax = float(np.max(cond_x[oncurve_indices]))
+    c_width = c_xmax - c_xmin
+    if cls.ch in TABULAR_DIGITS:
+        new_adv_w = int(round(aw * params.tabular_digit_adv_ratio))
+        target_xmin = 0.5 * (new_adv_w - c_width)
+    else:
+        scaled_lsb = int(round(params.prop_sb_scale * lsb_w))
+        scaled_rsb = int(round(params.prop_sb_scale * rsb_w))
+        new_lsb = (
+            max(params.prop_min_sb, scaled_lsb)
+            if lsb_w > params.prop_min_sb_threshold
+            else scaled_lsb
+        )
+        new_rsb = (
+            max(params.prop_min_sb, scaled_rsb)
+            if rsb_w > params.prop_min_sb_threshold
+            else scaled_rsb
+        )
+        target_xmin = float(new_lsb)
+        new_adv_w = new_lsb + int(round(c_width)) + new_rsb
+    cond_pts = np.empty_like(pts_w)
+    cond_pts[:, 0] = np.round(cond_x + (target_xmin - c_xmin), 2)
+    cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
+    return cond_pts, new_adv_w
+
+
+def _transform_yakumono_weight(
+    pts_w: np.ndarray,
+    aw: int,
+    skel_pts: np.ndarray,
+    r_vec: np.ndarray,
+    oncurve_indices: list[int],
+    cls: GlyphClassification,
+    params: CondensationParams,
+) -> tuple[np.ndarray, int]:
+    xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
+    xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
+    lsb_w = xmin_w
+    rsb_w = aw - xmax_w
+    ink_c = 0.5 * (xmin_w + xmax_w)
+    cond_x = (
+        ink_c
+        + params.skel_scale_yakumono * (skel_pts[:, 0] - ink_c)
+        + params.stroke_scale_yakumono * r_vec[:, 0]
+    )
+    c_xmin = float(np.min(cond_x[oncurve_indices]))
+    c_xmax = float(np.max(cond_x[oncurve_indices]))
+    c_width = c_xmax - c_xmin
+    if cls.yakumono_kind == "opening":
+        new_lsb = int(round(params.yakumono_open_lsb_scale * lsb_w))
+        new_rsb = int(round(params.yakumono_open_rsb_scale * rsb_w))
+    elif cls.yakumono_kind == "closing":
+        new_lsb = int(round(params.yakumono_close_lsb_scale * lsb_w))
+        new_rsb = int(round(params.yakumono_close_rsb_scale * rsb_w))
+    else:
+        new_lsb = int(round(params.yakumono_center_sb_scale * lsb_w))
+        new_rsb = int(round(params.yakumono_center_sb_scale * rsb_w))
+    new_adv_w = new_lsb + int(round(c_width)) + new_rsb
+    cond_pts = np.empty_like(pts_w)
+    cond_pts[:, 0] = np.round(cond_x + (new_lsb - c_xmin), 2)
+    cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
+    return cond_pts, new_adv_w
+
+
+def _transform_cjk_weight(
+    pts_w: np.ndarray,
+    aw: int,
+    new_adv: int,
+    skel_pts: np.ndarray,
+    skel_cond: np.ndarray,
+    r_vec: np.ndarray,
+    w_norm: float,
+    density: float,
+    oncurve_indices: list[int],
+    curve_quads: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None,
+    cls: GlyphClassification,
+    params: CondensationParams,
+) -> tuple[np.ndarray, int]:
+    alpha_x = (
+        params.cjk_alpha_base - params.cjk_alpha_density_slope * density
+    ) - (
+        params.cjk_alpha_weight_base
+        + params.cjk_alpha_weight_density_slope * density
+    ) * (w_norm**params.cjk_alpha_weight_exp)
+    new_adv_w = new_adv
+    dx_r = alpha_x * r_vec[:, 0]
+    if not cls.is_cell_or_edge_locked and cls.adv_w >= params.fullwidth_adv_threshold:
+        x_center_orig = cls.adv_w * 0.5
+        x_center_new = new_adv_w * 0.5
+        dx_skel = skel_pts[:, 0] - x_center_orig
+        s_w = params.skel_scale_fullwidth
+        target_span = float(new_adv_w) - params.cjk_min_sb_sum
+        for _ in range(3):
+            c_xmin, c_xmax, sk_min, sk_max = cubic_x_bounds_and_skel(
+                dx_skel,
+                dx_r,
+                x_center_new,
+                s_w,
+                oncurve_indices,
+                curve_quads,
+            )
+            cur_span = c_xmax - c_xmin
+            if cur_span <= target_span:
+                break
+            skel_diff = sk_max - sk_min
+            if skel_diff <= 1e-3:
+                break
+            s_w = max(0.50, s_w - (cur_span - target_span) / skel_diff)
+        c_xmin, c_xmax, _, _ = cubic_x_bounds_and_skel(
+            dx_skel,
+            dx_r,
+            x_center_new,
+            s_w,
+            oncurve_indices,
+            curve_quads,
+        )
+        cond_x = x_center_new + s_w * dx_skel + dx_r
+        min_single = params.cjk_min_sb_sum * 0.5
+        if c_xmin < min_single and (new_adv_w - c_xmax) < min_single:
+            cond_x = cond_x + (x_center_new - 0.5 * (c_xmin + c_xmax))
+        elif c_xmin < min_single:
+            cond_x = cond_x + (min_single - c_xmin)
+        elif (new_adv_w - c_xmax) < min_single:
+            cond_x = cond_x + ((new_adv_w - min_single) - c_xmax)
+    else:
+        cond_x = skel_cond[:, 0] + dx_r
+
+    if cls.touches_left or cls.touches_right:
+        lsb_w = float(np.min(pts_w[oncurve_indices, 0]))
+        rsb_w = float(aw - np.max(pts_w[oncurve_indices, 0]))
+        c_xmin = float(np.min(cond_x[oncurve_indices]))
+        c_xmax = float(np.max(cond_x[oncurve_indices]))
+        r_target = params.target_wdth_ratio
+        if cls.touches_left and cls.touches_right:
+            target_xmin = r_target * lsb_w
+            target_xmax = new_adv_w - r_target * rsb_w
+            if c_xmax > c_xmin:
+                cond_x = target_xmin + (cond_x - c_xmin) * (
+                    (target_xmax - target_xmin) / (c_xmax - c_xmin)
+                )
+            else:
+                cond_x = cond_x + (target_xmin - c_xmin)
+        elif cls.touches_left:
+            target_xmin = r_target * lsb_w
+            cond_x = cond_x + (target_xmin - c_xmin)
+        else:
+            target_xmax = new_adv_w - r_target * rsb_w
+            cond_x = cond_x + (target_xmax - c_xmax)
+
+    cond_pts = np.empty_like(pts_w)
+    cond_pts[:, 0] = np.round(cond_x, 2)
+    cond_pts[:, 1] = np.round(skel_cond[:, 1] + r_vec[:, 1], 2)
+    return cond_pts, new_adv_w
+
+
 def transform_condensed_glyph(
     ops_250: RecordingOps,
     pts_by_w: dict[float, np.ndarray],
@@ -516,152 +715,32 @@ def transform_condensed_glyph(
         w_norm = avar_t[w]
 
         if cls.is_zero_adv:
-            alpha_prop = style.alpha_prop_base - params.prop_weight_decay * w_norm
-            s_zero = (
-                params.target_wdth_ratio
-                if xmax_400 <= 0.0
-                else params.combining_mark_pos_scale
+            cond_pts, new_adv_w = _transform_zero_adv_weight(
+                pts_w, skel_pts, r_vec, w_norm, xmax_400, style
             )
-            cond_pts = np.empty_like(pts_w)
-            cond_pts[:, 0] = np.round(s_zero * skel_pts[:, 0] + alpha_prop * r_vec[:, 0], 2)
-            cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
-            new_adv_w = 0
         elif cls.is_proportional:
-            xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
-            xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
-            lsb_w = xmin_w
-            rsb_w = aw - xmax_w
-            ink_c = 0.5 * (xmin_w + xmax_w)
-            alpha_prop = style.alpha_prop_base - params.prop_weight_decay * w_norm
-            cond_x = (
-                ink_c
-                + params.skel_scale_proportional * (skel_pts[:, 0] - ink_c)
-                + alpha_prop * r_vec[:, 0]
+            cond_pts, new_adv_w = _transform_proportional_weight(
+                pts_w, aw, skel_pts, r_vec, w_norm, oncurve_indices, cls, style
             )
-            c_xmin = float(np.min(cond_x[oncurve_indices]))
-            c_xmax = float(np.max(cond_x[oncurve_indices]))
-            c_width = c_xmax - c_xmin
-            if cls.ch in TABULAR_DIGITS:
-                new_adv_w = int(round(aw * params.tabular_digit_adv_ratio))
-                target_xmin = 0.5 * (new_adv_w - c_width)
-            else:
-                scaled_lsb = int(round(params.prop_sb_scale * lsb_w))
-                scaled_rsb = int(round(params.prop_sb_scale * rsb_w))
-                new_lsb = (
-                    max(params.prop_min_sb, scaled_lsb)
-                    if lsb_w > params.prop_min_sb_threshold
-                    else scaled_lsb
-                )
-                new_rsb = (
-                    max(params.prop_min_sb, scaled_rsb)
-                    if rsb_w > params.prop_min_sb_threshold
-                    else scaled_rsb
-                )
-                target_xmin = float(new_lsb)
-                new_adv_w = new_lsb + int(round(c_width)) + new_rsb
-            cond_pts = np.empty_like(pts_w)
-            cond_pts[:, 0] = np.round(cond_x + (target_xmin - c_xmin), 2)
-            cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
         elif cls.yakumono_kind is not None:
-            xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
-            xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
-            lsb_w = xmin_w
-            rsb_w = aw - xmax_w
-            ink_c = 0.5 * (xmin_w + xmax_w)
-            cond_x = (
-                ink_c
-                + params.skel_scale_yakumono * (skel_pts[:, 0] - ink_c)
-                + params.stroke_scale_yakumono * r_vec[:, 0]
+            cond_pts, new_adv_w = _transform_yakumono_weight(
+                pts_w, aw, skel_pts, r_vec, oncurve_indices, cls, params
             )
-            c_xmin = float(np.min(cond_x[oncurve_indices]))
-            c_xmax = float(np.max(cond_x[oncurve_indices]))
-            c_width = c_xmax - c_xmin
-            if cls.yakumono_kind == "opening":
-                new_lsb = int(round(params.yakumono_open_lsb_scale * lsb_w))
-                new_rsb = int(round(params.yakumono_open_rsb_scale * rsb_w))
-            elif cls.yakumono_kind == "closing":
-                new_lsb = int(round(params.yakumono_close_lsb_scale * lsb_w))
-                new_rsb = int(round(params.yakumono_close_rsb_scale * rsb_w))
-            else:
-                new_lsb = int(round(params.yakumono_center_sb_scale * lsb_w))
-                new_rsb = int(round(params.yakumono_center_sb_scale * rsb_w))
-            new_adv_w = new_lsb + int(round(c_width)) + new_rsb
-            cond_pts = np.empty_like(pts_w)
-            cond_pts[:, 0] = np.round(cond_x + (new_lsb - c_xmin), 2)
-            cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
         else:
-            alpha_x = (
-                params.cjk_alpha_base - params.cjk_alpha_density_slope * density
-            ) - (
-                params.cjk_alpha_weight_base
-                + params.cjk_alpha_weight_density_slope * density
-            ) * (w_norm**params.cjk_alpha_weight_exp)
-            new_adv_w = new_adv
-            dx_r = alpha_x * r_vec[:, 0]
-            if not cls.is_cell_or_edge_locked and cls.adv_w >= params.fullwidth_adv_threshold:
-                x_center_orig = cls.adv_w * 0.5
-                x_center_new = new_adv_w * 0.5
-                dx_skel = skel_pts[:, 0] - x_center_orig
-                s_w = params.skel_scale_fullwidth
-                target_span = float(new_adv_w) - params.cjk_min_sb_sum
-                for _ in range(3):
-                    c_xmin, c_xmax, sk_min, sk_max = cubic_x_bounds_and_skel(
-                        dx_skel,
-                        dx_r,
-                        x_center_new,
-                        s_w,
-                        oncurve_indices,
-                        curve_quads,
-                    )
-                    cur_span = c_xmax - c_xmin
-                    if cur_span <= target_span:
-                        break
-                    skel_diff = sk_max - sk_min
-                    if skel_diff <= 1e-3:
-                        break
-                    s_w = max(0.50, s_w - (cur_span - target_span) / skel_diff)
-                c_xmin, c_xmax, _, _ = cubic_x_bounds_and_skel(
-                    dx_skel,
-                    dx_r,
-                    x_center_new,
-                    s_w,
-                    oncurve_indices,
-                    curve_quads,
-                )
-                cond_x = x_center_new + s_w * dx_skel + dx_r
-                min_single = params.cjk_min_sb_sum * 0.5
-                if c_xmin < min_single and (new_adv_w - c_xmax) < min_single:
-                    cond_x = cond_x + (x_center_new - 0.5 * (c_xmin + c_xmax))
-                elif c_xmin < min_single:
-                    cond_x = cond_x + (min_single - c_xmin)
-                elif (new_adv_w - c_xmax) < min_single:
-                    cond_x = cond_x + ((new_adv_w - min_single) - c_xmax)
-            else:
-                cond_x = skel_cond[:, 0] + dx_r
-            if cls.touches_left or cls.touches_right:
-                lsb_w = float(np.min(pts_w[oncurve_indices, 0]))
-                rsb_w = float(aw - np.max(pts_w[oncurve_indices, 0]))
-                c_xmin = float(np.min(cond_x[oncurve_indices]))
-                c_xmax = float(np.max(cond_x[oncurve_indices]))
-                r_target = params.target_wdth_ratio
-                if cls.touches_left and cls.touches_right:
-                    target_xmin = r_target * lsb_w
-                    target_xmax = new_adv_w - r_target * rsb_w
-                    if c_xmax > c_xmin:
-                        cond_x = target_xmin + (cond_x - c_xmin) * (
-                            (target_xmax - target_xmin) / (c_xmax - c_xmin)
-                        )
-                    else:
-                        cond_x = cond_x + (target_xmin - c_xmin)
-                elif cls.touches_left:
-                    target_xmin = r_target * lsb_w
-                    cond_x = cond_x + (target_xmin - c_xmin)
-                else:
-                    target_xmax = new_adv_w - r_target * rsb_w
-                    cond_x = cond_x + (target_xmax - c_xmax)
-            cond_pts = np.empty_like(pts_w)
-            cond_pts[:, 0] = np.round(cond_x, 2)
-            cond_pts[:, 1] = np.round(skel_cond[:, 1] + r_vec[:, 1], 2)
+            cond_pts, new_adv_w = _transform_cjk_weight(
+                pts_w,
+                aw,
+                new_adv,
+                skel_pts,
+                skel_cond,
+                r_vec,
+                w_norm,
+                density,
+                oncurve_indices,
+                curve_quads,
+                cls,
+                params,
+            )
 
         pts_70_lists.append(cond_pts.tolist())
         adv_70_by_w[w] = new_adv_w
@@ -1217,10 +1296,10 @@ def build_variable_font(
 
     processed = 0
     next_report = 2500
-    if n_workers == 1:
-        _init_vf_worker(source_path, style, normalized_master_locs, axis_tags)
-        chunk_iter = (_synthesize_glyph_chunk(c) for c in chunks)
-        for chunk_res in chunk_iter:
+
+    def _consume_synthesis_chunks(chunk_iterable) -> None:
+        nonlocal processed, next_report
+        for chunk_res in chunk_iterable:
             for gname, base_g, hmtx_g, gvar_list in chunk_res:
                 base_glyphs[gname] = base_g
                 for k, mval in hmtx_g.items():
@@ -1232,24 +1311,17 @@ def build_variable_font(
                     f"      Processed {processed}/{total_glyphs} glyphs ({time.time() - t0:.1f}s)..."
                 )
                 next_report += 2500
+
+    if n_workers == 1:
+        _init_vf_worker(source_path, style, normalized_master_locs, axis_tags)
+        _consume_synthesis_chunks(_synthesize_glyph_chunk(c) for c in chunks)
     else:
         with mp.Pool(
             processes=n_workers,
             initializer=_init_vf_worker,
             initargs=(source_path, style, normalized_master_locs, axis_tags),
         ) as pool:
-            for chunk_res in pool.imap(_synthesize_glyph_chunk, chunks):
-                for gname, base_g, hmtx_g, gvar_list in chunk_res:
-                    base_glyphs[gname] = base_g
-                    for k, mval in hmtx_g.items():
-                        hmtx_per_master[k][gname] = mval
-                    gvar_variations[gname] = gvar_list
-                processed += len(chunk_res)
-                if processed >= next_report and processed < total_glyphs:
-                    print(
-                        f"      Processed {processed}/{total_glyphs} glyphs ({time.time() - t0:.1f}s)..."
-                    )
-                    next_report += 2500
+            _consume_synthesis_chunks(pool.imap(_synthesize_glyph_chunk, chunks))
 
     if len(base_glyphs) != total_glyphs or len(gvar_variations) != total_glyphs:
         raise RuntimeError(
