@@ -27,7 +27,8 @@ from config import (
     parse_int_tokens,
     parse_region_tokens,
 )
-from build_vf import prepare_working_font, build_variable_font
+from build_vf import build_variable_font
+from vf_tables import prepare_working_font
 from export_static import export_instances
 from package_release import package_region
 from verify import verify_style

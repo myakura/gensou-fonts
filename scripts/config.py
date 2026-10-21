@@ -42,6 +42,7 @@ def ensure_source_date_epoch() -> int:
 
 type WidthInfo = tuple[str, str, int]
 type WeightInfo = tuple[str, str, int, bool]
+type MasterKey = tuple[float, float]
 
 
 def compute_sha256(path: Path) -> str:
