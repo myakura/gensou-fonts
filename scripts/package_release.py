@@ -24,6 +24,7 @@ import argparse
 import datetime
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -41,6 +42,18 @@ from config import (
     ensure_supported_region,
     parse_region_tokens,
 )
+
+_VERSION_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def validate_version_tag(version_tag: str) -> str:
+    tag = version_tag.strip()
+    if not tag or ".." in tag or not _VERSION_TAG_RE.match(tag):
+        raise ValueError(
+            f"Invalid version tag {version_tag!r}: must start with an alphanumeric character "
+            f"and contain only ASCII letters, digits, '.', '_', or '-' (no '..' or path separators)."
+        )
+    return tag
 
 
 def format_size_mb(size_bytes: int) -> str:
@@ -119,6 +132,7 @@ def package_style(
     static_manifest: list[dict[str, str | int]] | None = None,
     include_static: bool = True,
 ) -> list[dict[str, str | int]]:
+    version_tag = validate_version_tag(version_tag)
     doc_files = collect_doc_files(repo_root)
     ofl_inline = [("OFL.txt", render_style_ofl_text(repo_root, style))]
     assets: list[dict[str, str | int]] = []
@@ -235,6 +249,7 @@ def package_region(
     include_static: bool = True,
 ) -> dict[str, list[dict[str, str | int]]]:
     ensure_supported_region(region)
+    version_tag = validate_version_tag(version_tag)
     releases_base_dir.mkdir(parents=True, exist_ok=True)
     results: dict[str, list[dict[str, str | int]]] = {}
     for s_key in style_keys:
@@ -305,6 +320,7 @@ def main() -> None:
     repo_root = Path(__file__).resolve().parent.parent
     try:
         region_keys = parse_region_tokens(args.region)
+        version_tag = validate_version_tag(args.version)
     except ValueError as exc:
         parser.error(str(exc))
     style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]
@@ -317,7 +333,7 @@ def main() -> None:
             style_keys=style_keys,
             dist_dir=args.dist_dir,
             releases_base_dir=releases_base_dir,
-            version_tag=args.version,
+            version_tag=version_tag,
             repo_root=repo_root,
         )
         if not results:

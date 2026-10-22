@@ -27,7 +27,7 @@ from export_static import (
     get_weight_info,
     get_width_info,
 )
-from package_release import package_region
+from package_release import package_region, validate_version_tag
 
 
 def format_capped_glyph_items(items: list[object], limit: int = 10) -> str:
@@ -262,6 +262,16 @@ def verify_pipeline_contracts(
             except ValueError as exc:
                 if sub not in str(exc):
                     errors.append(f"[{family_ps}] Unexpected ValueError: {exc}")
+
+        if validate_version_tag(" v0.100-rc.1_test ") != "v0.100-rc.1_test":
+            errors.append(f"[{family_ps}] validate_version_tag valid contract failed")
+        for bad_ver in ("", "../evil", "v0.100/../../etc", "v0..100", ".hidden", "v1\\foo", "v1 bar"):
+            try:
+                validate_version_tag(bad_ver)
+                errors.append(f"[{family_ps}] validate_version_tag accepted {bad_ver!r}")
+            except ValueError as exc:
+                if "Invalid version tag" not in str(exc):
+                    errors.append(f"[{family_ps}] Unexpected ValueError for version tag: {exc}")
 
     if not errors:
         print("  [OK] Pipeline boundary contracts (axis bounds, static completeness, release staging) verified")
