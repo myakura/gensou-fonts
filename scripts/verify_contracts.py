@@ -28,6 +28,13 @@ from export_static import (
     get_width_info,
 )
 from package_release import package_region, validate_version_tag
+from preview import (
+    MAX_GLYPH_CANVAS_SIZE,
+    MAX_SPECIMEN_PRESETS,
+    parse_presets,
+    render_glyph_diff,
+    render_line_specimen,
+)
 
 
 def format_capped_glyph_items(items: list[object], limit: int = 10) -> str:
@@ -272,6 +279,35 @@ def verify_pipeline_contracts(
             except ValueError as exc:
                 if "Invalid version tag" not in str(exc):
                     errors.append(f"[{family_ps}] Unexpected ValueError for version tag: {exc}")
+
+        for bad_size in (16, MAX_GLYPH_CANVAS_SIZE + 1):
+            try:
+                render_glyph_diff(
+                    region.key, style.key, 0x5F23, 900.0, 100.0, bad_size,
+                    tmp_root / "out.png", repo_root / "sources", pkg_dist,
+                )
+                errors.append(f"[{family_ps}] render_glyph_diff accepted out-of-range size={bad_size}")
+            except ValueError as exc:
+                if "Canvas size" not in str(exc):
+                    errors.append(f"[{family_ps}] Unexpected ValueError for size={bad_size}: {exc}")
+
+        too_many_spec = ",".join(["100:400"] * (MAX_SPECIMEN_PRESETS + 1))
+        try:
+            parse_presets(too_many_spec)
+            errors.append(f"[{family_ps}] parse_presets accepted > {MAX_SPECIMEN_PRESETS} presets")
+        except ValueError as exc:
+            if "Too many presets" not in str(exc):
+                errors.append(f"[{family_ps}] Unexpected ValueError for too many presets: {exc}")
+
+        try:
+            render_line_specimen(
+                region.key, style.key, "あ" * 200, [(100.0, 400.0)], 1.0,
+                tmp_root / "line.png", pkg_dist,
+            )
+            errors.append(f"[{family_ps}] render_line_specimen accepted oversized canvas")
+        except ValueError as exc:
+            if "Specimen dimensions" not in str(exc):
+                errors.append(f"[{family_ps}] Unexpected ValueError for oversized specimen: {exc}")
 
     if not errors:
         print("  [OK] Pipeline boundary contracts (axis bounds, static completeness, release staging) verified")

@@ -179,6 +179,12 @@ def validate_axes(wdth: float, wght: float) -> None:
         raise ValueError(f"wght={wght} is outside supported range [{min_wght}, {max_wght}]")
 
 
+MAX_GLYPH_CANVAS_SIZE = 4096
+MAX_SPECIMEN_WIDTH_PX = 16384
+MAX_SPECIMEN_ROW_HEIGHT_PX = 4096
+MAX_SPECIMEN_PRESETS = 32
+
+
 def parse_presets(spec: str) -> list[tuple[float, float]]:
     """Parse comma-separated `wdth:wght` pairs such as `100:900,75:900,70:900,70:700`."""
     presets: list[tuple[float, float]] = []
@@ -194,6 +200,10 @@ def parse_presets(spec: str) -> list[tuple[float, float]]:
         presets.append((wdth, wght))
     if not presets:
         raise ValueError("At least one 'wdth:wght' preset is required")
+    if len(presets) > MAX_SPECIMEN_PRESETS:
+        raise ValueError(
+            f"Too many presets ({len(presets)}): maximum is {MAX_SPECIMEN_PRESETS}"
+        )
     return presets
 
 
@@ -209,8 +219,10 @@ def render_glyph_diff(
     dist_dir: Path,
 ) -> tuple[int, int]:
     validate_axes(wdth, wght)
-    if size < 32:
-        raise ValueError(f"Canvas size must be >= 32 px, got {size}")
+    if not (32 <= size <= MAX_GLYPH_CANVAS_SIZE):
+        raise ValueError(
+            f"Canvas size must be in [32, {MAX_GLYPH_CANVAS_SIZE}] px, got {size}"
+        )
 
     region = REGIONS[region_key]
     ensure_supported_region(region)
@@ -277,8 +289,22 @@ def render_line_specimen(
 ) -> None:
     if not text:
         raise ValueError("Specimen text must not be empty")
+    if not presets:
+        raise ValueError("At least one 'wdth:wght' preset is required")
+    if len(presets) > MAX_SPECIMEN_PRESETS:
+        raise ValueError(
+            f"Too many presets ({len(presets)}): maximum is {MAX_SPECIMEN_PRESETS}"
+        )
     if scale <= 0.0:
         raise ValueError(f"Scale must be > 0, got {scale}")
+
+    row_height = max(1, int(round(1100.0 * scale)))
+    width_px = max(16, int(round(len(text) * 1000.0 * scale)) + 10)
+    if row_height > MAX_SPECIMEN_ROW_HEIGHT_PX or width_px > MAX_SPECIMEN_WIDTH_PX:
+        raise ValueError(
+            f"Specimen dimensions ({width_px}x{row_height} px per row) exceed maximum "
+            f"({MAX_SPECIMEN_WIDTH_PX}x{MAX_SPECIMEN_ROW_HEIGHT_PX} px); reduce --scale or --text length."
+        )
 
     region = REGIONS[region_key]
     ensure_supported_region(region)
@@ -289,8 +315,6 @@ def render_line_specimen(
     if not vf_path.exists():
         raise FileNotFoundError(f"Missing built Variable Font: {vf_path}")
 
-    row_height = max(1, int(round(1100.0 * scale)))
-    width_px = max(16, int(round(len(text) * 1000.0 * scale)) + 10)
     rows: list[np.ndarray] = []
 
     with TTFont(vf_path) as o_font:
