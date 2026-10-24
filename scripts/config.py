@@ -127,7 +127,7 @@ class CondensationParams:
     """
     Geometric and optical condensation parameters for `wdth=70` master synthesis.
     Derived from empirical stem/counter measurements against Source Han VF and
-    condensed Japanese UI/display typefaces (see docs/limitations-and-deferred-features.md).
+    condensed Japanese UI/display typefaces.
     """
 
     target_wdth_ratio: float = 0.70
