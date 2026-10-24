@@ -1,31 +1,41 @@
 # GenSou Font (ゲンソウフォント)
 
-Two-axis (`wght` × `wdth`) variable and condensed static Japanese font families derived from Adobe Source Han Sans (源ノ角ゴシック) and Source Han Serif (源ノ明朝).
+Two-axis (`wght` x `wdth`) variable and condensed static Japanese font families derived from Adobe Source Han Sans (源ノ角ゴシック) and Source Han Serif (源ノ明朝).
 
-- [日本語 README](./README.ja.md)
+* [日本語 README](./README.ja.md)
 
-## Font Families
 
-- **GenSou Sans JP (`ゲンソウゴシック JP`)**: Based on `SourceHanSansJP-VF.otf` (`2.005R`, v2.005)
-- **GenSou Serif JP (`ゲンソウ明朝 JP`)**: Based on `SourceHanSerifJP-VF.otf` (`2.003R`, v2.003)
+## Font families
 
-## Packages and Downloads
+* `GenSou Sans JP` (`ゲンソウゴシック JP`) is built from `SourceHanSansJP-VF.otf` (`2.005R`, v2.005).
+* `GenSou Serif JP` (`ゲンソウ明朝 JP`) is built from `SourceHanSerifJP-VF.otf` (`2.003R`, v2.003).
 
-Each release on [Releases](../../releases) provides the following archives per typeface (Sans / Serif):
 
-- **`*-Variable-*.zip` (Variable Font)**
-  - Contains a single `.ttf` file (`GenSouSansJP-VF.ttf` / `GenSouSerifJP-VF.ttf`)
-  - Intended for environments that support variable font axes
-    - `wght` (Weight): `250–900` (ExtraLight to Black)
-    - `wdth` (Width): `70–100` (ExtraCondensed to Normal)
-- **`*-Static-*.zip` (Static Fonts)**
-  - Contains 20 pre-instantiated `.ttf` files (5 widths × 4 weights)
-  - Intended for applications that do not support variable fonts
-    - Widths (5): `ExtraCondensed` (`70`), `Condensed` (`75`), `SemiCondensed` (`80`), `Narrow` (`88`), `SemiNarrow` (`94`)
-    - Weights (4): `Regular` (`400`), `Medium` (`500`), `Bold` (`700`), `Black` (`900`)
+## Packages and downloads
+
+Each release on [Releases](../../releases) provides two archives per typeface (Sans and Serif):
+
+* `*-Variable-*.zip` contains a single variable `.ttf` file (`GenSouSansJP-VF.ttf` or `GenSouSerifJP-VF.ttf`) for environments that support OpenType variation axes.
+  * The `wght` (Weight) axis ranges from `250` (ExtraLight) to `900` (Black).
+  * The `wdth` (Width) axis ranges from `70` (ExtraCondensed) to `100` (Normal).
+* `*-Static-*.zip` contains 16 pre-instantiated `.ttf` files (4 widths by 4 weights) for applications that do not support variable fonts.
+  * The 4 widths are `ExtraCondensed` (`70`), `Condensed` (`75`), `MediumCondensed` (`80`), and `SemiCondensed` (`88`).
+  * The 4 weights are `Regular` (`400`), `Medium` (`500`), `Bold` (`700`), and `Black` (`900`).
+
+
+## Condensed spacing
+
+* At `wdth=70`, horizontal skeleton scaling preserves a target minimum total sidebearing (`lsb + rsb`) of `20 UPM` on CJK ideographs so dense characters do not collide at `Black` (`900`). After TrueType quadratic spline conversion and integer rounding, the verified floor is `18.5 UPM` (`19.6 UPM` in Sans and `18.8 UPM` in Serif at `wdth=70, wght=900`).
+* Because the build omits `GPOS` (`palt` and `halt`), full-width brackets (`「」（）`), punctuation (`、。`), and middle dots (`・`) trim their outer whitespace directly in `hmtx` and `HVAR` as `wdth` decreases. Their advance widths narrow to `450-675 UPM` at `wdth=70` instead of keeping a uniform `700 UPM` cell.
+
+
+## Documentation
+
+* [Upstream source fonts](./sources/README.md) lists the pinned Source Han Variable OTF download URLs and SHA-256 checksums.
+* [Differences from Source Han in v0.100](./docs/limitations.md) documents the omitted OpenType tables and conversion tolerances.
+
 
 ## License
 
-- **Fonts**: Licensed under the [SIL Open Font License 1.1](./OFL.txt)
-- **Build scripts and tooling**: Licensed under the [MIT License](./LICENSE)
-
+* The fonts are licensed under the [SIL Open Font License 1.1](./OFL.txt).
+* The build scripts and tooling are licensed under the [MIT License](./LICENSE).

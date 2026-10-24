@@ -1,31 +1,41 @@
 # ゲンソウフォント（GenSou Font）
 
-Adobe「源ノ角ゴシック（Source Han Sans）」および「源ノ明朝（Source Han Serif）」をベースにした、2軸（`wght` × `wdth`）のバリアブルフォントと長体スタティックフォントの日本語フォントファミリー。
+Adobe「源ノ角ゴシック（Source Han Sans）」および「源ノ明朝（Source Han Serif）」から派生した、2軸（`wght` x `wdth`）のバリアブルフォントと長体スタティックフォントの日本語フォントファミリーです。
 
-- [README](./README.md)
+* [English README](./README.md)
+
 
 ## 書体構成
 
-- **ゲンソウゴシック JP (`GenSou Sans JP`)**: `SourceHanSansJP-VF.otf`（`2.005R`, v2.005）ベース
-- **ゲンソウ明朝 JP (`GenSou Serif JP`)**: `SourceHanSerifJP-VF.otf`（`2.003R`, v2.003）ベース
+* `ゲンソウゴシック JP`（`GenSou Sans JP`）は`SourceHanSansJP-VF.otf`（`2.005R`, v2.005）をベースにしています。
+* `ゲンソウ明朝 JP`（`GenSou Serif JP`）は`SourceHanSerifJP-VF.otf`（`2.003R`, v2.003）をベースにしています。
+
 
 ## パッケージとダウンロード
 
-[Releases](../../releases) では書体（Sans / Serif）ごとに次のアーカイブを提供しています。
+[Releases](../../releases)では書体（Sans・Serif）ごとに2種類のZIPアーカイブを提供しています。
 
-- **`*-Variable-*.zip`（バリアブルフォント）**
-  - 単一の `.ttf` ファイル（`GenSouSansJP-VF.ttf` / `GenSouSerifJP-VF.ttf`）を収録
-  - バリアブルフォントの軸設定に対応した環境向け
-    - `wght`（太さ）: `250–900`（ExtraLight〜Black）
-    - `wdth`（字幅）: `70–100`（ExtraCondensed〜標準）
-- **`*-Static-*.zip`（スタティックフォント）**
-  - 字幅と太さを固定した 20 個の `.ttf` ファイル（5字幅 × 4ウエイト）を収録
-  - バリアブルフォントに対応していないアプリケーション向け
-    - 字幅（5段階）: `ExtraCondensed` (`70`), `Condensed` (`75`), `SemiCondensed` (`80`), `Narrow` (`88`), `SemiNarrow` (`94`)
-    - ウエイト（4段階）: `Regular` (`400`), `Medium` (`500`), `Bold` (`700`), `Black` (`900`)
+* `*-Variable-*.zip`は、バリアブルフォントの軸設定に対応した環境向けに単一の`.ttf`ファイル（`GenSouSansJP-VF.ttf`または`GenSouSerifJP-VF.ttf`）を収録しています。
+  * `wght`（太さ）軸の範囲は`250`（ExtraLight）から`900`（Black）です。
+  * `wdth`（字幅）軸の範囲は`70`（ExtraCondensed）から`100`（標準）です。
+* `*-Static-*.zip`は、バリアブルフォントに対応していないアプリケーション向けに16個の`.ttf`ファイル（4字幅x4ウエイト）を収録しています。
+  * 字幅は`ExtraCondensed`（`70`）、`Condensed`（`75`）、`MediumCondensed`（`80`）、`SemiCondensed`（`88`）の4段階です。
+  * ウエイトは`Regular`（`400`）、`Medium`（`500`）、`Bold`（`700`）、`Black`（`900`）の4段階です。
+
+
+## 長体時の字送り・余白
+
+* 長体時（`wdth=70`）でも`Black`（`900`）で隣接する漢字が接触しないよう、漢字の左右余白の合計（`lsb + rsb`）が目標`20 UPM`残る範囲に骨格倍率を抑えています。2次ベジェ曲線への変換と整数丸め後の検証下限は`18.5 UPM`です（`wdth=70, wght=900`での実測最小値はSansが`19.6 UPM`、Serifが`18.8 UPM`）。
+* `GPOS`（`palt`・`halt`）を省いているため、括弧類（`「」（）`）・句読点（`、。`）・中黒（`・`）は`wdth`縮小時に外側の余白を多く削り、`hmtx`と`HVAR`の字送り幅自体を`wdth=70`で`450-675 UPM`に詰めています。
+
+
+## ドキュメント
+
+* [上流ソースフォント仕様](./sources/README.ja.md)には、取得元のSource Han Variable OTFのURLとSHA-256チェックサムを記載しています。
+* [Source Hanとの機能差分（v0.100）](./docs/limitations.ja.md)には、省いたOpenTypeテーブルと変換時の許容誤差を記載しています。
+
 
 ## ライセンス
 
-- **フォント**: [SIL Open Font License 1.1](./OFL.txt)
-- **ビルドスクリプト・ツール群**: [MIT License](./LICENSE)
-
+* フォント本体は[SIL Open Font License 1.1](./OFL.txt)の下で提供しています。
+* ビルドスクリプトとツール群は[MIT License](./LICENSE)の下で提供しています。
