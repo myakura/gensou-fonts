@@ -1,0 +1,6 @@
+# OpenType tables, static instantiation, and naming
+
+* The variable font designspace is centered at `Regular` (`wght=400`), whereas upstream sources interpolate linearly from `ExtraLight` (`250`) to `Black` (`900`). Remap upstream `avar` weight segments around `400` so intermediate weights match upstream stem progression, and retain explicit `-1.0`, `0.0`, and `1.0` coordinate mappings on every axis.
+* In `STAT`, configure `Regular` (`wght=400`) as a Format 3 elidable axis value linked to `Bold` (`linkedValue=700`), and keep `Bold` (`wght=700`) as a standard Format 1 record without a reverse link.
+* Validate requested width and weight coordinates against the variable font's `fvar` axis bounds before removing prior outputs or instantiating static fonts, so out-of-range coordinates are never silently clamped while retaining the requested value in naming metadata.
+* Verify across the full Cartesian product of supported widths and weights (not only default release presets) that Windows GDI legacy family names (`nameID=1`) stay within 31 characters, produce zero collisions after 31-character truncation, and use a consistent width abbreviation across all non-RIBBI weights of a given width.
