@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Geometric outline synthesis and condensation transformations for GenSou Font.
+Geometric outline synthesis and condensation transformations for GenSou Fonts.
 
 Provides:
 - Pen recording extraction and multi-master Cu2Qu drawing (`extract_recording`, `draw_masters_to_multi_pen`)

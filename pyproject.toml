@@ -1,5 +1,5 @@
 [project]
-name = "gensou-font"
+name = "gensou-fonts"
 version = "0.1.0"
 description = "Build scripts for GenSou Sans and GenSou Serif 2-axis (wght x wdth) Variable and Static Japanese fonts"
 readme = "README.md"

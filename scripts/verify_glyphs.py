@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Multiprocessing glyph outline and metric verification workers for GenSou Font.
+Multiprocessing glyph outline and metric verification workers for GenSou Fonts.
 """
 
 from dataclasses import dataclass

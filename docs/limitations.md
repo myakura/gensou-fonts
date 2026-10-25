@@ -71,7 +71,7 @@ The build removes all vertical metric tables (`vhea`, `vmtx`, `VORG`, and `VVAR`
 ### Ideographic Variation Sequences in `cmap` Format 14
 
 * The upstream `cmap` Format 14 (Unicode Variation Sequences) subtable defines 14,795 mappings across 17 variation selectors (`U+E0100..U+E0110`), including 1,473 non-default glyph variants and 1,220 unmapped glyphs referenced only from Format 14.
-* GenSou Font retains only `cmap` Format 4 (BMP) and Format 12 (UCS-4), so characters followed by a variation selector render with their base glyph.
+* GenSou Fonts retain only `cmap` Format 4 (BMP) and Format 12 (UCS-4), so characters followed by a variation selector render with their base glyph.
 * Upstream `SourceHanSansJP-VF.otf` (`v2.005`) omits the Jōyō and JIS Level 1 kanji `唾` (`U+553E`) from `cmap` Format 4 and Format 12 and maps it only in Format 14 (`U+553E U+E0100` to `glyph03714`). `patch_unmapped_uvs_base_chars()` in [`scripts/vf_tables.py`](../scripts/vf_tables.py) copies `U+553E` into Format 4 and Format 12 before deleting Format 14.
 
 
@@ -83,5 +83,5 @@ The build removes all vertical metric tables (`vhea`, `vmtx`, `VORG`, and `VVAR`
 
 ### `CFF2` to TrueType `glyf` conversion and hinting
 
-* Upstream Source Han VF stores cubic Bezier outlines in `CFF2` with fixed-point interpolation deltas. GenSou Font converts outlines to quadratic TrueType `glyf` and `gvar` splines using `Cu2QuMultiPen(max_err=1.0)` and rounds control points to integer `1 UPM` coordinates. Even at `wdth=100, wght=400`, converted curve points and interpolated positions can differ from upstream `CFF2` by up to $\pm 1\text{ UPM}$ (`1/1000 em`).
+* Upstream Source Han VF stores cubic Bezier outlines in `CFF2` with fixed-point interpolation deltas. GenSou Fonts convert outlines to quadratic TrueType `glyf` and `gvar` splines using `Cu2QuMultiPen(max_err=1.0)` and round control points to integer `1 UPM` coordinates. Even at `wdth=100, wght=400`, converted curve points and interpolated positions can differ from upstream `CFF2` by up to $\pm 1\text{ UPM}$ (`1/1000 em`).
 * Converting from `CFF2` to `glyf` drops PostScript stem hints (`BlueValues`, `StemSnapH`, and `StemSnapV`), and the build does not add TrueType bytecode instructions. Instead, `assemble_master_ttfonts()` writes a `gasp` table (`{0xFFFF: 0x000F}`) that enables symmetric grid-fitting and symmetric grayscale antialiasing in DirectWrite, GDI, and FreeType, and `_synthesize_glyph_chunk()` sets `OVERLAP_SIMPLE` (`0x40`) on every non-empty glyph to prevent fill dropouts on overlapping strokes.

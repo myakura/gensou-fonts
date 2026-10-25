@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Verification and regression test suite for GenSou Font Variable and Static builds.
+Verification and regression test suite for GenSou Fonts Variable and Static builds.
 
 Checks performed:
 1. Codepoint & glyph coverage parity against upstream Source Han OTF (`cmap` + glyph order)
@@ -509,7 +509,7 @@ def verify_style(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Verify GenSou Font Variable and Static builds against upstream Source Han OTFs.",
+        description="Verify GenSou Fonts Variable and Static builds against upstream Source Han OTFs.",
         suggest_on_error=True,
     )
     parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")

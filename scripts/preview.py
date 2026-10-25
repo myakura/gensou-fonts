@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Visual preview and upstream diff PNG generator for GenSou Font.
+Visual preview and upstream diff PNG generator for GenSou Fonts.
 
 Provides two subcommands using only `fontTools`, `numpy`, and standard library `zlib`:
 1. `glyph`: Render a 3-panel comparison PNG (left: upstream Source Han VF at `wght`,
@@ -356,7 +356,7 @@ def _add_common_args(sub: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Render glyph comparison or multi-row line specimen PNGs for GenSou Font.",
+        description="Render glyph comparison or multi-row line specimen PNGs for GenSou Fonts.",
         suggest_on_error=True,
     )
     subparsers = parser.add_subparsers(dest="command", required=True)

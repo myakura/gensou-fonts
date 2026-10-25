@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Configuration and multi-region / multi-style metadata for GenSou Font.
+Configuration and multi-region / multi-style metadata for GenSou Fonts.
 Supports JP, SC, TC, HK, and KR subsets of Adobe Source Han Sans & Source Han Serif.
 """
 
@@ -224,7 +224,7 @@ class StyleConfig:
         family_en, _, family_local = self.family_names(region)
         return (
             f"© {self.copyright_years} Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. "
-            f"© 2026 矢倉 眞隆 (Masataka Yakura) (ゲンソウフォント / GenSou Font: {family_local} / {family_en}), "
+            f"© 2026 矢倉 眞隆 (Masataka Yakura) (ゲンソウフォント / GenSou Fonts: {family_local} / {family_en}), "
             f"licensed under the SIL Open Font License 1.1."
         )
 

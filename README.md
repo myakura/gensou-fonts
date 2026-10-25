@@ -1,4 +1,4 @@
-# GenSou Font (ゲンソウフォント)
+# GenSou Fonts (ゲンソウフォント)
 
 Two-axis (`wght` x `wdth`) variable and condensed static Japanese font families derived from Adobe Source Han Sans (源ノ角ゴシック) and Source Han Serif (源ノ明朝).
 

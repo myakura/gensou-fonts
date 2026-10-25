@@ -308,7 +308,7 @@ def package_region(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Package GenSou Font builds into per-style release bundles with SHA256SUMS.txt and RELEASE_NOTES.md.",
+        description="Package GenSou Fonts builds into per-style release bundles with SHA256SUMS.txt and RELEASE_NOTES.md.",
         suggest_on_error=True,
     )
     parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")

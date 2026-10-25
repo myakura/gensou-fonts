@@ -36,7 +36,7 @@ from verify import verify_style
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Build Variable and Static font families for GenSou Font.",
+        description="Build Variable and Static font families for GenSou Fonts.",
         suggest_on_error=True,
     )
     parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")

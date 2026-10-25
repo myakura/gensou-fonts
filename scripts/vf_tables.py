@@ -113,7 +113,7 @@ def validate_upstream_vf_structure(font: TTFont) -> None:
 def configure_avar_table(vf: TTFont, wght_segments: dict[float, float]) -> None:
     """
     Remap the upstream Source Han `avar` weight curve (defined over [250 -> 0.0, 900 -> 1.0])
-    into GenSou Font's 400-centered designspace ([250 -> -1.0, 400 -> 0.0, 900 -> +1.0])
+    into GenSou Fonts' 400-centered designspace ([250 -> -1.0, 400 -> 0.0, 900 -> +1.0])
     so intermediate weights (300, 350, 500, 600, 700) match upstream stem weights identically.
     """
     if not wght_segments:

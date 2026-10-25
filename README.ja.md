@@ -1,4 +1,4 @@
-# ゲンソウフォント（GenSou Font）
+# ゲンソウフォント（GenSou Fonts）
 
 Adobe「源ノ角ゴシック（Source Han Sans）」および「源ノ明朝（Source Han Serif）」から派生した、2軸（`wght` x `wdth`）のバリアブルフォントと長体スタティックフォントの日本語フォントファミリーです。
 

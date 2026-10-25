@@ -1,6 +1,6 @@
 # AGENTS.md
 
-GenSou Font (`gensou-font`) is a Python build and verification pipeline that synthesizes two-axis (`wght` 250-900 x `wdth` 70-100) TrueType Variable Fonts and condensed static instances from Adobe Source Han Sans and Source Han Serif Variable OTF subsets.
+GenSou Fonts (`gensou-fonts`) is a Python build and verification pipeline that synthesizes two-axis (`wght` 250-900 x `wdth` 70-100) TrueType Variable Fonts and condensed static instances from Adobe Source Han Sans and Source Han Serif Variable OTF subsets.
 
 
 ## Commands
