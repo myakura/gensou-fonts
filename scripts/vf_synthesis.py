@@ -51,9 +51,21 @@ class GlyphClassification:
     is_zero_adv: bool
     is_proportional: bool
     yakumono_kind: str | None
+    is_kana: bool
     touches_left: bool
     touches_right: bool
     is_cell_or_edge_locked: bool
+
+
+def is_fullwidth_kana(cp: int) -> bool:
+    """Return True for full-width Hiragana and Katakana characters (excluding U+30FB middle dot and U+30FC prolonged sound mark)."""
+    return (
+        (0x3041 <= cp <= 0x3096)
+        or (0x309D <= cp <= 0x309E)
+        or (0x30A1 <= cp <= 0x30FA)
+        or (0x30FD <= cp <= 0x30FE)
+        or (0x31F0 <= cp <= 0x31FF)
+    )
 
 
 def extract_recording(glyph) -> RecordingOps:
@@ -241,6 +253,14 @@ def classify_glyph(
             or cp in CELL_TILING_CODEPOINTS
         )
         is_cell_or_edge_locked = is_cell_tiling or is_kumimoji or touches_left or touches_right
+    is_kana = (
+        not is_proportional
+        and not is_halfwidth_cjk
+        and not is_zero_adv
+        and yakumono_kind is None
+        and not is_cell_or_edge_locked
+        and is_fullwidth_kana(cp)
+    )
     return GlyphClassification(
         ch=ch_glyph,
         cp=cp,
@@ -249,6 +269,7 @@ def classify_glyph(
         is_zero_adv=is_zero_adv,
         is_proportional=is_proportional,
         yakumono_kind=yakumono_kind,
+        is_kana=is_kana,
         touches_left=touches_left,
         touches_right=touches_right,
         is_cell_or_edge_locked=is_cell_or_edge_locked,
@@ -420,10 +441,8 @@ def transform_condensed_glyph(
                 new_adv_w = int(round(aw * params.tabular_digit_adv_ratio))
                 target_xmin = 0.5 * (new_adv_w - c_width)
             else:
-                scaled_lsb = int(round(params.prop_sb_scale * lsb_w))
-                scaled_rsb = int(round(params.prop_sb_scale * rsb_w))
-                new_lsb = max(params.prop_min_sb, scaled_lsb) if lsb_w > params.prop_min_sb_threshold else scaled_lsb
-                new_rsb = max(params.prop_min_sb, scaled_rsb) if rsb_w > params.prop_min_sb_threshold else scaled_rsb
+                new_lsb = int(round(params.prop_sb_scale * lsb_w))
+                new_rsb = int(round(params.prop_sb_scale * rsb_w))
                 target_xmin = float(new_lsb)
                 new_adv_w = new_lsb + int(round(c_width)) + new_rsb
             cond_pts[:, 0] = np.round(cond_x + (target_xmin - c_xmin), 2)
@@ -463,7 +482,8 @@ def transform_condensed_glyph(
                 x_center_orig, x_center_new = cls.adv_w * 0.5, new_adv_w * 0.5
                 dx_skel = skel_pts[:, 0] - x_center_orig
                 s_w = params.skel_scale_fullwidth
-                target_span = float(new_adv_w) - params.cjk_min_sb_sum
+                min_sb_sum = 2.0 * params.kana_min_sb if cls.is_kana else params.cjk_min_sb_sum
+                target_span = float(new_adv_w) - min_sb_sum
                 for _ in range(3):
                     c_xmin, c_xmax, sk_min, sk_max = cubic_x_bounds_and_skel(
                         dx_skel, dx_r, x_center_new, s_w, oncurve_indices, curve_quads
@@ -476,13 +496,32 @@ def transform_condensed_glyph(
                     dx_skel, dx_r, x_center_new, s_w, oncurve_indices, curve_quads
                 )
                 cond_x = x_center_new + s_w * dx_skel + dx_r
-                min_single = params.cjk_min_sb_sum * 0.5
-                if c_xmin < min_single and (new_adv_w - c_xmax) < min_single:
-                    cond_x = cond_x + (x_center_new - 0.5 * (c_xmin + c_xmax))
-                elif c_xmin < min_single:
-                    cond_x = cond_x + (min_single - c_xmin)
-                elif (new_adv_w - c_xmax) < min_single:
-                    cond_x = cond_x + ((new_adv_w - min_single) - c_xmax)
+                if cls.is_kana:
+                    orig_xmin, orig_xmax, _, _ = cubic_x_bounds_and_skel(
+                        dx_skel, r_vec[:, 0], x_center_orig, 1.0, oncurve_indices, curve_quads
+                    )
+                    lsb_w, rsb_w = orig_xmin, aw - orig_xmax
+                    c_width = c_xmax - c_xmin
+                    cell_lsb = max(params.kana_min_sb, int(round(c_xmin)))
+                    cell_rsb = max(params.kana_min_sb, int(round(new_adv - c_xmax)))
+                    new_lsb = max(
+                        params.kana_min_sb,
+                        min(cell_lsb, int(round(params.kana_sb_scale * lsb_w))),
+                    )
+                    new_rsb = max(
+                        params.kana_min_sb,
+                        min(cell_rsb, int(round(params.kana_sb_scale * rsb_w))),
+                    )
+                    new_adv_w = min(new_adv, new_lsb + int(round(c_width)) + new_rsb)
+                    cond_x = cond_x + (new_lsb - c_xmin)
+                else:
+                    min_single = min_sb_sum * 0.5
+                    if c_xmin < min_single and (new_adv_w - c_xmax) < min_single:
+                        cond_x = cond_x + (x_center_new - 0.5 * (c_xmin + c_xmax))
+                    elif c_xmin < min_single:
+                        cond_x = cond_x + (min_single - c_xmin)
+                    elif (new_adv_w - c_xmax) < min_single:
+                        cond_x = cond_x + ((new_adv_w - min_single) - c_xmax)
             else:
                 cond_x = skel_cond[:, 0] + dx_r
 

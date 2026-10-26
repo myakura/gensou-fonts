@@ -44,8 +44,10 @@ from verify_contracts import (
 from verify_glyphs import (
     GlyphPoolResult,
     glyph_area,
+    glyph_bounds,
     run_glyph_verification_pool,
 )
+from vf_synthesis import is_fullwidth_kana
 from vf_tables import patch_unmapped_uvs_base_chars
 
 
@@ -381,6 +383,84 @@ def _check_kanji_sidebearings(
     return True
 
 
+def _check_condensed_kana_and_latin_spacing(
+    style: StyleConfig,
+    family_ps: str,
+    o_font: TTFont,
+    o_gs_def,
+    o_cmap: dict[int, str],
+    errors: list[str],
+    bail: bool,
+) -> bool:
+    params = style.condensation
+    gs70_400 = o_font.getGlyphSet(location={"wght": 400.0, "wdth": 70.0}, normalized=False)
+    gs70_900 = o_font.getGlyphSet(location={"wght": 900.0, "wdth": 70.0}, normalized=False)
+    kana_sb_floor = 2.0 * params.kana_min_sb - 1.5
+    kana_advs: list[float] = []
+    kana_min_sb = float("inf")
+    bad_kana: list[str] = []
+
+    for cp, g in sorted(o_cmap.items()):
+        if not is_fullwidth_kana(cp) or o_gs_def[g].width != 1000:
+            continue
+        w400 = float(gs70_400[g].width)
+        w900 = float(gs70_900[g].width)
+        kana_advs.append(w400)
+        if w400 > 700.5 or w900 > 700.5:
+            bad_kana.append(f"{g} (U+{cp:04X}: adv={w400:.0f}/{w900:.0f})")
+        for wght, gs in ((400, gs70_400), (900, gs70_900)):
+            b = glyph_bounds(gs, g)
+            if b:
+                sb_sum = b[0] + gs[g].width - b[2]
+                if sb_sum < kana_min_sb:
+                    kana_min_sb = sb_sum
+                if sb_sum < kana_sb_floor:
+                    bad_kana.append(f"{g} (U+{cp:04X} w{wght}: sb={sb_sum:.1f})")
+
+    if bad_kana or not kana_advs or min(kana_advs) >= 600.0:
+        errors.append(
+            f"[{family_ps}] wdth=70 kana spacing check failed (adv={min(kana_advs, default=0):.0f}-{max(kana_advs, default=0):.0f}, "
+            f"min_sb={kana_min_sb:.1f}): {format_capped_glyph_items(bad_kana)}"
+        )
+        if bail:
+            return False
+
+    bad_latin: list[str] = []
+    for cp in (*range(0x41, 0x5B), *range(0x61, 0x7B)):
+        g = o_cmap.get(cp)
+        if not g:
+            continue
+        b100 = glyph_bounds(o_gs_def, g)
+        b70 = glyph_bounds(gs70_400, g)
+        if b100 and b70:
+            l100, r100 = b100[0], o_gs_def[g].width - b100[2]
+            l70, r70 = b70[0], gs70_400[g].width - b70[2]
+            if (l100 > 5.0 and l70 > round(params.prop_sb_scale * l100) + 1.5) or (
+                r100 > 5.0 and r70 > round(params.prop_sb_scale * r100) + 1.5
+            ):
+                bad_latin.append(f"{chr(cp)} (L:{l100:.0f}->{l70:.0f}, R:{r100:.0f}->{r70:.0f})")
+
+    space_g = o_cmap.get(0x20)
+    if space_g:
+        exp_sp = round(params.empty_prop_adv_ratio * o_gs_def[space_g].width)
+        got_sp = gs70_400[space_g].width
+        if abs(got_sp - exp_sp) > 1.0:
+            bad_latin.append(f"U+0020 (adv={got_sp:.0f}, expected={exp_sp})")
+
+    if bad_latin:
+        errors.append(
+            f"[{family_ps}] wdth=70 proportional Latin spacing check failed: {format_capped_glyph_items(bad_latin)}"
+        )
+        if bail:
+            return False
+
+    print(
+        f"  [OK] Condensed kana ({len(kana_advs)} glyphs, adv={min(kana_advs):.0f}-{max(kana_advs):.0f} UPM, "
+        f"min lsb+rsb={kana_min_sb:.1f} UPM) & Latin proportional spacing verified"
+    )
+    return True
+
+
 def verify_style(
     region: RegionConfig,
     style: StyleConfig,
@@ -500,6 +580,11 @@ def verify_style(
 
     if not _check_kanji_sidebearings(
         style, family_ps, kanji_glyphs, pool_res.all_kanji_sums, errors, bail
+    ):
+        return errors
+
+    if not _check_condensed_kana_and_latin_spacing(
+        style, family_ps, o_font, o_gs_def, o_cmap, errors, bail
     ):
         return errors
 
