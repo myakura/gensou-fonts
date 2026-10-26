@@ -28,7 +28,7 @@ font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
   * `mark`（マーク位置合わせ）は、結合ダイアクリティカルマーク（声調記号や結合用の濁点・半濁点`U+3099`・`U+309A`など計6グリフ）を基底文字のアンカー位置に配置する。
 * 縦書き用には`vert`、`vpal`、`vhal`、`vkrn`の4種のフィーチャーがあり、縦書き時のマーク位置調整、プロポーショナル詰め、半角詰め、縦書きカーニングを行う。
 
-[`scripts/vf_synthesis.py`](../scripts/vf_synthesis.py)の`classify_yakumono()`と`transform_condensed_glyph()`では、`wdth=70`に向けて全角の括弧・句読点の前アキ・後ろアキを`35%`まで縮める処理をグリフの輪郭座標と`hmtx`・`HVAR`に直接書き込んでいる。上流の`wdth=100`前提の`GPOS`補正量（`halt`や`palt`の`-500 UPM`など）をそのまま残すと、`hmtx`側で詰まった字送り幅からさらに減算されて文字同士が重なる。`GPOS`を残すには、`GDEF.VarStore`に`wdth`軸の領域（Region）を追加し、`wdth=70`に向けて`palt`・`halt`・`kern`の調整量を減衰させる2軸Variable `GPOS`の再構築が要る。
+[`scripts/vf_synthesis.py`](../scripts/vf_synthesis.py)の`classify_yakumono()`、`is_fullwidth_kana()`、`transform_condensed_glyph()`では、`wdth=70`に向けて全角の括弧・句読点の前アキ・後ろアキを`28%`まで縮め、全角仮名の余剰サイドベアリングを`35%`（片側下限`10 UPM`）まで削る処理をグリフの輪郭座標と`hmtx`・`HVAR`に直接書き込んでいる。上流の`wdth=100`前提の`GPOS`補正量（`halt`や`palt`の`-500 UPM`など）をそのまま残すと、`hmtx`側で詰まった字送り幅からさらに減算されて文字同士が重なる。`GPOS`を残すには、`GDEF.VarStore`に`wdth`軸の領域（Region）を追加し、`wdth=70`に向けて`palt`・`halt`・`kern`の調整量を減衰させる2軸Variable `GPOS`の再構築が要る。
 
 `GPOS`や`GSUB`を使わず`hmtx`と`HVAR`だけで字送り幅が完結するため、Webフォント向けに`unicode-range`でファイルを分割してもスライス境界をまたぐカーニング切れが起きない。
 
