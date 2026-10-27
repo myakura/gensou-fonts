@@ -7,10 +7,10 @@
 
 ## Source Hanからどのテーブルと機能を省いたか
 
-[`scripts/vf_tables.py`](../scripts/vf_tables.py)の`prepare_working_font()`では、上流のOTFから8個のレイアウト・縦書き関連テーブルを削除し、`cmap`（Format 4・Format 12）にマップされたグリフのみを抽出している。
+[`scripts/vf_tables.py`](../scripts/vf_tables.py)の`prepare_working_font()`では、上流のOTFから6個のレイアウト・縦書き関連テーブルを削除し、横書きの`GPOS`・`GDEF`と`cmap`（Format 4・Format 12）にマップされたグリフを残している。
 
 ```python
-for tbl in ("BASE", "GPOS", "GSUB", "GDEF", "VORG", "vhea", "vmtx", "VVAR"):
+for tbl in ("BASE", "GSUB", "VORG", "vhea", "vmtx", "VVAR"):
 	if tbl in font:
 		del font[tbl]
 font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
@@ -19,18 +19,16 @@ font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
 
 ### `GPOS`と`GDEF`（文字詰め・カーニング・マーク位置合わせ）
 
-上流の`GPOS`テーブルには8つのフィーチャー（10個のLookup）と、ウエイトに応じて位置調整量を補間する`GDEF`内の`ItemVariationStore`（`VarStore`）が収録されている。
+上流の`GPOS`テーブルには8つのフィーチャー（10個のLookup）と、ウエイトに応じて位置調整量を補間する`GDEF`内の`ItemVariationStore`（`VarStore`）が収録されている。ゲンソウフォントでは横書き用の4フィーチャー（`palt`・`halt`・`kern`・`mark`、計5個のLookup）を2軸対応に再構築して収録し、縦書き用の4フィーチャー（`vert`・`vpal`・`vhal`・`vkrn`）のみを省いている。
 
-* 横書き用には次の4種のフィーチャーがある。
-  * `palt`（プロポーショナルメトリクス）は、仮名・全角約物・記号など計348グリフの左右余白を詰める。
-  * `halt`（字幅半角メトリクス）は、句読点（`、。`）・括弧類（`「」（）`）・中黒など計54グリフの二分アキを削り、半角幅（`0.5 em`、`500 UPM`）に詰める。
-  * `kern`（ペアカーニング）は、欧文・数字・仮名・約物のペア（個別ペア142グリフ＋クラスカーニング363グリフ）の文字間アキを調整する。
-  * `mark`（マーク位置合わせ）は、結合ダイアクリティカルマーク（声調記号や結合用の濁点・半濁点`U+3099`・`U+309A`など計6グリフ）を基底文字のアンカー位置に配置する。
-* 縦書き用には`vert`、`vpal`、`vhal`、`vkrn`の4種のフィーチャーがあり、縦書き時のマーク位置調整、プロポーショナル詰め、半角詰め、縦書きカーニングを行う。
+* 横書き用の4種のフィーチャーは、`wght`と`wdth`の2軸`GDEF.VarStore`（5 Region）で補間される。
+  * `palt`（プロポーショナルメトリクス）は、仮名・全角約物・記号などSansで309グリフ（Serifで316グリフ）の左右余白を詰める。
+  * `halt`（字幅半角メトリクス）は、句読点（`、。`）・括弧類（`「」（）`）・中黒などSansで42グリフ（Serifで43グリフ）の二分アキを削り、`wdth=100`で半角幅（`0.5 em`、`500 UPM`）に詰め、`wdth=70`に向けて比例減衰させる。
+  * `kern`（ペアカーニング）は、欧文・数字・仮名・約物のペア（Sansで552グリフ、Serifで612グリフ）の文字間アキを調整する。
+  * `mark`（マーク位置合わせ）は、注音符号の声調記号（`U+02EA`・`U+02EB`・`U+0300`・`U+0301`・`U+0307`・`U+030C`の計6グリフ）を47個の注音符号基底グリフのアンカー位置に配置する。
+* 縦書き用の`vert`、`vpal`、`vhal`、`vkrn`の4種のフィーチャーは、縦書きメトリクステーブルとあわせて省いている。
 
-[`scripts/vf_synthesis.py`](../scripts/vf_synthesis.py)の`classify_yakumono()`、`is_fullwidth_kana()`、`transform_condensed_glyph()`では、`wdth=70`に向けて全角の括弧・句読点の前アキ・後ろアキを`28%`まで縮め、全角仮名の余剰サイドベアリングを`35%`（片側下限`10 UPM`）まで削る処理をグリフの輪郭座標と`hmtx`・`HVAR`に直接書き込んでいる。上流の`wdth=100`前提の`GPOS`補正量（`halt`や`palt`の`-500 UPM`など）をそのまま残すと、`hmtx`側で詰まった字送り幅からさらに減算されて文字同士が重なる。`GPOS`を残すには、`GDEF.VarStore`に`wdth`軸の領域（Region）を追加し、`wdth=70`に向けて`palt`・`halt`・`kern`の調整量を減衰させる2軸Variable `GPOS`の再構築が要る。
-
-`GPOS`や`GSUB`を使わず`hmtx`と`HVAR`だけで字送り幅が完結するため、Webフォント向けに`unicode-range`でファイルを分割してもスライス境界をまたぐカーニング切れが起きない。
+[`scripts/vf_synthesis.py`](../scripts/vf_synthesis.py)の`classify_yakumono()`、`is_fullwidth_kana()`、`transform_condensed_glyph()`では、`wdth=70`に向けて全角の括弧・句読点の前アキ・後ろアキを`28%`まで縮め、全角仮名の余剰サイドベアリングを`35%`（片側下限`10 UPM`）まで削る処理をグリフの輪郭座標と`hmtx`・`HVAR`に直接書き込んでいる。[`scripts/vf_tables.py`](../scripts/vf_tables.py)の`build_master_gpos_gdef()`は、`wdth=70`マスターにおける`GPOS`補正量を各グリフ種別のサイドベアリング圧縮率（始まり・終わり約物は`0.28` / `0.75`、中黒類は`0.48`、仮名は`0.35`、プロポーショナル欧文は`0.76`）に合わせて減衰させ、`wdth=100`では上流の`GPOS`と一致しつつ`wdth=70`でも文字同士が重ならない2軸`GDEF.VarStore`を生成する。
 
 
 ### `GSUB`と未マップグリフ（字形置換・異体字・合字）

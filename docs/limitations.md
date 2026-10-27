@@ -7,10 +7,10 @@
 
 ## Which OpenType tables and features the build omits
 
-`prepare_working_font()` in [`scripts/vf_tables.py`](../scripts/vf_tables.py) deletes eight layout and vertical tables from the upstream OTF and keeps only Unicode `cmap` Format 4 and Format 12 subtables:
+`prepare_working_font()` in [`scripts/vf_tables.py`](../scripts/vf_tables.py) deletes six vertical and substitution tables from the upstream OTF, retains horizontal `GPOS` and `GDEF`, and keeps only Unicode `cmap` Format 4 and Format 12 subtables:
 
 ```python
-for tbl in ("BASE", "GPOS", "GSUB", "GDEF", "VORG", "vhea", "vmtx", "VVAR"):
+for tbl in ("BASE", "GSUB", "VORG", "vhea", "vmtx", "VVAR"):
 	if tbl in font:
 		del font[tbl]
 font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
@@ -19,18 +19,16 @@ font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
 
 ### `GPOS` and `GDEF` kerning and punctuation spacing
 
-The upstream `GPOS` table contains eight features across 10 lookups, along with a `GDEF` `ItemVariationStore` (`VarStore`) that interpolates positioning deltas across weights.
+The upstream `GPOS` table contains eight features across 10 lookups, along with a single-axis `GDEF` `ItemVariationStore` (`VarStore`) that interpolates positioning deltas across weights. GenSou Fonts retain the four horizontal features (`palt`, `halt`, `kern`, and `mark` across five lookups) and omit the four vertical features (`vert`, `vpal`, `vhal`, and `vkrn`):
 
-* Four horizontal features adjust inline spacing and mark attachment:
-  * `palt` trims left and right sidebearings on 348 kana, full-width punctuation, and symbol glyphs for proportional setting.
-  * `halt` removes the half-em blank space from 54 punctuation (`、。`), bracket (`「」（）`), and middle dot glyphs so they occupy `0.5 em` (`500 UPM`).
-  * `kern` adjusts pair spacing across 142 specific glyph pairs and 363 glyph classes for Latin, digits, kana, and punctuation.
-  * `mark` attaches 6 combining diacritical marks (including combining voiced marks `U+3099` and `U+309A` and tone marks) to base glyph anchors.
-* Four vertical features (`vert`, `vpal`, `vhal`, and `vkrn`) adjust mark positions, proportional spacing, half-height punctuation spacing, and pair kerning in vertical writing.
+* Four horizontal features are rebuilt over two axes (`wght` and `wdth`) in `GDEF.VarStore`:
+  * `palt` trims left and right sidebearings on 309 mapped kana, full-width punctuation, and symbol glyphs in Sans (316 in Serif) for proportional setting.
+  * `halt` removes the half-em blank space from 42 mapped punctuation (`、。`), bracket (`「」（）`), and middle dot glyphs in Sans (43 in Serif) so they occupy `0.5 em` (`500 UPM`) at `wdth=100` and attenuate proportionally toward `wdth=70`.
+  * `kern` adjusts pair spacing across specific glyph pairs and glyph classes for Latin, digits, kana, and punctuation (552 mapped glyphs in Sans, 612 in Serif).
+  * `mark` attaches 6 combining diacritical marks (Bopomofo tone marks `U+02EA`, `U+02EB`, `U+0300`, `U+0301`, `U+0307`, and `U+030C`) to 47 mapped Bopomofo base glyph anchors.
+* Four vertical features (`vert`, `vpal`, `vhal`, and `vkrn`) are omitted along with the vertical metric tables.
 
-In [`scripts/vf_synthesis.py`](../scripts/vf_synthesis.py), `classify_yakumono()`, `is_fullwidth_kana()`, and `transform_condensed_glyph()` compress the blank side of full-width brackets and punctuation down to `28%` and trim excess sidebearings on full-width kana down to `35%` (with a `10 UPM` per-side floor) at `wdth=70`, writing the resulting widths directly into the glyph outlines, `hmtx`, and `HVAR`. Keeping the upstream `wdth=100` `GPOS` adjustments (such as `-500 UPM` in `halt` and `palt`) would subtract from an already condensed advance width and cause adjacent glyphs to overlap. Retaining `GPOS` requires rebuilding `GDEF.VarStore` over two axes so `palt`, `halt`, and `kern` attenuate toward `wdth=70`.
-
-Because horizontal advance widths live entirely in `hmtx` and `HVAR` without `GPOS` or `GSUB`, splitting the font into `unicode-range` web font subsets never breaks kerning across subset boundaries.
+In [`scripts/vf_synthesis.py`](../scripts/vf_synthesis.py), `classify_yakumono()`, `is_fullwidth_kana()`, and `transform_condensed_glyph()` compress the blank side of full-width brackets and punctuation down to `28%` and trim excess sidebearings on full-width kana down to `35%` (with a `10 UPM` per-side floor) at `wdth=70`, writing the resulting widths directly into the glyph outlines, `hmtx`, and `HVAR`. `build_master_gpos_gdef()` in [`scripts/vf_tables.py`](../scripts/vf_tables.py) scales the `wdth=70` `GPOS` positioning deltas by each glyph category's sidebearing condensation ratio (`0.28` / `0.75` for opening and closing punctuation, `0.48` for centered punctuation, `0.35` for kana, and `0.76` for proportional Latin) and builds a two-axis `GDEF.VarStore` (5 regions) so `palt`, `halt`, `kern`, and `mark` match upstream at `wdth=100` and attenuate smoothly toward `wdth=70` without overlapping adjacent glyphs.
 
 
 ### `GSUB` glyph substitutions and unmapped glyphs
