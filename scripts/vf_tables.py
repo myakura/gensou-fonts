@@ -25,6 +25,8 @@ from fontTools.designspaceLib import (
 from fontTools.misc.fixedTools import floatToFixedToFloat
 from fontTools.otlLib.builder import buildStatTable
 from fontTools.ttLib import TTFont, newTable
+from fontTools.ttLib.tables import otTables as ot
+from fontTools.ttLib.tables.otBase import ValueRecord
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (
@@ -39,7 +41,16 @@ from config import (
     RegionConfig,
     StyleConfig,
 )
-from vf_synthesis import eval_avar_wght
+from vf_synthesis import (
+    classify_glyph,
+    eval_avar_wght,
+    extract_recording,
+    flatten_ops_points,
+    transform_condensed_glyph,
+)
+
+HORIZONTAL_GPOS_FEATURES = frozenset({"halt", "kern", "mark", "palt"})
+HORIZONTAL_LOOKUP_MAP = {0: 0, 1: 1, 4: 2, 5: 3, 6: 4}
 
 
 def patch_unmapped_uvs_base_chars(font: TTFont) -> dict[int, str]:
@@ -66,7 +77,7 @@ def prepare_working_font(source_path: Path) -> TTFont:
     t0 = time.time()
     font = TTFont(source_path)
     best_cmap = patch_unmapped_uvs_base_chars(font)
-    for tbl in ("BASE", "GPOS", "GSUB", "GDEF", "VORG", "vhea", "vmtx", "VVAR"):
+    for tbl in ("BASE", "GSUB", "VORG", "vhea", "vmtx", "VVAR"):
         if tbl in font:
             del font[tbl]
     font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
@@ -217,14 +228,419 @@ def configure_stat_and_names(
     name_tbl.setName(family_ps, 25, 3, 1, en_lang)
 
 
+def build_master_gpos_gdef(
+    src_font: TTFont,
+    glyph_order: list[str],
+    cmap: dict[int, str],
+    master_keys: list[MasterKey],
+    avar_t: dict[float, float],
+    style: StyleConfig,
+) -> dict[MasterKey, tuple[object, object]]:
+    """
+    Build static `(GDEF, GPOS)` table pairs for each of the 6 `(wght, wdth)` masters,
+    retaining the 4 horizontal features (`halt`, `kern`, `mark`, `palt`) filtered to
+    `cmap`-mapped glyphs and attenuating positioning deltas at `wdth=70` in proportion
+    to the condensed sidebearings.
+    """
+    params = style.condensation
+    mapped_set = set(glyph_order)
+    g2id = {g: i for i, g in enumerate(glyph_order)}
+    g2cp = {g: cp for cp, g in sorted(cmap.items(), reverse=True)}
+
+    gdef_u = src_font["GDEF"].table
+    gpos_u = src_font["GPOS"].table
+    vs = gdef_u.VarStore
+
+    def eval_vr(vr: object, val_attr: str, dev_attr: str) -> tuple[int, int]:
+        if vr is None:
+            return 0, 0
+        base = getattr(vr, val_attr, 0) or 0
+        dev = getattr(vr, dev_attr, None)
+        d900 = (
+            vs.VarData[dev.StartSize].Item[dev.EndSize][0]
+            if (dev is not None and getattr(dev, "DeltaFormat", 0) == 0x8000)
+            else 0
+        )
+        return int(base), int(base + d900)
+
+    gset250 = src_font.getGlyphSet(location={"wght": 250.0}, normalized=False)
+    gset900 = src_font.getGlyphSet(location={"wght": 900.0}, normalized=False)
+    weights = sorted({w for w, _ in master_keys})
+    ys_scan = np.linspace(params.scan_y_min, params.scan_y_max, params.scan_y_count)[None, :]
+    single_geom_cache: dict[str, dict[float, tuple[float, float, float, float]]] = {}
+
+    def get_single_geom(gname: str) -> dict[float, tuple[float, float, float, float]]:
+        cached = single_geom_cache.get(gname)
+        if cached is not None:
+            return cached
+        cp = g2cp.get(gname, 0)
+        ch = chr(cp) if cp else ""
+        ops250 = extract_recording(gset250[gname])
+        ops900 = extract_recording(gset900[gname])
+        pts250 = flatten_ops_points(ops250)
+        pts900 = flatten_ops_points(ops900)
+        if len(pts250) == 0 or len(pts250) != len(pts900):
+            res: dict[float, tuple[float, float, float, float]] = {
+                w: (0.0, 0.0, 0.0, 0.0) for w in weights
+            }
+            single_geom_cache[gname] = res
+            return res
+        adv250 = int(round(gset250[gname].width))
+        adv900 = int(round(gset900[gname].width))
+        adv_by_w = {w: int(round(adv250 + avar_t[w] * (adv900 - adv250))) for w in weights}
+        pts_by_w = {w: pts250 + avar_t[w] * (pts900 - pts250) for w in weights}
+        pts400 = pts_by_w[400.0]
+        oncurve = [i - 1 for i in np.cumsum([len(a) for _, a in ops250 if a])]
+        xmin400 = float(np.min(pts400[oncurve, 0]))
+        xmax400 = float(np.max(pts400[oncurve, 0]))
+        cls = classify_glyph(
+            ch, adv250, adv_by_w[400.0], adv900, xmin400, adv_by_w[400.0] - xmax400, params
+        )
+        pts100, pts70, adv70_by_w = transform_condensed_glyph(
+            ops250, pts_by_w, adv_by_w, avar_t, weights, oncurve, cls, style, ys_scan
+        )
+        res = {}
+        for idx, w in enumerate(weights):
+            p100 = pts100[idx]
+            p70 = pts70[idx]
+            lsb100 = float(min(p100[i][0] for i in oncurve))
+            rsb100 = float(adv_by_w[w] - max(p100[i][0] for i in oncurve))
+            lsb70 = float(min(p70[i][0] for i in oncurve))
+            rsb70 = float(adv70_by_w[w] - max(p70[i][0] for i in oncurve))
+            res[w] = (lsb100, rsb100, lsb70, rsb70)
+        single_geom_cache[gname] = res
+        return res
+
+    mark_lookups_data = []
+    for li in (0, 1):
+        st = getattr(
+            gpos_u.LookupList.Lookup[li].SubTable[0],
+            "ExtSubTable",
+            gpos_u.LookupList.Lookup[li].SubTable[0],
+        )
+        m_items = [
+            (
+                g,
+                mr.Class,
+                eval_vr(mr.MarkAnchor, "XCoordinate", "XDeviceTable"),
+                eval_vr(mr.MarkAnchor, "YCoordinate", "YDeviceTable"),
+            )
+            for g, mr in zip(st.MarkCoverage.glyphs, st.MarkArray.MarkRecord)
+            if g in mapped_set
+        ]
+        m_items.sort(key=lambda x: g2id[x[0]])
+        b_items = []
+        for g, br in zip(st.BaseCoverage.glyphs, st.BaseArray.BaseRecord):
+            if g not in mapped_set:
+                continue
+            anchors = [
+                (
+                    eval_vr(anc, "XCoordinate", "XDeviceTable"),
+                    eval_vr(anc, "YCoordinate", "YDeviceTable"),
+                )
+                for anc in br.BaseAnchor
+            ]
+            b_items.append((g, anchors))
+        b_items.sort(key=lambda x: g2id[x[0]])
+        mark_lookups_data.append((st.ClassCount, m_items, b_items))
+
+    single_lookups_data = {}
+    for li in (4, 6):
+        records: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {}
+        for st in gpos_u.LookupList.Lookup[li].SubTable:
+            rst = getattr(st, "ExtSubTable", st)
+            for idx, g in enumerate(rst.Coverage.glyphs):
+                if g in mapped_set and g not in records:
+                    vr = rst.Value[idx] if rst.Format == 2 else rst.Value
+                    records[g] = (
+                        eval_vr(vr, "XPlacement", "XPlaDevice"),
+                        eval_vr(vr, "XAdvance", "XAdvDevice"),
+                    )
+        single_lookups_data[li] = sorted(records.items(), key=lambda x: g2id[x[0]])
+
+    kern_subtables_data = []
+    for st in gpos_u.LookupList.Lookup[5].SubTable:
+        rst = getattr(st, "ExtSubTable", st)
+        if rst.Format == 1:
+            pair_sets = []
+            for g1, pset in zip(rst.Coverage.glyphs, rst.PairSet):
+                if g1 not in mapped_set:
+                    continue
+                pvrs = []
+                for pvr in pset.PairValueRecord:
+                    g2 = pvr.SecondGlyph
+                    if g2 not in mapped_set:
+                        continue
+                    xa = eval_vr(pvr.Value1, "XAdvance", "XAdvDevice")
+                    is_cjk_pair = g2cp.get(g1, 0) >= 0x3000 or g2cp.get(g2, 0) >= 0x3000
+                    pvrs.append((g2, xa, is_cjk_pair))
+                if pvrs:
+                    pvrs.sort(key=lambda x: g2id[x[0]])
+                    pair_sets.append((g1, pvrs))
+            pair_sets.sort(key=lambda x: g2id[x[0]])
+            kern_subtables_data.append((1, pair_sets))
+        elif rst.Format == 2:
+            cov_glyphs = sorted(
+                [g for g in rst.Coverage.glyphs if g in mapped_set], key=lambda g: g2id[g]
+            )
+            cdef1 = {g: c for g, c in rst.ClassDef1.classDefs.items() if g in mapped_set}
+            cdef2 = {g: c for g, c in rst.ClassDef2.classDefs.items() if g in mapped_set}
+            matrix = [
+                [eval_vr(r2.Value1, "XAdvance", "XAdvDevice") for r2 in r1.Class2Record]
+                for r1 in rst.Class1Record
+            ]
+            kern_subtables_data.append(
+                (2, cov_glyphs, cdef1, cdef2, rst.Class1Count, rst.Class2Count, matrix)
+            )
+
+    old_to_new_feat: dict[int, int] = {}
+    new_feat_records = []
+    for old_idx, fr in enumerate(gpos_u.FeatureList.FeatureRecord):
+        if fr.FeatureTag in HORIZONTAL_GPOS_FEATURES:
+            new_idx = len(new_feat_records)
+            old_to_new_feat[old_idx] = new_idx
+            new_fr = ot.FeatureRecord()
+            new_fr.FeatureTag = fr.FeatureTag
+            new_fr.Feature = ot.Feature()
+            new_fr.Feature.FeatureParams = None
+            new_fr.Feature.LookupListIndex = [
+                HORIZONTAL_LOOKUP_MAP[li]
+                for li in fr.Feature.LookupListIndex
+                if li in HORIZONTAL_LOOKUP_MAP
+            ]
+            new_fr.Feature.LookupCount = len(new_fr.Feature.LookupListIndex)
+            new_feat_records.append(new_fr)
+
+    script_list = copy.deepcopy(gpos_u.ScriptList)
+    for sr in script_list.ScriptRecord:
+        if sr.Script.DefaultLangSys:
+            dls = sr.Script.DefaultLangSys
+            dls.FeatureIndex = [old_to_new_feat[i] for i in dls.FeatureIndex if i in old_to_new_feat]
+            dls.FeatureCount = len(dls.FeatureIndex)
+        for lsr in sr.Script.LangSysRecord:
+            ls = lsr.LangSys
+            ls.FeatureIndex = [old_to_new_feat[i] for i in ls.FeatureIndex if i in old_to_new_feat]
+            ls.FeatureCount = len(ls.FeatureIndex)
+
+    gdef_class_defs = {
+        g: c
+        for g, c in (gdef_u.GlyphClassDef.classDefs.items() if gdef_u.GlyphClassDef else ())
+        if g in mapped_set
+    }
+
+    result: dict[MasterKey, tuple[object, object]] = {}
+    for w, d in master_keys:
+        tw = avar_t[w]
+        is_cond = d < 100.0
+
+        gdef_tbl = newTable("GDEF")
+        gdef_ot = ot.GDEF()
+        gdef_ot.Version = 0x00010000
+        gdef_ot.GlyphClassDef = ot.GlyphClassDef()
+        gdef_ot.GlyphClassDef.classDefs = dict(gdef_class_defs)
+        gdef_ot.AttachList = None
+        gdef_ot.LigCaretList = None
+        gdef_ot.MarkAttachClassDef = None
+        gdef_ot.MarkGlyphSetsDef = None
+        gdef_tbl.table = gdef_ot
+
+        gpos_tbl = newTable("GPOS")
+        gpos_ot = ot.GPOS()
+        gpos_ot.Version = 0x00010000
+        gpos_ot.ScriptList = copy.deepcopy(script_list)
+        gpos_ot.FeatureList = ot.FeatureList()
+        gpos_ot.FeatureList.FeatureRecord = copy.deepcopy(new_feat_records)
+        gpos_ot.FeatureList.FeatureCount = len(new_feat_records)
+
+        lookups = []
+        for class_cnt, m_items, b_items in mark_lookups_data:
+            lkp = ot.Lookup()
+            lkp.LookupType = 4
+            lkp.LookupFlag = 0
+            st = ot.MarkBasePos()
+            st.Format = 1
+            st.ClassCount = class_cnt
+            st.MarkCoverage = ot.Coverage()
+            st.MarkCoverage.glyphs = [g for g, _, _, _ in m_items]
+            st.MarkArray = ot.MarkArray()
+            st.MarkArray.MarkRecord = []
+            for _, m_cls, (mx250, mx900), (my250, my900) in m_items:
+                mr = ot.MarkRecord()
+                mr.Class = m_cls
+                anc = ot.Anchor()
+                anc.Format = 1
+                mx = round(mx250 + tw * (mx900 - mx250))
+                my = round(my250 + tw * (my900 - my250))
+                anc.XCoordinate = int(round(mx * params.target_wdth_ratio)) if is_cond else int(mx)
+                anc.YCoordinate = int(my)
+                mr.MarkAnchor = anc
+                st.MarkArray.MarkRecord.append(mr)
+            st.MarkArray.MarkCount = len(st.MarkArray.MarkRecord)
+
+            st.BaseCoverage = ot.Coverage()
+            st.BaseCoverage.glyphs = [g for g, _ in b_items]
+            st.BaseArray = ot.BaseArray()
+            st.BaseArray.BaseRecord = []
+            for _, anchors in b_items:
+                br = ot.BaseRecord()
+                br.BaseAnchor = []
+                for (bx250, bx900), (by250, by900) in anchors:
+                    anc = ot.Anchor()
+                    anc.Format = 1
+                    bx = round(bx250 + tw * (bx900 - bx250))
+                    by = round(by250 + tw * (by900 - by250))
+                    anc.XCoordinate = int(round(bx * params.target_wdth_ratio)) if is_cond else int(bx)
+                    anc.YCoordinate = int(by)
+                    br.BaseAnchor.append(anc)
+                st.BaseArray.BaseRecord.append(br)
+            st.BaseArray.BaseCount = len(st.BaseArray.BaseRecord)
+            lkp.SubTable = [st]
+            lkp.SubTableCount = 1
+            lookups.append(lkp)
+
+        def make_single_lookup(items) -> ot.Lookup:
+            lkp = ot.Lookup()
+            lkp.LookupType = 1
+            lkp.LookupFlag = 0
+            st = ot.SinglePos()
+            st.Format = 2
+            st.ValueFormat = 5  # XPlacement (1) | XAdvance (4)
+            st.Coverage = ot.Coverage()
+            st.Coverage.glyphs = [g for g, _ in items]
+            st.Value = []
+            for g, ((xp250, xp900), (xa250, xa900)) in items:
+                xp100 = int(round(xp250 + tw * (xp900 - xp250)))
+                xa100 = int(round(xa250 + tw * (xa900 - xa250)))
+                if is_cond:
+                    lsb100, rsb100, lsb70, rsb70 = get_single_geom(g)[w]
+                    rl = min(1.0, max(0.0, lsb70) / lsb100) if lsb100 > 0.0 else 0.0
+                    rr = min(1.0, max(0.0, rsb70) / rsb100) if rsb100 > 0.0 else 0.0
+                    dl100 = xp100
+                    dr100 = xa100 - xp100
+                    dl70 = int(round(dl100 * rl))
+                    dr70 = int(round(dr100 * rr))
+                    if dl100 < 0:
+                        dl70 = max(-int(round(max(0.0, lsb70))), dl70)
+                    if dr100 < 0:
+                        dr70 = max(-int(round(max(0.0, rsb70))), dr70)
+                    xp_val = dl70
+                    xa_val = dl70 + dr70
+                else:
+                    xp_val = xp100
+                    xa_val = xa100
+                vr = ValueRecord(5)
+                vr.XPlacement = xp_val
+                vr.XAdvance = xa_val
+                st.Value.append(vr)
+            st.ValueCount = len(st.Value)
+            lkp.SubTable = [st]
+            lkp.SubTableCount = 1
+            return lkp
+
+        lookups.append(make_single_lookup(single_lookups_data[4]))
+
+        lkp_kern = ot.Lookup()
+        lkp_kern.LookupType = 9
+        lkp_kern.LookupFlag = 0
+        lkp_kern.SubTable = []
+        for k_entry in kern_subtables_data:
+            ext = ot.ExtensionPos()
+            ext.Format = 1
+            ext.ExtensionLookupType = 2
+            st = ot.PairPos()
+            st.ValueFormat1 = 4
+            st.ValueFormat2 = 0
+            if k_entry[0] == 1:
+                _, pair_sets = k_entry
+                st.Format = 1
+                st.Coverage = ot.Coverage()
+                st.Coverage.glyphs = [g1 for g1, _ in pair_sets]
+                st.PairSet = []
+                for _, pvrs in pair_sets:
+                    ps = ot.PairSet()
+                    ps.PairValueRecord = []
+                    for g2, (xa250, xa900), is_cjk in pvrs:
+                        xa100 = int(round(xa250 + tw * (xa900 - xa250)))
+                        scale = (
+                            (params.kana_sb_scale if is_cjk else params.prop_sb_scale)
+                            if is_cond
+                            else 1.0
+                        )
+                        pvr = ot.PairValueRecord()
+                        pvr.SecondGlyph = g2
+                        vr1 = ValueRecord(4)
+                        vr1.XAdvance = int(round(xa100 * scale))
+                        pvr.Value1 = vr1
+                        pvr.Value2 = None
+                        ps.PairValueRecord.append(pvr)
+                    ps.PairValueCount = len(ps.PairValueRecord)
+                    st.PairSet.append(ps)
+                st.PairSetCount = len(st.PairSet)
+            else:
+                _, cov_glyphs, cdef1, cdef2, c1_cnt, c2_cnt, matrix = k_entry
+                st.Format = 2
+                st.Coverage = ot.Coverage()
+                st.Coverage.glyphs = list(cov_glyphs)
+                st.ClassDef1 = ot.ClassDef()
+                st.ClassDef1.classDefs = dict(cdef1)
+                st.ClassDef2 = ot.ClassDef()
+                st.ClassDef2.classDefs = dict(cdef2)
+                st.Class1Count = c1_cnt
+                st.Class2Count = c2_cnt
+                scale = params.prop_sb_scale if is_cond else 1.0
+                st.Class1Record = []
+                for row in matrix:
+                    c1r = ot.Class1Record()
+                    c1r.Class2Record = []
+                    for xa250, xa900 in row:
+                        xa100 = int(round(xa250 + tw * (xa900 - xa250)))
+                        c2r = ot.Class2Record()
+                        vr1 = ValueRecord(4)
+                        vr1.XAdvance = int(round(xa100 * scale))
+                        c2r.Value1 = vr1
+                        c2r.Value2 = None
+                        c1r.Class2Record.append(c2r)
+                    st.Class1Record.append(c1r)
+            ext.ExtSubTable = st
+            lkp_kern.SubTable.append(ext)
+        lkp_kern.SubTableCount = len(lkp_kern.SubTable)
+        lookups.append(lkp_kern)
+
+        lookups.append(make_single_lookup(single_lookups_data[6]))
+
+        gpos_ot.LookupList = ot.LookupList()
+        gpos_ot.LookupList.Lookup = lookups
+        gpos_ot.LookupList.LookupCount = len(lookups)
+        gpos_tbl.table = gpos_ot
+
+        result[(w, d)] = (gdef_tbl, gpos_tbl)
+    return result
+
+
 def assemble_master_ttfonts(
     template_f: TTFont,
     glyph_order: list[str],
     master_keys: list[MasterKey],
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]],
+    style: StyleConfig | None = None,
 ) -> dict[MasterKey, TTFont]:
     """Assemble the 6 TrueType master TTFont objects from synthesized hmtx dictionaries."""
-    for tbl in ("CFF2", "fvar", "avar", "HVAR", "STAT"):
+    gpos_gdef_per_master: dict[MasterKey, tuple[object, object]] | None = None
+    if style is not None and "GPOS" in template_f and "GDEF" in template_f:
+        wght_segs = (
+            dict(template_f["avar"].segments.get("wght", {})) if "avar" in template_f else {}
+        )
+        avar_t = {w: eval_avar_wght(wght_segs, w) for w in VF_MASTER_WEIGHTS}
+        gpos_gdef_per_master = build_master_gpos_gdef(
+            template_f,
+            glyph_order,
+            dict(template_f.getBestCmap()),
+            master_keys,
+            avar_t,
+            style,
+        )
+
+    for tbl in ("CFF2", "fvar", "avar", "HVAR", "STAT", "GDEF", "GPOS"):
         if tbl in template_f:
             del template_f[tbl]
     template_f.setGlyphOrder(glyph_order)
@@ -262,6 +678,8 @@ def assemble_master_ttfonts(
             gasp.gaspRange = {0xFFFF: 0x000F}
             base_f["gasp"] = gasp
         base_f["hmtx"].metrics = hmtx_per_master[k]
+        if gpos_gdef_per_master is not None:
+            base_f["GDEF"], base_f["GPOS"] = gpos_gdef_per_master[k]
         if "OS/2" in base_f:
             scale_d = k[1] / 100.0
             base_f["OS/2"].ySubscriptXSize = int(round(base_f["OS/2"].ySubscriptXSize * scale_d))

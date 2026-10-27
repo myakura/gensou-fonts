@@ -177,6 +177,45 @@ def _check_opentype_table_invariants(
             return False
     else:
         print("  [OK] All nameIDs >= 256 are referenced by fvar or STAT")
+
+    missing_otl = [t for t in ("GDEF", "GPOS") if t not in o_font]
+    if missing_otl:
+        for req_otl in missing_otl:
+            errors.append(f"[{family_ps}] Missing {req_otl} table")
+        return not bail
+
+    gdef_tbl = o_font["GDEF"].table
+    var_store = getattr(gdef_tbl, "VarStore", None)
+    var_regions = getattr(var_store, "VarRegionList", None)
+    axis_count = getattr(var_regions, "RegionAxisCount", 0)
+    region_list = getattr(var_regions, "Region", None) or []
+    gdef_ok = (
+        gdef_tbl.Version == 0x00010003
+        and var_store is not None
+        and axis_count == 2
+        and len(region_list) >= 2
+    )
+    if not gdef_ok:
+        errors.append(
+            f"[{family_ps}] GDEF must be Version 0x00010003 with 2-axis VarStore, "
+            f"got version={hex(gdef_tbl.Version)}, axes={axis_count}, regions={len(region_list)}"
+        )
+        if bail:
+            return False
+
+    gpos_tbl = o_font["GPOS"].table
+    feat_tags = {fr.FeatureTag for fr in gpos_tbl.FeatureList.FeatureRecord}
+    expected_feats = {"halt", "kern", "mark", "palt"}
+    if feat_tags != expected_feats:
+        errors.append(
+            f"[{family_ps}] Unexpected GPOS features: got {sorted(feat_tags)}, expected {sorted(expected_feats)}"
+        )
+        if bail:
+            return False
+    elif gdef_ok:
+        print(
+            f"  [OK] 2-axis GDEF.VarStore ({len(region_list)} regions) & GPOS ({sorted(feat_tags)}) verified"
+        )
     return True
 
 

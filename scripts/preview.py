@@ -23,6 +23,7 @@ import zlib
 import numpy as np
 from fontTools.pens.basePen import BasePen
 from fontTools.ttLib import TTFont
+from fontTools.varLib.varStore import VarStoreInstancer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (
@@ -278,6 +279,119 @@ def render_glyph_diff(
     return int((mask_u & ~mask_o).sum()), int((~mask_u & mask_o).sum())
 
 
+def apply_gpos_layout(
+    font: TTFont,
+    gs,
+    gnames: list[str],
+    features: tuple[str, ...] = (),
+) -> tuple[list[float], list[float], list[float]]:
+    """
+    Evaluate horizontal GPOS features (`halt`, `kern`, `mark`, `palt`) for `gnames`
+    at `gs.location`, returning `(x_placements, y_placements, x_advances)`.
+    """
+    n = len(gnames)
+    x_pla = [0.0] * n
+    y_pla = [0.0] * n
+    x_adv = [float(gs[g].width) for g in gnames]
+    if not features or "GPOS" not in font:
+        return x_pla, y_pla, x_adv
+
+    gpos = font["GPOS"].table
+    gdef_classes: dict[str, int] = {}
+    vsi: VarStoreInstancer | None = None
+    if "GDEF" in font:
+        gdef = font["GDEF"].table
+        if getattr(gdef, "GlyphClassDef", None) is not None:
+            gdef_classes = gdef.GlyphClassDef.classDefs
+        if getattr(gdef, "VarStore", None) is not None and "fvar" in font:
+            vsi = VarStoreInstancer(gdef.VarStore, font["fvar"].axes, gs.location)
+
+    for i, g in enumerate(gnames):
+        if gdef_classes.get(g) == 3:
+            x_adv[i] = 0.0
+
+    def eval_val(obj: object, val_attr: str, dev_attr: str) -> float:
+        if obj is None:
+            return 0.0
+        val = float(getattr(obj, val_attr, 0) or 0)
+        dev = getattr(obj, dev_attr, None)
+        if dev is not None and getattr(dev, "DeltaFormat", 0) == 0x8000 and vsi is not None:
+            var_idx = (dev.StartSize << 16) + dev.EndSize
+            val += float(round(vsi[var_idx]))
+        return val
+
+    feat_set = set(features)
+    lookup_indices: set[int] = set()
+    for fr in gpos.FeatureList.FeatureRecord:
+        if fr.FeatureTag in feat_set:
+            lookup_indices.update(fr.Feature.LookupListIndex)
+
+    for li in sorted(lookup_indices):
+        lkp = gpos.LookupList.Lookup[li]
+        for st_raw in lkp.SubTable:
+            st = getattr(st_raw, "ExtSubTable", st_raw)
+            ltype = st.LookupType if lkp.LookupType == 9 else lkp.LookupType
+            if ltype == 1:
+                cov = st.Coverage.glyphs
+                cov_map = {g: i for i, g in enumerate(cov)}
+                for i, g in enumerate(gnames):
+                    if g in cov_map:
+                        vr = st.Value[cov_map[g]] if st.Format == 2 else st.Value
+                        x_pla[i] += eval_val(vr, "XPlacement", "XPlaDevice")
+                        x_adv[i] += eval_val(vr, "XAdvance", "XAdvDevice")
+            elif ltype == 4:
+                m_cov = {g: i for i, g in enumerate(st.MarkCoverage.glyphs)}
+                b_cov = {g: i for i, g in enumerate(st.BaseCoverage.glyphs)}
+                for i in range(1, n):
+                    gm = gnames[i]
+                    if gm not in m_cov:
+                        continue
+                    b_idx = i - 1
+                    while b_idx >= 0 and gdef_classes.get(gnames[b_idx]) == 3:
+                        b_idx -= 1
+                    if b_idx >= 0 and gnames[b_idx] in b_cov:
+                        gb = gnames[b_idx]
+                        mr = st.MarkArray.MarkRecord[m_cov[gm]]
+                        br = st.BaseArray.BaseRecord[b_cov[gb]]
+                        m_anc = mr.MarkAnchor
+                        b_anc = br.BaseAnchor[mr.Class]
+                        mx = eval_val(m_anc, "XCoordinate", "XDeviceTable")
+                        my = eval_val(m_anc, "YCoordinate", "YDeviceTable")
+                        bx = eval_val(b_anc, "XCoordinate", "XDeviceTable")
+                        by = eval_val(b_anc, "YCoordinate", "YDeviceTable")
+                        x_pla[i] = x_pla[b_idx] - sum(x_adv[b_idx:i]) + (bx - mx)
+                        y_pla[i] = y_pla[b_idx] + (by - my)
+        if any(
+            (getattr(s, "ExtSubTable", s).LookupType if lkp.LookupType == 9 else lkp.LookupType) == 2
+            for s in lkp.SubTable
+        ):
+            for i in range(n - 1):
+                g1, g2 = gnames[i], gnames[i + 1]
+                for st_raw in lkp.SubTable:
+                    st = getattr(st_raw, "ExtSubTable", st_raw)
+                    if g1 not in st.Coverage.glyphs:
+                        continue
+                    if st.Format == 1:
+                        pset = st.PairSet[st.Coverage.glyphs.index(g1)]
+                        matched = False
+                        for pvr in pset.PairValueRecord:
+                            if pvr.SecondGlyph == g2:
+                                x_adv[i] += eval_val(pvr.Value1, "XAdvance", "XAdvDevice")
+                                matched = True
+                                break
+                        if matched:
+                            break
+                    elif st.Format == 2:
+                        c1 = st.ClassDef1.classDefs.get(g1, 0)
+                        c2 = st.ClassDef2.classDefs.get(g2, 0)
+                        if 0 <= c1 < st.Class1Count and 0 <= c2 < st.Class2Count:
+                            vr1 = st.Class1Record[c1].Class2Record[c2].Value1
+                            x_adv[i] += eval_val(vr1, "XAdvance", "XAdvDevice")
+                            break
+
+    return x_pla, y_pla, x_adv
+
+
 def render_line_specimen(
     region_key: str,
     style_key: str,
@@ -286,6 +400,7 @@ def render_line_specimen(
     scale: float,
     out_path: Path,
     dist_dir: Path,
+    features: tuple[str, ...] = (),
 ) -> None:
     if not text:
         raise ValueError("Specimen text must not be empty")
@@ -322,20 +437,21 @@ def render_line_specimen(
         for ch in text:
             if ord(ch) not in cmap:
                 raise ValueError(f"Character '{ch}' (U+{ord(ch):04X}) is not mapped in {vf_path.name}")
+        gnames = [cmap[ord(ch)] for ch in text]
 
         for idx, (wdth, wght) in enumerate(presets):
             gs = o_font.getGlyphSet(
                 location={"wght": float(wght), "wdth": float(wdth)}, normalized=False
             )
+            x_pla, y_pla, x_adv = apply_gpos_layout(o_font, gs, gnames, features)
             x_cursor = 0.0
             line_contours: list[list[tuple[float, float]]] = []
-            for ch in text:
-                gname = cmap[ord(ch)]
+            for gname, dx, dy, adv in zip(gnames, x_pla, y_pla, x_adv):
                 pen = FlattenPen(gs)
                 gs[gname].draw(pen)
                 for contour in pen.contours:
-                    line_contours.append([(px + x_cursor, py) for px, py in contour])
-                x_cursor += gs[gname].width
+                    line_contours.append([(px + x_cursor + dx, py + dy) for px, py in contour])
+                x_cursor += adv
 
             mask = rasterize_contours(line_contours, width_px, row_height, 0.0, 900.0, scale)
             img = np.full((row_height, width_px, 3), 255, dtype=np.uint8)
@@ -382,6 +498,11 @@ def build_parser() -> argparse.ArgumentParser:
     line_p.add_argument("--text", required=True, help="Specimen text string to render")
     line_p.add_argument("--presets", default="100:900,75:900,70:900,70:700")
     line_p.add_argument("--scale", type=float, default=0.12)
+    line_p.add_argument(
+        "--features",
+        default="",
+        help="Comma-separated GPOS features to apply (e.g. 'palt,kern', 'halt', 'mark')",
+    )
     return parser
 
 
@@ -407,6 +528,7 @@ def main() -> None:
         )
     elif args.command == "line":
         presets = parse_presets(args.presets)
+        feats = tuple(f.strip() for f in args.features.split(",") if f.strip())
         render_line_specimen(
             region_key=args.region,
             style_key=args.style,
@@ -415,6 +537,7 @@ def main() -> None:
             scale=args.scale,
             out_path=args.output,
             dist_dir=args.dist_dir,
+            features=feats,
         )
         preset_str = ", ".join(f"{d:g}:{w:g}" for d, w in presets)
         print(f"[OK] Wrote {args.output} ({len(presets)} rows: {preset_str})")

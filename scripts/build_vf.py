@@ -379,7 +379,9 @@ def build_variable_font(
     )
 
     t1 = time.time()
-    master_ttfonts = assemble_master_ttfonts(subset_font, glyph_order, master_keys, hmtx_per_master)
+    master_ttfonts = assemble_master_ttfonts(
+        subset_font, glyph_order, master_keys, hmtx_per_master, style=style
+    )
     ds = build_designspace(master_keys, master_ttfonts, region, style)
 
     vf, _, _ = varLib_build(ds, exclude=["STAT", "avar", "gvar"])
