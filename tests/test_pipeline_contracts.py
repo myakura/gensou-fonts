@@ -1,0 +1,25 @@
+import contextlib
+import io
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+from config import REGIONS, STYLES
+from verify_contracts import verify_pipeline_contracts
+
+from font_fixtures import write_tiny_vf
+
+
+class PipelineContractsTest(unittest.TestCase):
+    def test_contracts_hold_for_every_style(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            vf_path = write_tiny_vf(Path(tmp_str) / "Tiny-VF.ttf")
+            for style in STYLES.values():
+                with self.subTest(style=style.key), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(verify_pipeline_contracts(REGIONS["jp"], style, vf_path), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
