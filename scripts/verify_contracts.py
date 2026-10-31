@@ -301,9 +301,11 @@ def verify_pipeline_contracts(
                 f"[{family_ps}] Stale ZIP or checksum mismatch after re-packaging"
             )
 
-        if parse_region_tokens("JP,TC") != ["jp", "tc"] or parse_region_tokens(
-            "all"
-        ) != list(REGIONS.keys()):
+        supported_regions = [k for k, r in REGIONS.items() if r.supported]
+        if (
+            parse_region_tokens("JP") != ["jp"]
+            or parse_region_tokens("all") != supported_regions
+        ):
             errors.append(f"[{family_ps}] parse_region_tokens contract failed")
         if parse_int_tokens("70, 75,80", "--wdth") != [70, 75, 80]:
             errors.append(f"[{family_ps}] parse_int_tokens contract failed")
@@ -311,6 +313,7 @@ def verify_pipeline_contracts(
             ("", "At least one"),
             ("jp,", "Empty region"),
             ("bad", "Invalid region"),
+            ("sc", "not yet verified"),
         ):
             try:
                 parse_region_tokens(bad_reg)

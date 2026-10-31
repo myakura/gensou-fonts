@@ -40,7 +40,9 @@ def main() -> None:
         suggest_on_error=True,
     )
     parser.add_argument(
-        "--region", default="jp", help="Target region(s), comma-separated (default: jp)"
+        "--region",
+        default="jp",
+        help="Target supported region(s), comma-separated or 'all' (default: jp)",
     )
     parser.add_argument(
         "--style",

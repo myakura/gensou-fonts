@@ -31,6 +31,7 @@ from config import (
     RegionConfig,
     StyleConfig,
     default_worker_count,
+    ensure_supported_region,
     parse_int_tokens,
     parse_region_tokens,
     verify_source_sha256,
@@ -544,6 +545,7 @@ def verify_style(
     workers: int | None = None,
     bail: bool = False,
 ) -> list[str]:
+    ensure_supported_region(region)
     _, family_ps, _ = style.family_names(region)
     src_path = style.source_path(sources_dir, region)
     vf_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
@@ -698,7 +700,9 @@ def main() -> None:
         suggest_on_error=True,
     )
     parser.add_argument(
-        "--region", default="jp", help="Target region(s), comma-separated (default: jp)"
+        "--region",
+        default="jp",
+        help="Target supported region(s), comma-separated or 'all' (default: jp)",
     )
     parser.add_argument(
         "--style",

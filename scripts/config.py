@@ -79,7 +79,7 @@ def default_worker_count() -> int:
 
 
 def parse_region_tokens(spec: str) -> list[str]:
-    """Parse a comma-separated region specifier (e.g. `'jp'`, `'JP,TC'`, `'all'`) into region keys."""
+    """Parse a comma-separated region specifier (e.g. `'jp'`, `'JP'`, `'all'`) into supported region keys."""
     if not spec.strip():
         raise ValueError("At least one region must be specified.")
     valid = {*REGIONS.keys(), "all"}
@@ -92,9 +92,13 @@ def parse_region_tokens(spec: str) -> list[str]:
             raise ValueError(
                 f"Invalid region '{part.strip()}': choose from {sorted(valid)}"
             )
+        if val != "all":
+            ensure_supported_region(REGIONS[val])
         if val not in items:
             items.append(val)
-    return list(REGIONS.keys()) if "all" in items else items
+    if "all" in items:
+        return [k for k, r in REGIONS.items() if r.supported]
+    return items
 
 
 def parse_int_tokens(spec: str, flag_name: str) -> list[int]:
