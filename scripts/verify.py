@@ -474,7 +474,8 @@ def _check_condensed_kana_and_latin_spacing(
                 if sb_sum < kana_sb_floor:
                     bad_kana.append(f"{g} (U+{cp:04X} w{wght}: sb={sb_sum:.1f})")
 
-    if bad_kana or not kana_advs or min(kana_advs) >= 600.0:
+    kana_ok = not bad_kana and bool(kana_advs) and min(kana_advs) < 600.0
+    if not kana_ok:
         errors.append(
             f"[{family_ps}] wdth=70 kana spacing check failed (adv={min(kana_advs, default=0):.0f}-{max(kana_advs, default=0):.0f}, "
             f"min_sb={kana_min_sb:.1f}): {format_capped_glyph_items(bad_kana)}"
@@ -512,6 +513,9 @@ def _check_condensed_kana_and_latin_spacing(
         )
         if bail:
             return False
+
+    if not kana_ok or bad_latin:
+        return False
 
     print(
         f"  [OK] Condensed kana ({len(kana_advs)} glyphs, adv={min(kana_advs):.0f}-{max(kana_advs):.0f} UPM, "
@@ -664,8 +668,11 @@ def verify_style(
     ):
         return errors
 
-    if not _check_condensed_kana_and_latin_spacing(
-        style, family_ps, o_font, o_gs_def, o_cmap, errors, bail
+    if (
+        not _check_condensed_kana_and_latin_spacing(
+            style, family_ps, o_font, o_gs_def, o_cmap, errors, bail
+        )
+        and bail
     ):
         return errors
 
