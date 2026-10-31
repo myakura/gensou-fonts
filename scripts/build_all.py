@@ -38,16 +38,55 @@ def main() -> None:
         description="Build Variable and Static font families for GenSou Fonts.",
         suggest_on_error=True,
     )
-    parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")
-    parser.add_argument("--style", choices=[*STYLES.keys(), "all"], default="all", help="Target style(s) (default: all)")
-    parser.add_argument("--sources-dir", type=Path, default=Path("sources"), help="Upstream OTF directory (default: sources)")
-    parser.add_argument("--out-dir", type=Path, default=Path("dist"), help="Output base directory (default: dist)")
-    parser.add_argument("--wdth", default=",".join(map(str, DEFAULT_STATIC_WIDTHS)), help="Static width presets (default: 70,75,80,88)")
-    parser.add_argument("--wght", default=",".join(map(str, DEFAULT_STATIC_WEIGHTS)), help="Static weight presets (default: 400,500,700,900)")
-    parser.add_argument("--bail", action="store_true", help="Abort immediately on the first verification failure")
-    parser.add_argument("--skip-static", action="store_true", help="Only build Variable Fonts and skip static instance export")
-    parser.add_argument("--skip-verify", action="store_true", help="Skip post-build verification checks")
-    parser.add_argument("--package", action="store_true", help="Package built fonts into release ZIP archives")
+    parser.add_argument(
+        "--region", default="jp", help="Target region(s), comma-separated (default: jp)"
+    )
+    parser.add_argument(
+        "--style",
+        choices=[*STYLES.keys(), "all"],
+        default="all",
+        help="Target style(s) (default: all)",
+    )
+    parser.add_argument(
+        "--sources-dir",
+        type=Path,
+        default=Path("sources"),
+        help="Upstream OTF directory (default: sources)",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=Path("dist"),
+        help="Output base directory (default: dist)",
+    )
+    parser.add_argument(
+        "--wdth",
+        default=",".join(map(str, DEFAULT_STATIC_WIDTHS)),
+        help="Static width presets (default: 70,75,80,88)",
+    )
+    parser.add_argument(
+        "--wght",
+        default=",".join(map(str, DEFAULT_STATIC_WEIGHTS)),
+        help="Static weight presets (default: 400,500,700,900)",
+    )
+    parser.add_argument(
+        "--bail",
+        action="store_true",
+        help="Abort immediately on the first verification failure",
+    )
+    parser.add_argument(
+        "--skip-static",
+        action="store_true",
+        help="Only build Variable Fonts and skip static instance export",
+    )
+    parser.add_argument(
+        "--skip-verify", action="store_true", help="Skip post-build verification checks"
+    )
+    parser.add_argument(
+        "--package",
+        action="store_true",
+        help="Package built fonts into release ZIP archives",
+    )
     args = parser.parse_args()
     ensure_source_date_epoch()
 
@@ -76,7 +115,9 @@ def main() -> None:
             _, family_ps, _ = style.family_names(region)
             out_ttf = args.out_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
 
-            print(f"\n=== Building {family_ps} Variable Font ({region.code} / {style.label_en}) ===")
+            print(
+                f"\n=== Building {family_ps} Variable Font ({region.code} / {style.label_en}) ==="
+            )
             build_variable_font(prepare_working_font(src_path), region, style, out_ttf)
 
             if not args.skip_static:
@@ -96,14 +137,18 @@ def main() -> None:
                     sources_dir=args.sources_dir,
                     dist_dir=args.out_dir,
                     check_static=not args.skip_static,
-                    static_manifest=static_manifests.get(s_key) if not args.skip_static else None,
+                    static_manifest=static_manifests.get(s_key)
+                    if not args.skip_static
+                    else None,
                     expected_wdth=wdth_list,
                     expected_wght=wght_list,
                     bail=args.bail,
                 )
                 all_errors.extend(errs)
                 if errs and args.bail:
-                    print(f"\n[FAIL] Post-build verification failed for {family_ps} (--bail):")
+                    print(
+                        f"\n[FAIL] Post-build verification failed for {family_ps} (--bail):"
+                    )
                     for e in errs:
                         print(f"  - {e}")
                     sys.exit(1)

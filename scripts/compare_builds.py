@@ -63,10 +63,16 @@ def compare_builds(a: Path, b: Path) -> list[str]:
     if a.is_file() and b.is_file():
         return [f"{b.name}: {diff}" for diff in compare_fonts(a, b)]
 
-    errors = [f"{name}: missing in {b}" for name in sorted(a_fonts.keys() - b_fonts.keys())]
-    errors += [f"{name}: missing in {a}" for name in sorted(b_fonts.keys() - a_fonts.keys())]
+    errors = [
+        f"{name}: missing in {b}" for name in sorted(a_fonts.keys() - b_fonts.keys())
+    ]
+    errors += [
+        f"{name}: missing in {a}" for name in sorted(b_fonts.keys() - a_fonts.keys())
+    ]
     for name in sorted(a_fonts.keys() & b_fonts.keys()):
-        errors += [f"{name}: {diff}" for diff in compare_fonts(a_fonts[name], b_fonts[name])]
+        errors += [
+            f"{name}: {diff}" for diff in compare_fonts(a_fonts[name], b_fonts[name])
+        ]
     return errors
 
 
@@ -75,8 +81,14 @@ def main() -> None:
         description="Check that two builds have byte-identical tables (ignoring head.modified and head.checkSumAdjustment).",
         suggest_on_error=True,
     )
-    parser.add_argument("a", type=Path, help="Font file or build directory (for example a copy of dist/jp built from main)")
-    parser.add_argument("b", type=Path, help="Font file or build directory to compare against")
+    parser.add_argument(
+        "a",
+        type=Path,
+        help="Font file or build directory (for example a copy of dist/jp built from main)",
+    )
+    parser.add_argument(
+        "b", type=Path, help="Font file or build directory to compare against"
+    )
     args = parser.parse_args()
 
     if args.a.is_file() != args.b.is_file():

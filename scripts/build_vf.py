@@ -86,7 +86,9 @@ def _init_vf_worker(
     avar_t = {w: eval_avar_wght(wght_avar_segments, w) for w in weights}
     widths = list(VF_MASTER_WIDTHS)
     master_keys: list[MasterKey] = [(w, d) for d in widths for w in weights]
-    ys_scan = np.linspace(params.scan_y_min, params.scan_y_max, params.scan_y_count)[None, :]
+    ys_scan = np.linspace(params.scan_y_min, params.scan_y_max, params.scan_y_count)[
+        None, :
+    ]
     tt_pens = [TTGlyphPen(None, outputImpliedClosingLine=False) for _ in master_keys]
     multi_pen = Cu2QuMultiPen(
         tt_pens,
@@ -199,8 +201,7 @@ def _synthesize_glyph_chunk(
         adv_250 = round(g250.width)
         adv_900 = round(g900.width)
         adv_by_w = {
-            w: round(adv_250 + avar_t[w] * (adv_900 - adv_250))
-            for w in weights
+            w: round(adv_250 + avar_t[w] * (adv_900 - adv_250)) for w in weights
         }
         adv_w = adv_by_w[400.0]
 
@@ -314,11 +315,17 @@ def build_variable_font(
     glyph_order = [g for g in subset_font.getGlyphOrder() if g in mapped_gnames]
 
     wght_avar_segments: dict[float, float] = (
-        dict(subset_font["avar"].segments.get("wght", {})) if "avar" in subset_font else {}
+        dict(subset_font["avar"].segments.get("wght", {}))
+        if "avar" in subset_font
+        else {}
     )
-    master_keys: list[MasterKey] = [(w, d) for d in VF_MASTER_WIDTHS for w in VF_MASTER_WEIGHTS]
+    master_keys: list[MasterKey] = [
+        (w, d) for d in VF_MASTER_WIDTHS for w in VF_MASTER_WEIGHTS
+    ]
 
-    spec_ds = build_designspace(master_keys, {k: None for k in master_keys}, region, style)  # type: ignore[arg-type]
+    spec_ds = build_designspace(
+        master_keys, {k: None for k in master_keys}, region, style
+    )  # type: ignore[arg-type]
     ds_loaded = load_designspace(spec_ds)
     normalized_master_locs = [
         {ds_loaded.axes[k].tag: v for k, v in loc.items()}
@@ -338,7 +345,9 @@ def build_variable_font(
 
     source_path = Path(subset_font.reader.file.name)
     base_glyphs: dict[str, object] = {}
-    hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]] = {k: {} for k in master_keys}
+    hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]] = {
+        k: {} for k in master_keys
+    }
     gvar_variations: dict[str, list[TupleVariation]] = {}
 
     processed = 0
@@ -354,7 +363,9 @@ def build_variable_font(
                 gvar_variations[gname] = gvar_list
             processed += len(chunk_res)
             if processed >= next_report and processed < total_glyphs:
-                print(f"      Processed {processed}/{total_glyphs} glyphs ({time.time() - t0:.1f}s)...")
+                print(
+                    f"      Processed {processed}/{total_glyphs} glyphs ({time.time() - t0:.1f}s)..."
+                )
                 next_report += 2500
 
     if n_workers == 1:
@@ -415,10 +426,27 @@ def main() -> None:
         description="Build 2-axis (wght x wdth) Variable Fonts for GenSou Sans and GenSou Serif.",
         suggest_on_error=True,
     )
-    parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")
-    parser.add_argument("--style", choices=[*STYLES.keys(), "all"], default="all", help="Target style(s) (default: all)")
-    parser.add_argument("--sources-dir", type=Path, default=Path("sources"), help="Upstream OTF directory (default: sources)")
-    parser.add_argument("--out-dir", type=Path, default=Path("dist"), help="Output base directory (default: dist)")
+    parser.add_argument(
+        "--region", default="jp", help="Target region(s), comma-separated (default: jp)"
+    )
+    parser.add_argument(
+        "--style",
+        choices=[*STYLES.keys(), "all"],
+        default="all",
+        help="Target style(s) (default: all)",
+    )
+    parser.add_argument(
+        "--sources-dir",
+        type=Path,
+        default=Path("sources"),
+        help="Upstream OTF directory (default: sources)",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=Path("dist"),
+        help="Output base directory (default: dist)",
+    )
     args = parser.parse_args()
     ensure_source_date_epoch()
 

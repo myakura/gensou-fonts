@@ -33,7 +33,7 @@ def ensure_source_date_epoch() -> int:
             timeout=5,
         )
         epoch = int(res.stdout.strip())
-    except ( subprocess.SubprocessError, OSError, ValueError ):
+    except subprocess.SubprocessError, OSError, ValueError:
         epoch = DEFAULT_SOURCE_DATE_EPOCH
     os.environ["SOURCE_DATE_EPOCH"] = str(epoch)
     return epoch
@@ -75,7 +75,9 @@ def parse_region_tokens(spec: str) -> list[str]:
         if not val:
             raise ValueError(f"Empty region entry in '{spec}'.")
         if val not in valid:
-            raise ValueError(f"Invalid region '{part.strip()}': choose from {sorted(valid)}")
+            raise ValueError(
+                f"Invalid region '{part.strip()}': choose from {sorted(valid)}"
+            )
         if val not in items:
             items.append(val)
     return list(REGIONS.keys()) if "all" in items else items
@@ -415,4 +417,3 @@ VF_NAMED_WIDTHS = [70, 75, 80, 88, 100]
 VF_NAMED_WEIGHTS = [250, 300, 400, 500, 600, 700, 900]
 VF_MASTER_WEIGHTS = [250.0, 400.0, 900.0]
 VF_MASTER_WIDTHS = [100.0, 70.0]
-

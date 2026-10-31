@@ -177,9 +177,13 @@ def validate_axes(wdth: float, wght: float) -> None:
     min_wdth, max_wdth = min(VF_MASTER_WIDTHS), max(VF_MASTER_WIDTHS)
     min_wght, max_wght = min(VF_MASTER_WEIGHTS), max(VF_MASTER_WEIGHTS)
     if not (min_wdth <= wdth <= max_wdth):
-        raise ValueError(f"wdth={wdth} is outside supported range [{min_wdth}, {max_wdth}]")
+        raise ValueError(
+            f"wdth={wdth} is outside supported range [{min_wdth}, {max_wdth}]"
+        )
     if not (min_wght <= wght <= max_wght):
-        raise ValueError(f"wght={wght} is outside supported range [{min_wght}, {max_wght}]")
+        raise ValueError(
+            f"wght={wght} is outside supported range [{min_wght}, {max_wght}]"
+        )
 
 
 MAX_GLYPH_CANVAS_SIZE = 4096
@@ -196,7 +200,9 @@ def parse_presets(spec: str) -> list[tuple[float, float]]:
         if not part:
             continue
         if ":" not in part:
-            raise ValueError(f"Invalid preset '{part}': expected 'wdth:wght' (e.g. '70:900')")
+            raise ValueError(
+                f"Invalid preset '{part}': expected 'wdth:wght' (e.g. '70:900')"
+            )
         wdth_s, wght_s = part.split(":", 1)
         wdth, wght = float(wdth_s), float(wght_s)
         validate_axes(wdth, wght)
@@ -243,7 +249,9 @@ def render_glyph_diff(
         u_cmap = u_font.getBestCmap()
         o_cmap = o_font.getBestCmap()
         if cp not in o_cmap:
-            raise ValueError(f"Codepoint U+{cp:04X} ({chr(cp)}) is not mapped in {vf_path.name}")
+            raise ValueError(
+                f"Codepoint U+{cp:04X} ({chr(cp)}) is not mapped in {vf_path.name}"
+            )
         o_gname = o_cmap[cp]
         u_gname = u_cmap.get(cp, o_gname)
 
@@ -277,7 +285,9 @@ def render_glyph_diff(
     panel_diff[~mask_u & mask_o] = [0, 0, 220]
 
     sep = np.full((size, 6, 3), 128, dtype=np.uint8)
-    write_png_atomic(out_path, np.concatenate([panel_u, sep, panel_o, sep, panel_diff], axis=1))
+    write_png_atomic(
+        out_path, np.concatenate([panel_u, sep, panel_o, sep, panel_diff], axis=1)
+    )
     return int((mask_u & ~mask_o).sum()), int((~mask_u & mask_o).sum())
 
 
@@ -317,7 +327,11 @@ def apply_gpos_layout(
             return 0.0
         val = float(getattr(obj, val_attr, 0) or 0)
         dev = getattr(obj, dev_attr, None)
-        if dev is not None and getattr(dev, "DeltaFormat", 0) == 0x8000 and vsi is not None:
+        if (
+            dev is not None
+            and getattr(dev, "DeltaFormat", 0) == 0x8000
+            and vsi is not None
+        ):
             var_idx = (dev.StartSize << 16) + dev.EndSize
             val += float(round(vsi[var_idx]))
         return val
@@ -364,7 +378,12 @@ def apply_gpos_layout(
                         x_pla[i] = x_pla[b_idx] - sum(x_adv[b_idx:i]) + (bx - mx)
                         y_pla[i] = y_pla[b_idx] + (by - my)
         if any(
-            (getattr(s, "ExtSubTable", s).LookupType if lkp.LookupType == 9 else lkp.LookupType) == 2
+            (
+                getattr(s, "ExtSubTable", s).LookupType
+                if lkp.LookupType == 9
+                else lkp.LookupType
+            )
+            == 2
             for s in lkp.SubTable
         ):
             for i in range(n - 1):
@@ -378,7 +397,9 @@ def apply_gpos_layout(
                         matched = False
                         for pvr in pset.PairValueRecord:
                             if pvr.SecondGlyph == g2:
-                                x_adv[i] += eval_val(pvr.Value1, "XAdvance", "XAdvDevice")
+                                x_adv[i] += eval_val(
+                                    pvr.Value1, "XAdvance", "XAdvDevice"
+                                )
                                 matched = True
                                 break
                         if matched:
@@ -438,7 +459,9 @@ def render_line_specimen(
         cmap = o_font.getBestCmap()
         for ch in text:
             if ord(ch) not in cmap:
-                raise ValueError(f"Character '{ch}' (U+{ord(ch):04X}) is not mapped in {vf_path.name}")
+                raise ValueError(
+                    f"Character '{ch}' (U+{ord(ch):04X}) is not mapped in {vf_path.name}"
+                )
         gnames = [cmap[ord(ch)] for ch in text]
 
         for idx, (wdth, wght) in enumerate(presets):
@@ -452,10 +475,14 @@ def render_line_specimen(
                 pen = FlattenPen(gs)
                 gs[gname].draw(pen)
                 for contour in pen.contours:
-                    line_contours.append([(px + x_cursor + dx, py + dy) for px, py in contour])
+                    line_contours.append(
+                        [(px + x_cursor + dx, py + dy) for px, py in contour]
+                    )
                 x_cursor += adv
 
-            mask = rasterize_contours(line_contours, width_px, row_height, 0.0, 900.0, scale)
+            mask = rasterize_contours(
+                line_contours, width_px, row_height, 0.0, 900.0, scale
+            )
             img = np.full((row_height, width_px, 3), 255, dtype=np.uint8)
             img[mask] = 0
             rows.append(img)
@@ -469,7 +496,9 @@ def _add_common_args(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("--region", choices=list(REGIONS.keys()), default="jp")
     sub.add_argument("--style", choices=list(STYLES.keys()), default="sans")
     sub.add_argument("--dist-dir", type=Path, default=Path("dist"))
-    sub.add_argument("-o", "--output", type=Path, required=True, help="Output PNG file path")
+    sub.add_argument(
+        "-o", "--output", type=Path, required=True, help="Output PNG file path"
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -485,7 +514,9 @@ def build_parser() -> argparse.ArgumentParser:
         suggest_on_error=True,
     )
     _add_common_args(glyph_p)
-    glyph_p.add_argument("--char", required=True, help="Single char ('弣') or hex ('5f23', 'U+5F23')")
+    glyph_p.add_argument(
+        "--char", required=True, help="Single char ('弣') or hex ('5f23', 'U+5F23')"
+    )
     glyph_p.add_argument("--wght", type=float, default=900.0)
     glyph_p.add_argument("--wdth", type=float, default=100.0)
     glyph_p.add_argument("--size", type=int, default=300)

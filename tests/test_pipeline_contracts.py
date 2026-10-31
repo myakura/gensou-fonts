@@ -16,8 +16,13 @@ class PipelineContractsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_str:
             vf_path = write_tiny_vf(Path(tmp_str) / "Tiny-VF.ttf")
             for style in STYLES.values():
-                with self.subTest(style=style.key), contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(verify_pipeline_contracts(REGIONS["jp"], style, vf_path), [])
+                with (
+                    self.subTest(style=style.key),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(
+                        verify_pipeline_contracts(REGIONS["jp"], style, vf_path), []
+                    )
 
 
 if __name__ == "__main__":
