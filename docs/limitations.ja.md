@@ -28,7 +28,11 @@ font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
   * `mark`（マーク位置合わせ）は、注音符号の声調記号（`U+02EA`・`U+02EB`・`U+0300`・`U+0301`・`U+0307`・`U+030C`の計6グリフ）を47個の注音符号基底グリフのアンカー位置に配置する。
 * 縦書き用の`vert`、`vpal`、`vhal`、`vkrn`の4種のフィーチャーは、縦書きメトリクステーブルとあわせて省いている。
 
-[`scripts/vf_synthesis.py`](../scripts/vf_synthesis.py)の`classify_yakumono()`、`is_fullwidth_kana()`、`transform_condensed_glyph()`では、`wdth=70`に向けて全角の括弧・句読点の前アキ・後ろアキを`28%`まで縮め、全角仮名の余剰サイドベアリングを`35%`（片側下限`10 UPM`）まで削る処理をグリフの輪郭座標と`hmtx`・`HVAR`に直接書き込んでいる。[`scripts/vf_tables.py`](../scripts/vf_tables.py)の`build_master_gpos_gdef()`は、`wdth=70`マスターにおける`GPOS`補正量を各グリフ種別のサイドベアリング圧縮率（始まり・終わり約物は`0.28` / `0.75`、中黒類は`0.48`、仮名は`0.35`、プロポーショナル欧文は`0.76`）に合わせて減衰させ、`wdth=100`では上流の`GPOS`と一致しつつ`wdth=70`でも文字同士が重ならない2軸`GDEF.VarStore`を生成する。
+[`scripts/vf_synthesis.py`](../scripts/vf_synthesis.py)の`classify_yakumono()`、`is_fullwidth_kana()`、`transform_condensed_glyph()`では、`wdth=70`に向けて全角の括弧・句読点のサイドベアリングを縮め（始まり・終わり約物は`0.28` / `0.75`、中黒類は`0.48`）、全角仮名の余剰サイドベアリングを`35%`（片側下限`10 UPM`）まで削る処理をグリフの輪郭座標と`hmtx`・`HVAR`に直接書き込んでいる。[`scripts/vf_tables.py`](../scripts/vf_tables.py)の`build_master_gpos_gdef()`は、`wdth=100`では上流の`GPOS`と一致しつつ、`wdth=70`マスターにおける`GPOS`補正量をLookup種別ごとに次のようにスケーリングして2軸`GDEF.VarStore`（5 Region）を生成する。
+
+* `palt`・`halt`（`SinglePos`、LookupType 1）は、`transform_condensed_glyph()`で合成した各ウエイトの輪郭から標準幅と長体のサイドベアリング（`lsb100`、`rsb100`、`lsb70`、`rsb70`）を計測し、左右の補正量（`dl100 = xp100`、`dr100 = xa100 - xp100`）にグリフごとの実測比`min(1.0, max(0.0, lsb70) / lsb100)`と`min(1.0, max(0.0, rsb70) / rsb100)`（`wdth=100`側のサイドベアリングが`<= 0.0`のときは`0.0`）を掛け、負の補正量は`-round(max(0.0, lsb70))`および`-round(max(0.0, rsb70))`を下限としてクランプしたうえで`XPlacement = dl70`、`XAdvance = dl70 + dr70`を設定する。
+* `mark`（`MarkBasePos`、LookupType 4）は、`wdth=70`においてマークと基底グリフのアンカーの`XCoordinate`を`target_wdth_ratio`（`0.70`）倍にスケーリングし、`YCoordinate`はそのまま維持する。
+* `kern`（`PairPos`、`ExtensionPos` LookupType 9内のLookupType 2）は、Format 1（グリフペア）ではペアのいずれかのコードポイントが`U+3000`以上のときに`kana_sb_scale`（`0.35`）、それ以外のときに`prop_sb_scale`（`0.76`）を`Value1.XAdvance`に掛ける。Format 2（クラスペア）では、`SourceHanSerifJP-VF.otf`の仮名カーニングクラスを含め、すべてのクラスペアの`Value1.XAdvance`に`prop_sb_scale`（`0.76`）を掛ける。
 
 
 ### `GSUB`と未マップグリフ（字形置換・異体字・合字）

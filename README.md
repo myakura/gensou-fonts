@@ -26,7 +26,7 @@ Each release on [Releases](../../releases) provides two archives per typeface (S
 ## Condensed spacing
 
 * At `wdth=70`, horizontal skeleton scaling preserves a target minimum total sidebearing (`lsb + rsb`) of `12 UPM` on CJK ideographs so dense characters do not collide at `Black` (`900`). After TrueType quadratic spline conversion and integer rounding, the verified floor is `10.5 UPM` (`11.7 UPM` in Sans and `11.0 UPM` in Serif at `wdth=70, wght=900`).
-* Because the build omits `GPOS` (`palt` and `halt`), full-width brackets (`「」（）`), punctuation (`、。`), middle dots (`・`), and full-width kana trim their excess whitespace directly in `hmtx` and `HVAR` as `wdth` decreases. At `wdth=70`, punctuation and brackets narrow to `402-682 UPM` and full-width kana narrow to `483-700 UPM` instead of keeping a uniform `700 UPM` cell.
+* The build retains and synthesizes horizontal `GPOS` features (`palt`, `halt`, `kern`, and `mark`) across both axes (`wght` and `wdth`). As a separate, additional change so condensed text has balanced spacing even when OpenType features are not enabled, full-width brackets (`「」（）`), punctuation (`、。`), middle dots (`・`), and full-width kana also trim their excess whitespace directly in `hmtx` and `HVAR` as `wdth` decreases. At `wdth=70`, punctuation and brackets narrow to `402-682 UPM` and full-width kana narrow to `483-700 UPM` instead of keeping a uniform `700 UPM` cell.
 
 
 ## Documentation
