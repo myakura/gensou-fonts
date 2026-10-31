@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Package built Variable and Static fonts into per-style release bundles with
 ZIP archives, SHA256SUMS.txt, and style-specific RELEASE_NOTES.md for GitHub Releases.
@@ -23,18 +22,18 @@ Usage:
 import argparse
 import datetime
 import os
-from pathlib import Path
 import re
 import shutil
 import sys
 import tempfile
 import zipfile
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (
+    FONT_VERSION,
     REGIONS,
     STYLES,
-    FONT_VERSION,
     RegionConfig,
     StyleConfig,
     compute_sha256,

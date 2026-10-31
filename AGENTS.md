@@ -10,6 +10,7 @@ GenSou Fonts (`gensou-fonts`) is a Python build and verification pipeline that s
 * Build variable and static fonts and verify them with `uv run python scripts/build_all.py --region jp --style all --bail`.
 * Run regression and invariant checks with `uv run python scripts/verify.py --region jp --style all --bail`, or filter specific axes with `uv run python scripts/verify.py --bail --region JP --wdth 70,75,80,88 --wght 400,700`.
 * Run unit tests and pipeline contract checks, which need no built fonts, with `uv run python -m unittest discover -s tests -v`. Add regression tests for bug fixes under `tests/`.
+* Check lint and formatting with `uv run ruff check` and `uv run ruff format --check`.
 * Compare two builds table by table with `uv run python scripts/compare_builds.py <before>/jp dist/jp`, where `<before>` is a copy of `dist/` built from `main`.
 * Render glyph diff or line specimen PNGs with `uv run python scripts/preview.py glyph --style sans --char 弣 -o diff.png` and `uv run python scripts/preview.py line --style sans --text "機械翻訳" -o line.png`.
 * Package release archives with `uv run python scripts/package_release.py --region jp --style all`.

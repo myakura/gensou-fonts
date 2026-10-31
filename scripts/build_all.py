@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Build both Variable Fonts (`wght` x `wdth`) and Static condensed
 (ExtraCondensed / Condensed / MediumCondensed / SemiCondensed)
@@ -11,27 +10,27 @@ Usage:
 """
 
 import argparse
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from build_vf import build_variable_font
 from config import (
+    DEFAULT_STATIC_WEIGHTS,
+    DEFAULT_STATIC_WIDTHS,
+    FONT_VERSION,
     REGIONS,
     STYLES,
-    FONT_VERSION,
-    DEFAULT_STATIC_WIDTHS,
-    DEFAULT_STATIC_WEIGHTS,
     ensure_source_date_epoch,
     ensure_supported_region,
     parse_int_tokens,
     parse_region_tokens,
 )
-from build_vf import build_variable_font
-from vf_tables import prepare_working_font
 from export_static import export_instances
 from package_release import package_region
 from verify import verify_style
+from vf_tables import prepare_working_font
 
 
 def main() -> None:

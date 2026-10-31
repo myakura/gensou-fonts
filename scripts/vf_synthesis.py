@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Geometric outline synthesis and condensation transformations for GenSou Fonts.
 
@@ -11,12 +10,12 @@ Provides:
 - Condensed outline coordinate synthesis (`transform_condensed_glyph`)
 """
 
-from dataclasses import dataclass
-from pathlib import Path
 import sys
 import unicodedata
-import numpy as np
+from dataclasses import dataclass
+from pathlib import Path
 
+import numpy as np
 from fontTools.pens.cu2quPen import Cu2QuMultiPen
 from fontTools.pens.recordingPen import RecordingPen
 
@@ -189,11 +188,14 @@ def eval_avar_wght(
     return float(np.interp(u, [k for k, _ in segs], [v for _, v in segs]))
 
 
+_DEFAULT_CONDENSATION_PARAMS = CondensationParams()
+
+
 def classify_yakumono(
     ch: str,
     lsb: float,
     rsb: float,
-    params: CondensationParams = CondensationParams(),
+    params: CondensationParams = _DEFAULT_CONDENSATION_PARAMS,
 ) -> str | None:
     """Classify full-width CJK punctuation into 'opening', 'closing', or 'centered'."""
     if not ch:
@@ -382,7 +384,7 @@ def transform_condensed_glyph(
     skel_pts = pts_250 - style.gamma_skel * (pts_900 - pts_250)
     xmax_400 = float(np.max(pts_400[oncurve_indices, 0]))
 
-    new_adv = int(round(cls.adv_w * params.target_wdth_ratio))
+    new_adv = round(cls.adv_w * params.target_wdth_ratio)
     curve_quads: CurveQuads | None = None
     if not cls.is_proportional and not cls.is_zero_adv and cls.yakumono_kind is None:
         v_stems = fast_count_vertical_stems(ops_250, ys_scan)
@@ -438,13 +440,13 @@ def transform_condensed_glyph(
             c_xmax = float(np.max(cond_x[oncurve_indices]))
             c_width = c_xmax - c_xmin
             if cls.ch in TABULAR_DIGITS:
-                new_adv_w = int(round(aw * params.tabular_digit_adv_ratio))
+                new_adv_w = round(aw * params.tabular_digit_adv_ratio)
                 target_xmin = 0.5 * (new_adv_w - c_width)
             else:
-                new_lsb = int(round(params.prop_sb_scale * lsb_w))
-                new_rsb = int(round(params.prop_sb_scale * rsb_w))
+                new_lsb = round(params.prop_sb_scale * lsb_w)
+                new_rsb = round(params.prop_sb_scale * rsb_w)
                 target_xmin = float(new_lsb)
-                new_adv_w = new_lsb + int(round(c_width)) + new_rsb
+                new_adv_w = new_lsb + round(c_width) + new_rsb
             cond_pts[:, 0] = np.round(cond_x + (target_xmin - c_xmin), 2)
             cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
         elif cls.yakumono_kind is not None:
@@ -461,15 +463,15 @@ def transform_condensed_glyph(
             c_xmax = float(np.max(cond_x[oncurve_indices]))
             c_width = c_xmax - c_xmin
             if cls.yakumono_kind == "opening":
-                new_lsb = int(round(params.yakumono_open_lsb_scale * lsb_w))
-                new_rsb = int(round(params.yakumono_open_rsb_scale * rsb_w))
+                new_lsb = round(params.yakumono_open_lsb_scale * lsb_w)
+                new_rsb = round(params.yakumono_open_rsb_scale * rsb_w)
             elif cls.yakumono_kind == "closing":
-                new_lsb = int(round(params.yakumono_close_lsb_scale * lsb_w))
-                new_rsb = int(round(params.yakumono_close_rsb_scale * rsb_w))
+                new_lsb = round(params.yakumono_close_lsb_scale * lsb_w)
+                new_rsb = round(params.yakumono_close_rsb_scale * rsb_w)
             else:
-                new_lsb = int(round(params.yakumono_center_sb_scale * lsb_w))
-                new_rsb = int(round(params.yakumono_center_sb_scale * rsb_w))
-            new_adv_w = new_lsb + int(round(c_width)) + new_rsb
+                new_lsb = round(params.yakumono_center_sb_scale * lsb_w)
+                new_rsb = round(params.yakumono_center_sb_scale * rsb_w)
+            new_adv_w = new_lsb + round(c_width) + new_rsb
             cond_pts[:, 0] = np.round(cond_x + (new_lsb - c_xmin), 2)
             cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
         else:
@@ -502,17 +504,17 @@ def transform_condensed_glyph(
                     )
                     lsb_w, rsb_w = orig_xmin, aw - orig_xmax
                     c_width = c_xmax - c_xmin
-                    cell_lsb = max(params.kana_min_sb, int(round(c_xmin)))
-                    cell_rsb = max(params.kana_min_sb, int(round(new_adv - c_xmax)))
+                    cell_lsb = max(params.kana_min_sb, round(c_xmin))
+                    cell_rsb = max(params.kana_min_sb, round(new_adv - c_xmax))
                     new_lsb = max(
                         params.kana_min_sb,
-                        min(cell_lsb, int(round(params.kana_sb_scale * lsb_w))),
+                        min(cell_lsb, round(params.kana_sb_scale * lsb_w)),
                     )
                     new_rsb = max(
                         params.kana_min_sb,
-                        min(cell_rsb, int(round(params.kana_sb_scale * rsb_w))),
+                        min(cell_rsb, round(params.kana_sb_scale * rsb_w)),
                     )
-                    new_adv_w = min(new_adv, new_lsb + int(round(c_width)) + new_rsb)
+                    new_adv_w = min(new_adv, new_lsb + round(c_width) + new_rsb)
                     cond_x = cond_x + (new_lsb - c_xmin)
                 else:
                     min_single = min_sb_sum * 0.5

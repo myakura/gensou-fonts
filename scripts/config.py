@@ -1,14 +1,13 @@
-#!/usr/bin/env python3
 """
 Configuration and multi-region / multi-style metadata for GenSou Fonts.
 Supports JP, SC, TC, HK, and KR subsets of Adobe Source Han Sans & Source Han Serif.
 """
 
-from dataclasses import dataclass
 import hashlib
 import os
-from pathlib import Path
 import subprocess
+from dataclasses import dataclass
+from pathlib import Path
 
 # Fallback epoch (2026-01-01T00:00:00Z) if neither SOURCE_DATE_EPOCH nor git history is available.
 DEFAULT_SOURCE_DATE_EPOCH = 1767225600

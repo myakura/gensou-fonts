@@ -1,14 +1,13 @@
-#!/usr/bin/env python3
 """
 Multiprocessing glyph outline and metric verification workers for GenSou Fonts.
 """
 
-from dataclasses import dataclass
 import multiprocessing as mp
-from pathlib import Path
 import sys
-import numpy as np
+from dataclasses import dataclass
+from pathlib import Path
 
+import numpy as np
 from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.perimeterPen import PerimeterPen

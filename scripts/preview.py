@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Visual preview and upstream diff PNG generator for GenSou Fonts.
 
@@ -15,17 +14,20 @@ Usage:
 """
 
 import argparse
-from pathlib import Path
 import struct
 import sys
 import tempfile
 import zlib
+from pathlib import Path
+
 import numpy as np
 from fontTools.pens.basePen import BasePen
 from fontTools.ttLib import TTFont
 from fontTools.varLib.varStore import VarStoreInstancer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import itertools
+
 from config import (
     REGIONS,
     STYLES,
@@ -109,7 +111,7 @@ def rasterize_contours(
         if len(c) < 2:
             continue
         pts = np.array(c + [c[0]], dtype=np.float64)
-        for (xa, ya), (xb, yb) in zip(pts[:-1], pts[1:]):
+        for (xa, ya), (xb, yb) in itertools.pairwise(pts):
             if ya == yb:
                 continue
             up = ya < yb
@@ -160,7 +162,7 @@ def parse_codepoint(spec: str) -> int:
     if not s:
         raise ValueError("Character/codepoint specification must not be empty")
     if s.upper().startswith(("U+", "0X")):
-        return int(s[2:], 16)
+        return int(s, 0)
     if len(s) == 1:
         return ord(s)
     try:
@@ -413,8 +415,8 @@ def render_line_specimen(
     if scale <= 0.0:
         raise ValueError(f"Scale must be > 0, got {scale}")
 
-    row_height = max(1, int(round(1100.0 * scale)))
-    width_px = max(16, int(round(len(text) * 1000.0 * scale)) + 10)
+    row_height = max(1, round(1100.0 * scale))
+    width_px = max(16, round(len(text) * 1000.0 * scale) + 10)
     if row_height > MAX_SPECIMEN_ROW_HEIGHT_PX or width_px > MAX_SPECIMEN_WIDTH_PX:
         raise ValueError(
             f"Specimen dimensions ({width_px}x{row_height} px per row) exceed maximum "

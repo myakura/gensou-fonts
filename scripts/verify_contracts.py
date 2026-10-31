@@ -1,14 +1,13 @@
-#!/usr/bin/env python3
 """
 Static font verification, pipeline boundary contract self-tests, and failure output formatters.
 """
 
 import contextlib
 import io
-from pathlib import Path
 import struct
 import sys
 import tempfile
+from pathlib import Path
 
 from fontTools.ttLib import TTFont
 

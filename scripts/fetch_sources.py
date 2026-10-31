@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Download and verify official Adobe Source Han Sans & Source Han Serif Variable OTF
 subset fonts into `sources/<region>/`.
@@ -9,10 +8,10 @@ Usage:
 """
 
 import argparse
-from pathlib import Path
 import shutil
 import sys
 import urllib.request
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (

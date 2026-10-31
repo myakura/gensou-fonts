@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 OpenType Variable Font table configuration, upstream source preparation, and DesignSpace assembly.
 
@@ -11,11 +10,11 @@ Provides:
 """
 
 import copy
-from pathlib import Path
 import sys
 import time
-import numpy as np
+from pathlib import Path
 
+import numpy as np
 from fontTools.designspaceLib import (
     AxisDescriptor,
     DesignSpaceDocument,
@@ -184,8 +183,8 @@ def configure_stat_and_names(
         wdth_stat_values.append(entry)
 
     stat_axes = [
-        dict(tag="wght", name="Weight", ordering=0, values=wght_stat_values),
-        dict(tag="wdth", name="Width", ordering=1, values=wdth_stat_values),
+        {"tag": "wght", "name": "Weight", "ordering": 0, "values": wght_stat_values},
+        {"tag": "wdth", "name": "Width", "ordering": 1, "values": wdth_stat_values},
     ]
     buildStatTable(vf, stat_axes, macNames=False)
 
@@ -285,9 +284,9 @@ def build_master_gpos_gdef(
             }
             single_geom_cache[gname] = res
             return res
-        adv250 = int(round(gset250[gname].width))
-        adv900 = int(round(gset900[gname].width))
-        adv_by_w = {w: int(round(adv250 + avar_t[w] * (adv900 - adv250))) for w in weights}
+        adv250 = round(gset250[gname].width)
+        adv900 = round(gset900[gname].width)
+        adv_by_w = {w: round(adv250 + avar_t[w] * (adv900 - adv250)) for w in weights}
         pts_by_w = {w: pts250 + avar_t[w] * (pts900 - pts250) for w in weights}
         pts400 = pts_by_w[400.0]
         oncurve = [i - 1 for i in np.cumsum([len(a) for _, a in ops250 if a])]
@@ -471,7 +470,7 @@ def build_master_gpos_gdef(
                 anc.Format = 1
                 mx = round(mx250 + tw * (mx900 - mx250))
                 my = round(my250 + tw * (my900 - my250))
-                anc.XCoordinate = int(round(mx * params.target_wdth_ratio)) if is_cond else int(mx)
+                anc.XCoordinate = round(mx * params.target_wdth_ratio) if is_cond else int(mx)
                 anc.YCoordinate = int(my)
                 mr.MarkAnchor = anc
                 st.MarkArray.MarkRecord.append(mr)
@@ -489,7 +488,7 @@ def build_master_gpos_gdef(
                     anc.Format = 1
                     bx = round(bx250 + tw * (bx900 - bx250))
                     by = round(by250 + tw * (by900 - by250))
-                    anc.XCoordinate = int(round(bx * params.target_wdth_ratio)) if is_cond else int(bx)
+                    anc.XCoordinate = round(bx * params.target_wdth_ratio) if is_cond else int(bx)
                     anc.YCoordinate = int(by)
                     br.BaseAnchor.append(anc)
                 st.BaseArray.BaseRecord.append(br)
@@ -498,7 +497,12 @@ def build_master_gpos_gdef(
             lkp.SubTableCount = 1
             lookups.append(lkp)
 
-        def make_single_lookup(items) -> ot.Lookup:
+        def make_single_lookup(
+            items,
+            tw: float = tw,
+            is_cond: bool = is_cond,
+            w: float = w,
+        ) -> ot.Lookup:
             lkp = ot.Lookup()
             lkp.LookupType = 1
             lkp.LookupFlag = 0
@@ -509,20 +513,20 @@ def build_master_gpos_gdef(
             st.Coverage.glyphs = [g for g, _ in items]
             st.Value = []
             for g, ((xp250, xp900), (xa250, xa900)) in items:
-                xp100 = int(round(xp250 + tw * (xp900 - xp250)))
-                xa100 = int(round(xa250 + tw * (xa900 - xa250)))
+                xp100 = round(xp250 + tw * (xp900 - xp250))
+                xa100 = round(xa250 + tw * (xa900 - xa250))
                 if is_cond:
                     lsb100, rsb100, lsb70, rsb70 = get_single_geom(g)[w]
                     rl = min(1.0, max(0.0, lsb70) / lsb100) if lsb100 > 0.0 else 0.0
                     rr = min(1.0, max(0.0, rsb70) / rsb100) if rsb100 > 0.0 else 0.0
                     dl100 = xp100
                     dr100 = xa100 - xp100
-                    dl70 = int(round(dl100 * rl))
-                    dr70 = int(round(dr100 * rr))
+                    dl70 = round(dl100 * rl)
+                    dr70 = round(dr100 * rr)
                     if dl100 < 0:
-                        dl70 = max(-int(round(max(0.0, lsb70))), dl70)
+                        dl70 = max(-round(max(0.0, lsb70)), dl70)
                     if dr100 < 0:
-                        dr70 = max(-int(round(max(0.0, rsb70))), dr70)
+                        dr70 = max(-round(max(0.0, rsb70)), dr70)
                     xp_val = dl70
                     xa_val = dl70 + dr70
                 else:
@@ -560,7 +564,7 @@ def build_master_gpos_gdef(
                     ps = ot.PairSet()
                     ps.PairValueRecord = []
                     for g2, (xa250, xa900), is_cjk in pvrs:
-                        xa100 = int(round(xa250 + tw * (xa900 - xa250)))
+                        xa100 = round(xa250 + tw * (xa900 - xa250))
                         scale = (
                             (params.kana_sb_scale if is_cjk else params.prop_sb_scale)
                             if is_cond
@@ -569,7 +573,7 @@ def build_master_gpos_gdef(
                         pvr = ot.PairValueRecord()
                         pvr.SecondGlyph = g2
                         vr1 = ValueRecord(4)
-                        vr1.XAdvance = int(round(xa100 * scale))
+                        vr1.XAdvance = round(xa100 * scale)
                         pvr.Value1 = vr1
                         pvr.Value2 = None
                         ps.PairValueRecord.append(pvr)
@@ -593,10 +597,10 @@ def build_master_gpos_gdef(
                     c1r = ot.Class1Record()
                     c1r.Class2Record = []
                     for xa250, xa900 in row:
-                        xa100 = int(round(xa250 + tw * (xa900 - xa250)))
+                        xa100 = round(xa250 + tw * (xa900 - xa250))
                         c2r = ot.Class2Record()
                         vr1 = ValueRecord(4)
-                        vr1.XAdvance = int(round(xa100 * scale))
+                        vr1.XAdvance = round(xa100 * scale)
                         c2r.Value1 = vr1
                         c2r.Value2 = None
                         c1r.Class2Record.append(c2r)
@@ -682,8 +686,8 @@ def assemble_master_ttfonts(
             base_f["GDEF"], base_f["GPOS"] = gpos_gdef_per_master[k]
         if "OS/2" in base_f:
             scale_d = k[1] / 100.0
-            base_f["OS/2"].ySubscriptXSize = int(round(base_f["OS/2"].ySubscriptXSize * scale_d))
-            base_f["OS/2"].ySuperscriptXSize = int(round(base_f["OS/2"].ySuperscriptXSize * scale_d))
+            base_f["OS/2"].ySubscriptXSize = round(base_f["OS/2"].ySubscriptXSize * scale_d)
+            base_f["OS/2"].ySuperscriptXSize = round(base_f["OS/2"].ySuperscriptXSize * scale_d)
         master_ttfonts[k] = base_f
     return master_ttfonts
 

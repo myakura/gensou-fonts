@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Export non-variable (static) ExtraCondensed / Condensed / MediumCondensed / SemiCondensed
 font families from GenSou Sans / GenSou Serif Variable Fonts (`GenSou{Sans,Serif}{REGION}-VF.ttf`).
@@ -19,22 +18,23 @@ Usage:
 
 import argparse
 import multiprocessing as mp
-from pathlib import Path
 import sys
 import tempfile
 import time
+from pathlib import Path
+
 from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont, OverlapMode
+from fontTools.varLib.instancer import OverlapMode, instantiateVariableFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (
+    DEFAULT_STATIC_WEIGHTS,
+    DEFAULT_STATIC_WIDTHS,
+    FONT_VERSION,
     REGIONS,
     STYLES,
-    FONT_VERSION,
-    WIDTH_META,
     WEIGHT_META,
-    DEFAULT_STATIC_WIDTHS,
-    DEFAULT_STATIC_WEIGHTS,
+    WIDTH_META,
     RegionConfig,
     StyleConfig,
     default_worker_count,
@@ -362,7 +362,7 @@ def export_instances(
         def _consume(results_iterable) -> None:
             for entry, dt in results_iterable:
                 print(
-                    f"  -> {str(entry['ps_name']):36s} ({entry['full_name_local']}) "
+                    f"  -> {entry['ps_name']!s:36s} ({entry['full_name_local']}) "
                     f"| TTF: {int(entry['ttf_kb']):5d} KB ({dt:.2f}s)"
                 )
                 manifest.append(entry)

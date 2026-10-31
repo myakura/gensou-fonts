@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Compare two builds table by table to confirm that a refactor left the fonts unchanged.
 
@@ -11,8 +10,8 @@ Usage:
 """
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from fontTools.ttLib import TTFont
 

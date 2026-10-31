@@ -1,15 +1,14 @@
 import contextlib
 import io
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from config import REGIONS, STYLES
-from verify_contracts import verify_pipeline_contracts
-
 from font_fixtures import write_tiny_vf
+from verify_contracts import verify_pipeline_contracts
 
 
 class PipelineContractsTest(unittest.TestCase):

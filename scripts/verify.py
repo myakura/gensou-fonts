@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Verification and regression test suite for GenSou Fonts Variable and Static builds.
 
@@ -14,10 +13,10 @@ Checks performed:
 """
 
 import argparse
-from pathlib import Path
 import sys
-import numpy as np
+from pathlib import Path
 
+import numpy as np
 from fontTools.ttLib import TTFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -286,8 +285,7 @@ def _check_wdth100_advance_widths(
         max_adv_diff = 0.0
         for u_g, o_g in glyph_pairs:
             d = abs(ug[u_g].width - og[o_g].width)
-            if d > max_adv_diff:
-                max_adv_diff = d
+            max_adv_diff = max(max_adv_diff, d)
             if d > 0.5:
                 bad_adv.append((d, o_g, g2c.get(o_g, 0)))
         adv_max_by_weight[w] = max_adv_diff
@@ -451,8 +449,7 @@ def _check_condensed_kana_and_latin_spacing(
             b = glyph_bounds(gs, g)
             if b:
                 sb_sum = b[0] + gs[g].width - b[2]
-                if sb_sum < kana_min_sb:
-                    kana_min_sb = sb_sum
+                kana_min_sb = min(kana_min_sb, sb_sum)
                 if sb_sum < kana_sb_floor:
                     bad_kana.append(f"{g} (U+{cp:04X} w{wght}: sb={sb_sum:.1f})")
 
