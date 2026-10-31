@@ -30,6 +30,8 @@ from fontTools.ttLib.tables.otBase import ValueRecord
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (
     FONT_VERSION,
+    OFL_LICENSE_DESCRIPTION,
+    OFL_LICENSE_URL,
     VF_MASTER_WEIGHTS,
     VF_MASTER_WIDTHS,
     VF_NAMED_WEIGHTS,
@@ -220,14 +222,8 @@ def configure_stat_and_names(
     name_tbl.setName(f"{FONT_VERSION};{ps_vf_name}", 3, 3, 1, en_lang)
     name_tbl.setName(style.version_string(region), 5, 3, 1, en_lang)
     name_tbl.setName(ps_vf_name, 6, 3, 1, en_lang)
-    name_tbl.setName(
-        "This Font Software is licensed under the SIL Open Font License, Version 1.1.",
-        13,
-        3,
-        1,
-        en_lang,
-    )
-    name_tbl.setName("https://openfontlicense.org", 14, 3, 1, en_lang)
+    name_tbl.setName(OFL_LICENSE_DESCRIPTION, 13, 3, 1, en_lang)
+    name_tbl.setName(OFL_LICENSE_URL, 14, 3, 1, en_lang)
     name_tbl.setName(family_ps, 25, 3, 1, en_lang)
 
 

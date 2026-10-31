@@ -250,6 +250,12 @@ class StyleConfig:
         )
 
 
+OFL_LICENSE_DESCRIPTION = (
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1."
+)
+OFL_LICENSE_URL = "https://openfontlicense.org"
+
+
 REGIONS: dict[str, RegionConfig] = {
     "jp": RegionConfig(
         key="jp",
