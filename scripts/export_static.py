@@ -405,8 +405,12 @@ def export_instances(
 
         manifest_path = static_manifest_path(out_dir, style)
         staged_manifest = stage_dir / manifest_path.name
+        serialized_manifest = [
+            {**entry, "ttf_path": Path(str(entry["ttf_path"])).name}
+            for entry in manifest
+        ]
         staged_manifest.write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            json.dumps(serialized_manifest, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
         staged_manifest.replace(manifest_path)

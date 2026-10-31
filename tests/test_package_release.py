@@ -83,10 +83,14 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
             extra_ttf = stat_dir / "GenSouSansJPExtra-Rogue.ttf"
             extra_ttf.write_bytes(b"rogue-ttf")
 
+            moved_dist = Path(tmp_str) / "moved_dist"
+            dist_dir.replace(moved_dist)
+            rel_dir = moved_dist / "releases"
+
             package_region(
                 region=REGIONS["jp"],
                 style_keys=["sans"],
-                dist_dir=dist_dir,
+                dist_dir=moved_dist,
                 releases_base_dir=rel_dir,
                 version_tag="v0.100",
                 repo_root=repo_root,

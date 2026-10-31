@@ -150,7 +150,16 @@ def load_static_manifest(
         raise TypeError(
             f"Invalid static manifest for '{style.key}' in {manifest_path}: expected a JSON list."
         )
-    return loaded
+    resolved: list[dict[str, str | int]] = []
+    for item in loaded:
+        if not isinstance(item, dict) or "ttf_path" not in item:
+            raise ValueError(
+                f"Invalid static manifest entry for '{style.key}' in {manifest_path}: expected object with 'ttf_path'."
+            )
+        raw_path = Path(str(item["ttf_path"]))
+        ttf_path = raw_path if raw_path.is_absolute() else static_dir / raw_path
+        resolved.append({**item, "ttf_path": str(ttf_path)})
+    return resolved
 
 
 def package_style(
