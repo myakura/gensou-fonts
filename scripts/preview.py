@@ -162,7 +162,7 @@ def parse_codepoint(spec: str) -> int:
     if not s:
         raise ValueError("Character/codepoint specification must not be empty")
     if s.upper().startswith(("U+", "0X")):
-        return int(s, 0)
+        return int(s[2:], 16)  # noqa: FURB166 — U+ is not a Python int literal prefix
     if len(s) == 1:
         return ord(s)
     try:
