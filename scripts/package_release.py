@@ -91,10 +91,19 @@ def create_zip_archive(
     return zip_path.stat().st_size, compute_sha256(zip_path)
 
 
+_OFL_COPYRIGHT_NEEDLE = "Copyright 2014-2025 Adobe"
+
+
 def render_style_ofl_text(repo_root: Path, style: StyleConfig) -> str:
-    text = (repo_root / "OFL.txt").read_text(encoding="utf-8")
+    ofl_path = repo_root / "OFL.txt"
+    text = ofl_path.read_text(encoding="utf-8")
+    count = text.count(_OFL_COPYRIGHT_NEEDLE)
+    if count != 1:
+        raise ValueError(
+            f"Expected {_OFL_COPYRIGHT_NEEDLE!r} exactly once in {ofl_path}, found {count}."
+        )
     return text.replace(
-        "Copyright 2014-2025 Adobe", f"Copyright {style.copyright_years} Adobe", 1
+        _OFL_COPYRIGHT_NEEDLE, f"Copyright {style.copyright_years} Adobe", 1
     )
 
 
