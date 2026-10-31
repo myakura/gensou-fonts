@@ -2,13 +2,13 @@
 Package built Variable and Static fonts into per-style release bundles with
 ZIP archives, SHA256SUMS.txt, and style-specific RELEASE_NOTES.md for GitHub Releases.
 
-Produces separate release directories per style under `dist/releases/`:
-  - dist/releases/sans-v<version>/
+Produces separate release directories per region and style under `dist/releases/<region>/`:
+  - dist/releases/<region>/sans-v<version>/
       - GenSouSans<REGION>-Variable-v<version>.zip
       - GenSouSans<REGION>-Static-v<version>.zip
       - SHA256SUMS.txt
       - RELEASE_NOTES.md
-  - dist/releases/serif-v<version>/
+  - dist/releases/<region>/serif-v<version>/
       - GenSouSerif<REGION>-Variable-v<version>.zip
       - GenSouSerif<REGION>-Static-v<version>.zip
       - SHA256SUMS.txt
@@ -21,6 +21,7 @@ Usage:
 
 import argparse
 import datetime
+import json
 import os
 import re
 import shutil
@@ -41,6 +42,7 @@ from config import (
     ensure_supported_region,
     parse_region_tokens,
 )
+from export_static import static_manifest_path
 
 _VERSION_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -134,6 +136,32 @@ def count_static_dimensions(
     return len(widths_seen), len(weights_seen)
 
 
+def load_static_manifest(
+    static_dir: Path,
+    style: StyleConfig,
+) -> list[dict[str, str | int]]:
+    manifest_path = static_manifest_path(static_dir, style)
+    if not manifest_path.exists():
+        raise FileNotFoundError(
+            f"Missing static manifest for '{style.key}': {manifest_path}"
+        )
+    loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(loaded, list):
+        raise TypeError(
+            f"Invalid static manifest for '{style.key}' in {manifest_path}: expected a JSON list."
+        )
+    resolved: list[dict[str, str | int]] = []
+    for item in loaded:
+        if not isinstance(item, dict) or "ttf_path" not in item:
+            raise ValueError(
+                f"Invalid static manifest entry for '{style.key}' in {manifest_path}: expected object with 'ttf_path'."
+            )
+        raw_path = Path(str(item["ttf_path"]))
+        ttf_path = raw_path if raw_path.is_absolute() else static_dir / raw_path
+        resolved.append({**item, "ttf_path": str(ttf_path)})
+    return resolved
+
+
 def package_style(
     region: RegionConfig,
     style: StyleConfig,
@@ -156,23 +184,18 @@ def package_style(
 
     static_ttfs: list[Path] = []
     if include_static:
-        if static_manifest is not None:
-            if not static_manifest:
-                raise FileNotFoundError(f"Static manifest for '{style.key}' is empty.")
-            static_ttfs = [Path(str(m["ttf_path"])) for m in static_manifest]
-            missing = [str(p) for p in static_ttfs if not p.exists()]
-            if missing:
-                raise FileNotFoundError(
-                    f"Missing static font file(s) referenced in manifest for '{style.key}': {missing}"
-                )
-        else:
-            static_base = dist_dir / region.key / "static"
-            if static_base.exists():
-                static_ttfs = sorted(static_base.glob(f"{family_ps}*.ttf"))
-            if not static_ttfs:
-                raise FileNotFoundError(
-                    f"Missing static font files for '{style.key}' in {static_base}"
-                )
+        if static_manifest is None:
+            static_manifest = load_static_manifest(
+                dist_dir / region.key / "static", style
+            )
+        if not static_manifest:
+            raise FileNotFoundError(f"Static manifest for '{style.key}' is empty.")
+        static_ttfs = [Path(str(m["ttf_path"])) for m in static_manifest]
+        missing = [str(p) for p in static_ttfs if not p.exists()]
+        if missing:
+            raise FileNotFoundError(
+                f"Missing static font file(s) referenced in manifest for '{style.key}': {missing}"
+            )
 
     def _pack_bundle(kind: str, desc: str, font_paths: list[Path]) -> None:
         stem = f"{family_ps}-{kind}-{version_tag}"
@@ -262,17 +285,18 @@ def package_region(
 ) -> dict[str, list[dict[str, str | int]]]:
     ensure_supported_region(region)
     version_tag = validate_version_tag(version_tag)
-    releases_base_dir.mkdir(parents=True, exist_ok=True)
+    region_releases_dir = releases_base_dir / region.key
+    region_releases_dir.mkdir(parents=True, exist_ok=True)
     results: dict[str, list[dict[str, str | int]]] = {}
     for s_key in style_keys:
         style = STYLES[s_key]
-        style_release_dir = releases_base_dir / f"{style.key}-{version_tag}"
+        style_release_dir = region_releases_dir / f"{style.key}-{version_tag}"
         style_manifest = (
             static_manifests.get(s_key) if static_manifests is not None else None
         )
         with tempfile.TemporaryDirectory(
             prefix=f".{style.key}-{version_tag}.staging-",
-            dir=releases_base_dir,
+            dir=region_releases_dir,
         ) as tmp_dir_str:
             staging_dir = Path(tmp_dir_str)
             assets = package_style(
@@ -296,7 +320,7 @@ def package_region(
             )
 
             backup_dir = (
-                releases_base_dir / f".{style.key}-{version_tag}.old-{os.getpid()}"
+                region_releases_dir / f".{style.key}-{version_tag}.old-{os.getpid()}"
             )
             if backup_dir.exists():
                 shutil.rmtree(backup_dir)

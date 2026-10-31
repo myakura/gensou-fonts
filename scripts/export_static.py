@@ -17,6 +17,7 @@ Usage:
 """
 
 import argparse
+import json
 import multiprocessing as mp
 import sys
 import tempfile
@@ -328,6 +329,10 @@ def _export_one_static(
     return entry, time.time() - t0
 
 
+def static_manifest_path(static_dir: Path, style: StyleConfig) -> Path:
+    return static_dir / f"manifest-{style.key}.json"
+
+
 def export_instances(
     vf_path: Path,
     region: RegionConfig,
@@ -397,6 +402,18 @@ def export_instances(
             final_path = out_dir / staged_path.name
             staged_path.replace(final_path)
             entry["ttf_path"] = str(final_path)
+
+        manifest_path = static_manifest_path(out_dir, style)
+        staged_manifest = stage_dir / manifest_path.name
+        serialized_manifest = [
+            {**entry, "ttf_path": Path(str(entry["ttf_path"])).name}
+            for entry in manifest
+        ]
+        staged_manifest.write_text(
+            json.dumps(serialized_manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        staged_manifest.replace(manifest_path)
 
     return manifest
 

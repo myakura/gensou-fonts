@@ -1,11 +1,17 @@
+import contextlib
+import io
+import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from config import STYLES
-from package_release import render_style_ofl_text
+from config import REGIONS, STYLES
+from export_static import export_instances
+from font_fixtures import write_tiny_vf
+from package_release import package_region, render_style_ofl_text
 
 
 class RenderStyleOflTextTest(unittest.TestCase):
@@ -23,6 +29,119 @@ class RenderStyleOflTextTest(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 render_style_ofl_text(tmp_root, STYLES["serif"])
+
+
+class PackageReleaseManifestAndRegionTest(unittest.TestCase):
+    def test_standalone_packaging_without_manifest_file_raises_error(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            dist_dir = Path(tmp_str) / "dist"
+            var_dir = dist_dir / "jp" / "variable"
+            stat_dir = dist_dir / "jp" / "static"
+            rel_dir = dist_dir / "releases"
+            var_dir.mkdir(parents=True, exist_ok=True)
+            stat_dir.mkdir(parents=True, exist_ok=True)
+            (var_dir / "GenSouSansJP-VF.ttf").write_bytes(b"dummy-vf")
+            (stat_dir / "GenSouSansJPCond-Regular.ttf").write_bytes(b"dummy-static")
+
+            with self.assertRaises(FileNotFoundError):
+                package_region(
+                    region=REGIONS["jp"],
+                    style_keys=["sans"],
+                    dist_dir=dist_dir,
+                    releases_base_dir=rel_dir,
+                    version_tag="v0.100",
+                    repo_root=repo_root,
+                )
+
+    def test_export_instances_writes_manifest_and_extra_ttf_is_not_packed(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            dist_dir = Path(tmp_str) / "dist"
+            var_dir = dist_dir / "jp" / "variable"
+            stat_dir = dist_dir / "jp" / "static"
+            rel_dir = dist_dir / "releases"
+            var_dir.mkdir(parents=True, exist_ok=True)
+            vf_path = write_tiny_vf(var_dir / "GenSouSansJP-VF.ttf")
+
+            export_instances(
+                vf_path=vf_path,
+                region=REGIONS["jp"],
+                style=STYLES["sans"],
+                wdth_list=[75],
+                wght_list=[400],
+                out_dir=stat_dir,
+                workers=1,
+            )
+
+            extra_ttf = stat_dir / "GenSouSansJPExtra-Rogue.ttf"
+            extra_ttf.write_bytes(b"rogue-ttf")
+
+            moved_dist = Path(tmp_str) / "moved_dist"
+            dist_dir.replace(moved_dist)
+            rel_dir = moved_dist / "releases"
+
+            package_region(
+                region=REGIONS["jp"],
+                style_keys=["sans"],
+                dist_dir=moved_dist,
+                releases_base_dir=rel_dir,
+                version_tag="v0.100",
+                repo_root=repo_root,
+            )
+
+            bundle_dir = rel_dir / "jp" / "sans-v0.100"
+            static_zip = bundle_dir / "GenSouSansJP-Static-v0.100.zip"
+            self.assertTrue(static_zip.exists())
+            with zipfile.ZipFile(static_zip) as zf:
+                names = [Path(n).name for n in zf.namelist()]
+            self.assertIn("GenSouSansJPCond-Regular.ttf", names)
+            self.assertNotIn("GenSouSansJPExtra-Rogue.ttf", names)
+
+    def test_standalone_packaging_with_missing_manifest_target_raises_error(
+        self,
+    ) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            dist_dir = Path(tmp_str) / "dist"
+            var_dir = dist_dir / "jp" / "variable"
+            stat_dir = dist_dir / "jp" / "static"
+            rel_dir = dist_dir / "releases"
+            var_dir.mkdir(parents=True, exist_ok=True)
+            stat_dir.mkdir(parents=True, exist_ok=True)
+            (var_dir / "GenSouSansJP-VF.ttf").write_bytes(b"dummy-vf")
+            (stat_dir / "GenSouSansJPSemiCond-Regular.ttf").write_bytes(b"other-static")
+            (stat_dir / "manifest-sans.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "wdth": 75,
+                            "wght": 400,
+                            "ttf_path": str(stat_dir / "GenSouSansJPCond-Regular.ttf"),
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaises(FileNotFoundError):
+                package_region(
+                    region=REGIONS["jp"],
+                    style_keys=["sans"],
+                    dist_dir=dist_dir,
+                    releases_base_dir=rel_dir,
+                    version_tag="v0.100",
+                    repo_root=repo_root,
+                )
 
 
 if __name__ == "__main__":
