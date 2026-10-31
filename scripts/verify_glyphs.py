@@ -73,28 +73,30 @@ def _contour_gaps(gs, g: str) -> list[float]:
 _VERIFY_WORKER_STATE: dict[str, object] = {}
 
 
-def _init_verify_worker(src_path: Path, vf_path: Path) -> None:
+def _init_verify_worker(
+    src_path: Path, vf_path: Path, area_weights: tuple[int, ...]
+) -> None:
     u_font = TTFont(src_path)
     o_font = TTFont(vf_path)
-    area_weights = (250, 400, 700, 900)
+    u_gs_def = u_font.getGlyphSet()
     u_gs = {
-        250: u_font.getGlyphSet(),
-        400: u_font.getGlyphSet(location={"wght": 400.0}, normalized=False),
-        700: u_font.getGlyphSet(location={"wght": 700.0}, normalized=False),
-        900: u_font.getGlyphSet(location={"wght": 900.0}, normalized=False),
+        w: (
+            u_gs_def
+            if w == 250
+            else u_font.getGlyphSet(location={"wght": float(w)}, normalized=False)
+        )
+        for w in {*area_weights, 250, 900}
     }
     o_gs_def = o_font.getGlyphSet()
     o_gs_100 = {
-        250: o_font.getGlyphSet(
-            location={"wght": 250.0, "wdth": 100.0}, normalized=False
-        ),
-        400: o_gs_def,
-        700: o_font.getGlyphSet(
-            location={"wght": 700.0, "wdth": 100.0}, normalized=False
-        ),
-        900: o_font.getGlyphSet(
-            location={"wght": 900.0, "wdth": 100.0}, normalized=False
-        ),
+        w: (
+            o_gs_def
+            if w == 400
+            else o_font.getGlyphSet(
+                location={"wght": float(w), "wdth": 100.0}, normalized=False
+            )
+        )
+        for w in area_weights
     }
     o_gs_70_400 = o_font.getGlyphSet(
         location={"wght": 400.0, "wdth": 70.0}, normalized=False
@@ -293,7 +295,7 @@ def run_glyph_verification_pool(
     vf_path: Path,
     items: list[tuple[str, str, int, bool]],
     n_workers: int,
-    area_check_weights: tuple[int, ...] = (250, 400, 700, 900),
+    area_check_weights: tuple[int, ...] = (250, 300, 350, 400, 500, 600, 700, 900),
 ) -> GlyphPoolResult:
     chunk_size = 250
     chunks = [items[i : i + chunk_size] for i in range(0, len(items), chunk_size)]
@@ -324,13 +326,13 @@ def run_glyph_verification_pool(
                 all_kanji_sums[i].extend(ks[i])
 
     if n_workers == 1:
-        _init_verify_worker(src_path, vf_path)
+        _init_verify_worker(src_path, vf_path, area_check_weights)
         _consume(_verify_glyph_chunk(c) for c in chunks)
     else:
         with mp.Pool(
             processes=n_workers,
             initializer=_init_verify_worker,
-            initargs=(src_path, vf_path),
+            initargs=(src_path, vf_path, area_check_weights),
         ) as pool:
             _consume(pool.imap(_verify_glyph_chunk, chunks))
 

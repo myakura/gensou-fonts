@@ -325,8 +325,14 @@ def _check_area_fidelity(
     errors: list[str],
     bail: bool,
 ) -> bool:
+    start_errors = len(errors)
     for w in test_weights:
         if w not in pool_res.area_results:
+            errors.append(
+                f"[{family_ps}] wght={w} area check results missing from worker output"
+            )
+            if bail:
+                return False
             continue
         max_adv_diff = adv_max_by_weight[w]
         w_res = pool_res.area_results[w]
@@ -336,6 +342,7 @@ def _check_area_fidelity(
             )
             if bail:
                 return False
+            continue
 
         worst_shift, worst_diff, worst_g = 0.0, 0.0, ""
         worst_gap_shift, worst_gap_diff, worst_gap_g = 0.0, 0.0, ""
@@ -388,7 +395,7 @@ def _check_area_fidelity(
                 f"closing-gap max shift={worst_gap_shift:.3f} UPM ({worst_gap_g}, {worst_gap_diff:.0f} UPM^2), "
                 f"overall max shift={worst_shift:.3f} UPM ({worst_g}, {worst_diff:.0f} UPM^2)"
             )
-    return True
+    return len(errors) == start_errors
 
 
 def _check_kanji_sidebearings(
@@ -599,7 +606,9 @@ def verify_style(
     n_workers = workers if workers is not None else default_worker_count()
     if n_workers < 1:
         raise ValueError(f"workers must be >= 1, got {n_workers}")
-    pool_res = run_glyph_verification_pool(src_path, vf_path, items, n_workers)
+    pool_res = run_glyph_verification_pool(
+        src_path, vf_path, items, n_workers, area_check_weights=test_weights
+    )
 
     if pool_res.processed_pairs != len(glyph_pairs):
         errors.append(
@@ -639,15 +648,18 @@ def verify_style(
             f"  [OK] TrueType clockwise contour direction verified ({len(sample_glyphs)} sampled glyphs)"
         )
 
-    if not _check_area_fidelity(
-        family_ps,
-        test_weights,
-        adv_max_by_weight,
-        pool_res,
-        g2c,
-        max_mean_shift,
-        errors,
-        bail,
+    if (
+        not _check_area_fidelity(
+            family_ps,
+            test_weights,
+            adv_max_by_weight,
+            pool_res,
+            g2c,
+            max_mean_shift,
+            errors,
+            bail,
+        )
+        and bail
     ):
         return errors
 
