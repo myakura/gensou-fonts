@@ -282,7 +282,7 @@ def verify_pipeline_contracts(
         res2 = package_region(
             region, [style.key], pkg_dist, rel_dir, "v0.100", repo_root, {}, False
         )
-        bundle_dir = rel_dir / f"{style.key}-v0.100"
+        bundle_dir = rel_dir / region.key / f"{style.key}-v0.100"
         zips_on_disk = sorted(p.name for p in bundle_dir.glob("*.zip"))
         zips_in_return = sorted(str(a["filename"]) for a in res2[style.key])
         sha_lines = [
