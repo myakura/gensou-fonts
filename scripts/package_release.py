@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Package built Variable and Static fonts into per-style release bundles with
 ZIP archives, SHA256SUMS.txt, and style-specific RELEASE_NOTES.md for GitHub Releases.
@@ -23,18 +22,18 @@ Usage:
 import argparse
 import datetime
 import os
-from pathlib import Path
 import re
 import shutil
 import sys
 import tempfile
 import zipfile
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (
+    FONT_VERSION,
     REGIONS,
     STYLES,
-    FONT_VERSION,
     RegionConfig,
     StyleConfig,
     compute_sha256,
@@ -82,7 +81,9 @@ def create_zip_archive(
             *((rel, src.read_bytes()) for src, rel in files_to_pack),
         ]
         for rel_dest, payload in entries:
-            info = zipfile.ZipInfo(filename=f"{root_folder}/{rel_dest}", date_time=zip_dt)
+            info = zipfile.ZipInfo(
+                filename=f"{root_folder}/{rel_dest}", date_time=zip_dt
+            )
             info.compress_type = zipfile.ZIP_DEFLATED
             info.compress_level = 9
             info.external_attr = 0o100644 << 16
@@ -111,7 +112,9 @@ def count_static_dimensions(
     manifest: list[dict[str, str | int]] | None,
 ) -> tuple[int, int]:
     if manifest:
-        return len({int(m["wdth"]) for m in manifest}), len({int(m["wght"]) for m in manifest})
+        return len({int(m["wdth"]) for m in manifest}), len(
+            {int(m["wght"]) for m in manifest}
+        )
     widths_seen: set[str] = set()
     weights_seen: set[str] = set()
     for p in ttf_paths:
@@ -171,7 +174,9 @@ def package_style(
         zip_path = style_release_dir / f"{stem}.zip"
         files = [*doc_files, *((p, p.name) for p in font_paths)]
         size_b, sha = create_zip_archive(zip_path, stem, files, inline_texts=ofl_inline)
-        print(f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}...")
+        print(
+            f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}..."
+        )
         assets.append(
             {
                 "filename": zip_path.name,
@@ -191,7 +196,9 @@ def package_style(
         [f_path],
     )
     if include_static:
-        n_widths, n_weights = count_static_dimensions(family_ps, static_ttfs, static_manifest)
+        n_widths, n_weights = count_static_dimensions(
+            family_ps, static_ttfs, static_manifest
+        )
         _pack_bundle(
             "Static",
             f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
@@ -274,13 +281,18 @@ def package_region(
                 include_static=include_static,
             )
 
-            sha_text = "\n".join(f"{a['sha256']}  {a['filename']}" for a in assets) + "\n"
+            sha_text = (
+                "\n".join(f"{a['sha256']}  {a['filename']}" for a in assets) + "\n"
+            )
             (staging_dir / "SHA256SUMS.txt").write_text(sha_text, encoding="utf-8")
             (staging_dir / "RELEASE_NOTES.md").write_text(
-                generate_release_notes(version_tag, region, style, assets), encoding="utf-8"
+                generate_release_notes(version_tag, region, style, assets),
+                encoding="utf-8",
             )
 
-            backup_dir = releases_base_dir / f".{style.key}-{version_tag}.old-{os.getpid()}"
+            backup_dir = (
+                releases_base_dir / f".{style.key}-{version_tag}.old-{os.getpid()}"
+            )
             if backup_dir.exists():
                 shutil.rmtree(backup_dir)
             had_existing = style_release_dir.exists()
@@ -290,14 +302,20 @@ def package_region(
                 staging_dir.replace(style_release_dir)
                 staging_dir.mkdir(parents=True, exist_ok=True)
             except Exception:
-                if had_existing and backup_dir.exists() and not style_release_dir.exists():
+                if (
+                    had_existing
+                    and backup_dir.exists()
+                    and not style_release_dir.exists()
+                ):
                     backup_dir.replace(style_release_dir)
                 raise
             finally:
                 if backup_dir.exists():
                     shutil.rmtree(backup_dir)
 
-        print(f"[DONE] {style.label_en} release bundle written to {style_release_dir}/:")
+        print(
+            f"[DONE] {style.label_en} release bundle written to {style_release_dir}/:"
+        )
         print(f"       - {len(assets)} ZIP archives")
         print(f"       - {style_release_dir / 'SHA256SUMS.txt'}")
         print(f"       - {style_release_dir / 'RELEASE_NOTES.md'}")
@@ -311,7 +329,9 @@ def main() -> None:
         description="Package GenSou Fonts builds into per-style release bundles with SHA256SUMS.txt and RELEASE_NOTES.md.",
         suggest_on_error=True,
     )
-    parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")
+    parser.add_argument(
+        "--region", default="jp", help="Target region(s), comma-separated (default: jp)"
+    )
     parser.add_argument("--style", choices=[*STYLES.keys(), "all"], default="all")
     parser.add_argument("--dist-dir", type=Path, default=Path("dist"))
     parser.add_argument("--version", default=f"v{FONT_VERSION}")

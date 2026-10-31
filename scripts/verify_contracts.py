@@ -1,14 +1,13 @@
-#!/usr/bin/env python3
 """
 Static font verification, pipeline boundary contract self-tests, and failure output formatters.
 """
 
 import contextlib
 import io
-from pathlib import Path
 import struct
 import sys
 import tempfile
+from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
@@ -74,10 +73,15 @@ def verify_static_fonts(
                 if bail:
                     return errors
     else:
-        wdth_list = expected_wdth if expected_wdth is not None else DEFAULT_STATIC_WIDTHS
-        wght_list = expected_wght if expected_wght is not None else DEFAULT_STATIC_WEIGHTS
+        wdth_list = (
+            expected_wdth if expected_wdth is not None else DEFAULT_STATIC_WIDTHS
+        )
+        wght_list = (
+            expected_wght if expected_wght is not None else DEFAULT_STATIC_WEIGHTS
+        )
         expected_paths = [
-            static_dir / f"{family_ps}{get_width_info(region, d)[1]}-{get_weight_info(w)[1]}.ttf"
+            static_dir
+            / f"{family_ps}{get_width_info(region, d)[1]}-{get_weight_info(w)[1]}.ttf"
             for d in wdth_list
             for w in wght_list
         ]
@@ -93,7 +97,10 @@ def verify_static_fonts(
 
     static_paths = sorted(static_dir.glob(f"{family_ps}*.ttf"))
     if not static_paths:
-        return [*errors, f"[{family_ps}] No static font files found matching {family_ps}*.ttf in {static_dir}"]
+        return [
+            *errors,
+            f"[{family_ps}] No static font files found matching {family_ps}*.ttf in {static_dir}",
+        ]
 
     long_n1: list[tuple[str, str, int]] = []
     trunc_groups: dict[tuple[str, str], list[str]] = {}
@@ -113,7 +120,9 @@ def verify_static_fonts(
             trunc_groups.setdefault((n1[:31].rstrip(), n2), []).append(sp.name)
             if n17 not in ("Regular", "Bold"):
                 non_ribbi_prefixes.setdefault(n16, set()).add(n1.rsplit(" ", 1)[0])
-            rem_tables = [t for t in ("fvar", "gvar", "HVAR", "STAT", "avar") if t in sf]
+            rem_tables = [
+                t for t in ("fvar", "gvar", "HVAR", "STAT", "avar") if t in sf
+            ]
             if rem_tables:
                 leftover_var_tables.append((sp.name, rem_tables))
             glyf_tbl = sf["glyf"]
@@ -141,19 +150,33 @@ def verify_static_fonts(
                 lsb_mismatches.append((sp.name, wrong_lsb))
 
     collisions = [(k, v) for k, v in trunc_groups.items() if len(v) > 1]
-    inconsistent_prefixes = {k: sorted(v) for k, v in non_ribbi_prefixes.items() if len(v) > 1}
+    inconsistent_prefixes = {
+        k: sorted(v) for k, v in non_ribbi_prefixes.items() if len(v) > 1
+    }
     if long_n1:
-        errors.append(f"[{family_ps}] {len(long_n1)} static fonts have nameID 1 > 31 chars: {long_n1[:5]}")
+        errors.append(
+            f"[{family_ps}] {len(long_n1)} static fonts have nameID 1 > 31 chars: {long_n1[:5]}"
+        )
     if collisions:
-        errors.append(f"[{family_ps}] Static font GDI 31-char truncation collisions: {collisions}")
+        errors.append(
+            f"[{family_ps}] Static font GDI 31-char truncation collisions: {collisions}"
+        )
     if inconsistent_prefixes:
-        errors.append(f"[{family_ps}] Inconsistent GDI non-RIBBI width prefixes: {inconsistent_prefixes}")
+        errors.append(
+            f"[{family_ps}] Inconsistent GDI non-RIBBI width prefixes: {inconsistent_prefixes}"
+        )
     if leftover_var_tables:
-        errors.append(f"[{family_ps}] Static fonts contain variable tables: {leftover_var_tables[:5]}")
+        errors.append(
+            f"[{family_ps}] Static fonts contain variable tables: {leftover_var_tables[:5]}"
+        )
     if corrupt_glyf:
-        errors.append(f"[{family_ps}] Static fonts have truncated (<10B) glyf headers: {corrupt_glyf[:5]}")
+        errors.append(
+            f"[{family_ps}] Static fonts have truncated (<10B) glyf headers: {corrupt_glyf[:5]}"
+        )
     if lsb_mismatches:
-        errors.append(f"[{family_ps}] Static fonts have glyf.xMin != hmtx.lsb: {lsb_mismatches[:5]}")
+        errors.append(
+            f"[{family_ps}] Static fonts have glyf.xMin != hmtx.lsb: {lsb_mismatches[:5]}"
+        )
     if not errors and not quiet:
         print(
             f"  [OK] {len(static_paths)} static fonts: all expected files present, "
@@ -184,20 +207,30 @@ def verify_pipeline_contracts(
 
         for bad_wdth, bad_wght in (([60], [400]), ([70], [1000]), ([60], [1000])):
             try:
-                export_instances(vf_path, region, style, bad_wdth, bad_wght, sentinel_dir)
-                errors.append(f"[{family_ps}] export_instances accepted out-of-range axes {bad_wdth}/{bad_wght}")
+                export_instances(
+                    vf_path, region, style, bad_wdth, bad_wght, sentinel_dir
+                )
+                errors.append(
+                    f"[{family_ps}] export_instances accepted out-of-range axes {bad_wdth}/{bad_wght}"
+                )
             except ValueError as exc:
                 if "outside" not in str(exc):
                     errors.append(f"[{family_ps}] Unexpected ValueError message: {exc}")
             if not sentinel_file.exists():
-                errors.append(f"[{family_ps}] export_instances deleted files before validating axes")
+                errors.append(
+                    f"[{family_ps}] export_instances deleted files before validating axes"
+                )
 
         empty_dist = tmp_root / "empty_dist"
         if not verify_static_fonts(region, style, empty_dist, quiet=True):
-            errors.append(f"[{family_ps}] verify_static_fonts passed when static dir is missing")
+            errors.append(
+                f"[{family_ps}] verify_static_fonts passed when static dir is missing"
+            )
         (empty_dist / region.key / "static").mkdir(parents=True, exist_ok=True)
         if not verify_static_fonts(region, style, empty_dist, quiet=True):
-            errors.append(f"[{family_ps}] verify_static_fonts passed when static dir is empty")
+            errors.append(
+                f"[{family_ps}] verify_static_fonts passed when static dir is empty"
+            )
 
         pkg_dist = tmp_root / "pkg_dist"
         var_dir = pkg_dist / region.key / "variable"
@@ -226,7 +259,9 @@ def verify_pipeline_contracts(
                 },
                 include_static=True,
             )
-            errors.append(f"[{family_ps}] package_region succeeded despite missing static file")
+            errors.append(
+                f"[{family_ps}] package_region succeeded despite missing static file"
+            )
         except FileNotFoundError as exc:
             if "Missing static font" not in str(exc):
                 errors.append(f"[{family_ps}] Unexpected FileNotFoundError: {exc}")
@@ -235,7 +270,14 @@ def verify_pipeline_contracts(
             {"wdth": 75, "wght": 400, "ttf_path": str(existing_stat)},
         ]
         res1 = package_region(
-            region, [style.key], pkg_dist, rel_dir, "v0.100", repo_root, {style.key: valid_manifest}, True
+            region,
+            [style.key],
+            pkg_dist,
+            rel_dir,
+            "v0.100",
+            repo_root,
+            {style.key: valid_manifest},
+            True,
         )
         res2 = package_region(
             region, [style.key], pkg_dist, rel_dir, "v0.100", repo_root, {}, False
@@ -245,24 +287,42 @@ def verify_pipeline_contracts(
         zips_in_return = sorted(str(a["filename"]) for a in res2[style.key])
         sha_lines = [
             line.split()[-1]
-            for line in (bundle_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+            for line in (bundle_dir / "SHA256SUMS.txt")
+            .read_text(encoding="utf-8")
+            .splitlines()
             if line.strip()
         ]
-        if len(res1[style.key]) != 2 or zips_on_disk != zips_in_return or zips_on_disk != sorted(sha_lines):
-            errors.append(f"[{family_ps}] Stale ZIP or checksum mismatch after re-packaging")
+        if (
+            len(res1[style.key]) != 2
+            or zips_on_disk != zips_in_return
+            or zips_on_disk != sorted(sha_lines)
+        ):
+            errors.append(
+                f"[{family_ps}] Stale ZIP or checksum mismatch after re-packaging"
+            )
 
-        if parse_region_tokens("JP,TC") != ["jp", "tc"] or parse_region_tokens("all") != list(REGIONS.keys()):
+        if parse_region_tokens("JP,TC") != ["jp", "tc"] or parse_region_tokens(
+            "all"
+        ) != list(REGIONS.keys()):
             errors.append(f"[{family_ps}] parse_region_tokens contract failed")
         if parse_int_tokens("70, 75,80", "--wdth") != [70, 75, 80]:
             errors.append(f"[{family_ps}] parse_int_tokens contract failed")
-        for bad_reg, sub in (("", "At least one"), ("jp,", "Empty region"), ("bad", "Invalid region")):
+        for bad_reg, sub in (
+            ("", "At least one"),
+            ("jp,", "Empty region"),
+            ("bad", "Invalid region"),
+        ):
             try:
                 parse_region_tokens(bad_reg)
                 errors.append(f"[{family_ps}] parse_region_tokens accepted {bad_reg!r}")
             except ValueError as exc:
                 if sub not in str(exc):
                     errors.append(f"[{family_ps}] Unexpected ValueError: {exc}")
-        for bad_int, sub in (("", "At least one"), ("70,", "Empty value"), ("70,abc", "Invalid integer")):
+        for bad_int, sub in (
+            ("", "At least one"),
+            ("70,", "Empty value"),
+            ("70,abc", "Invalid integer"),
+        ):
             try:
                 parse_int_tokens(bad_int, "--wdth")
                 errors.append(f"[{family_ps}] parse_int_tokens accepted {bad_int!r}")
@@ -272,43 +332,81 @@ def verify_pipeline_contracts(
 
         if validate_version_tag(" v0.100-rc.1_test ") != "v0.100-rc.1_test":
             errors.append(f"[{family_ps}] validate_version_tag valid contract failed")
-        for bad_ver in ("", "../evil", "v0.100/../../etc", "v0..100", ".hidden", "v1\\foo", "v1 bar"):
+        for bad_ver in (
+            "",
+            "../evil",
+            "v0.100/../../etc",
+            "v0..100",
+            ".hidden",
+            "v1\\foo",
+            "v1 bar",
+        ):
             try:
                 validate_version_tag(bad_ver)
-                errors.append(f"[{family_ps}] validate_version_tag accepted {bad_ver!r}")
+                errors.append(
+                    f"[{family_ps}] validate_version_tag accepted {bad_ver!r}"
+                )
             except ValueError as exc:
                 if "Invalid version tag" not in str(exc):
-                    errors.append(f"[{family_ps}] Unexpected ValueError for version tag: {exc}")
+                    errors.append(
+                        f"[{family_ps}] Unexpected ValueError for version tag: {exc}"
+                    )
 
         for bad_size in (16, MAX_GLYPH_CANVAS_SIZE + 1):
             try:
                 render_glyph_diff(
-                    region.key, style.key, 0x5F23, 900.0, 100.0, bad_size,
-                    tmp_root / "out.png", repo_root / "sources", pkg_dist,
+                    region.key,
+                    style.key,
+                    0x5F23,
+                    900.0,
+                    100.0,
+                    bad_size,
+                    tmp_root / "out.png",
+                    repo_root / "sources",
+                    pkg_dist,
                 )
-                errors.append(f"[{family_ps}] render_glyph_diff accepted out-of-range size={bad_size}")
+                errors.append(
+                    f"[{family_ps}] render_glyph_diff accepted out-of-range size={bad_size}"
+                )
             except ValueError as exc:
                 if "Canvas size" not in str(exc):
-                    errors.append(f"[{family_ps}] Unexpected ValueError for size={bad_size}: {exc}")
+                    errors.append(
+                        f"[{family_ps}] Unexpected ValueError for size={bad_size}: {exc}"
+                    )
 
         too_many_spec = ",".join(["100:400"] * (MAX_SPECIMEN_PRESETS + 1))
         try:
             parse_presets(too_many_spec)
-            errors.append(f"[{family_ps}] parse_presets accepted > {MAX_SPECIMEN_PRESETS} presets")
+            errors.append(
+                f"[{family_ps}] parse_presets accepted > {MAX_SPECIMEN_PRESETS} presets"
+            )
         except ValueError as exc:
             if "Too many presets" not in str(exc):
-                errors.append(f"[{family_ps}] Unexpected ValueError for too many presets: {exc}")
+                errors.append(
+                    f"[{family_ps}] Unexpected ValueError for too many presets: {exc}"
+                )
 
         try:
             render_line_specimen(
-                region.key, style.key, "あ" * 200, [(100.0, 400.0)], 1.0,
-                tmp_root / "line.png", pkg_dist,
+                region.key,
+                style.key,
+                "あ" * 200,
+                [(100.0, 400.0)],
+                1.0,
+                tmp_root / "line.png",
+                pkg_dist,
             )
-            errors.append(f"[{family_ps}] render_line_specimen accepted oversized canvas")
+            errors.append(
+                f"[{family_ps}] render_line_specimen accepted oversized canvas"
+            )
         except ValueError as exc:
             if "Specimen dimensions" not in str(exc):
-                errors.append(f"[{family_ps}] Unexpected ValueError for oversized specimen: {exc}")
+                errors.append(
+                    f"[{family_ps}] Unexpected ValueError for oversized specimen: {exc}"
+                )
 
     if not errors:
-        print("  [OK] Pipeline boundary contracts (axis bounds, static completeness, release staging) verified")
+        print(
+            "  [OK] Pipeline boundary contracts (axis bounds, static completeness, release staging) verified"
+        )
     return errors

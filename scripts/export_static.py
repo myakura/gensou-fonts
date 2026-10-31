@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Export non-variable (static) ExtraCondensed / Condensed / MediumCondensed / SemiCondensed
 font families from GenSou Sans / GenSou Serif Variable Fonts (`GenSou{Sans,Serif}{REGION}-VF.ttf`).
@@ -19,22 +18,23 @@ Usage:
 
 import argparse
 import multiprocessing as mp
-from pathlib import Path
 import sys
 import tempfile
 import time
+from pathlib import Path
+
 from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont, OverlapMode
+from fontTools.varLib.instancer import OverlapMode, instantiateVariableFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (
+    DEFAULT_STATIC_WEIGHTS,
+    DEFAULT_STATIC_WIDTHS,
+    FONT_VERSION,
     REGIONS,
     STYLES,
-    FONT_VERSION,
-    WIDTH_META,
     WEIGHT_META,
-    DEFAULT_STATIC_WIDTHS,
-    DEFAULT_STATIC_WEIGHTS,
+    WIDTH_META,
     RegionConfig,
     StyleConfig,
     default_worker_count,
@@ -112,7 +112,8 @@ def format_gdi_legacy_family(
 
     w_non_ribbi = (
         w_short
-        if len(base_family_en) + 1 + len(w_short) + 1 + MAX_GDI_NON_RIBBI_WEIGHT_LEN <= 31
+        if len(base_family_en) + 1 + len(w_short) + 1 + MAX_GDI_NON_RIBBI_WEIGHT_LEN
+        <= 31
         else GDI_WIDTH_SHORT.get(w_short, w_short)
     )
     cand = f"{base_family_en} {w_non_ribbi} {wt_name}"
@@ -242,8 +243,7 @@ def validate_axis_values(
     if "fvar" not in vf:
         raise ValueError("Variable font is missing 'fvar' table.")
     axis_bounds = {
-        ax.axisTag: (float(ax.minValue), float(ax.maxValue))
-        for ax in vf["fvar"].axes
+        ax.axisTag: (float(ax.minValue), float(ax.maxValue)) for ax in vf["fvar"].axes
     }
     for required_tag in ("wdth", "wght"):
         if required_tag not in axis_bounds:
@@ -355,14 +355,16 @@ def export_instances(
     n_workers = min(n_workers, len(spec_pairs))
 
     manifest: list[ManifestEntry] = []
-    with tempfile.TemporaryDirectory(prefix=f".staging-{base_family_ps}-", dir=out_dir) as tmp_str:
+    with tempfile.TemporaryDirectory(
+        prefix=f".staging-{base_family_ps}-", dir=out_dir
+    ) as tmp_str:
         stage_dir = Path(tmp_str)
         tasks = [(wdth, wght, stage_dir) for wdth, wght in spec_pairs]
 
         def _consume(results_iterable) -> None:
             for entry, dt in results_iterable:
                 print(
-                    f"  -> {str(entry['ps_name']):36s} ({entry['full_name_local']}) "
+                    f"  -> {entry['ps_name']!s:36s} ({entry['full_name_local']}) "
                     f"| TTF: {int(entry['ttf_kb']):5d} KB ({dt:.2f}s)"
                 )
                 manifest.append(entry)
@@ -402,11 +404,31 @@ def main() -> None:
         description="Export static condensed font families from GenSou Variable Fonts.",
         suggest_on_error=True,
     )
-    parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")
-    parser.add_argument("--style", choices=[*STYLES.keys(), "all"], default="all", help="Target style(s) (default: all)")
-    parser.add_argument("--wdth", default=",".join(map(str, DEFAULT_STATIC_WIDTHS)), help="Width presets, comma-separated (default: 70,75,80,88)")
-    parser.add_argument("--wght", default=",".join(map(str, DEFAULT_STATIC_WEIGHTS)), help="Weight presets, comma-separated (default: 400,500,700,900)")
-    parser.add_argument("--dist-dir", type=Path, default=Path("dist"), help="Base distribution directory (default: dist)")
+    parser.add_argument(
+        "--region", default="jp", help="Target region(s), comma-separated (default: jp)"
+    )
+    parser.add_argument(
+        "--style",
+        choices=[*STYLES.keys(), "all"],
+        default="all",
+        help="Target style(s) (default: all)",
+    )
+    parser.add_argument(
+        "--wdth",
+        default=",".join(map(str, DEFAULT_STATIC_WIDTHS)),
+        help="Width presets, comma-separated (default: 70,75,80,88)",
+    )
+    parser.add_argument(
+        "--wght",
+        default=",".join(map(str, DEFAULT_STATIC_WEIGHTS)),
+        help="Weight presets, comma-separated (default: 400,500,700,900)",
+    )
+    parser.add_argument(
+        "--dist-dir",
+        type=Path,
+        default=Path("dist"),
+        help="Base distribution directory (default: dist)",
+    )
     args = parser.parse_args()
     ensure_source_date_epoch()
 
@@ -426,7 +448,11 @@ def main() -> None:
             _, family_ps, _ = style.family_names(region)
             vf_path = args.dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
             static_out_dir = args.dist_dir / region.key / "static"
-            total += len(export_instances(vf_path, region, style, wdth_list, wght_list, static_out_dir))
+            total += len(
+                export_instances(
+                    vf_path, region, style, wdth_list, wght_list, static_out_dir
+                )
+            )
 
     print(f"\nDone! Exported {total} static font instances.")
 

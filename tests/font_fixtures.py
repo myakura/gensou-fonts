@@ -8,7 +8,9 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 
-def write_tiny_vf(path: Path, advance: int = 500, modified: int = 3_000_000_000) -> Path:
+def write_tiny_vf(
+    path: Path, advance: int = 500, modified: int = 3_000_000_000
+) -> Path:
     """Write a 2-glyph font with `wght` 250-900 and `wdth` 70-100 axes to `path`."""
     pen = TTGlyphPen(None)
     pen.moveTo((0, 0))

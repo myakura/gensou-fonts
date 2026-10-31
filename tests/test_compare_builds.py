@@ -1,11 +1,10 @@
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from compare_builds import compare_builds
-
 from font_fixtures import write_tiny_vf
 
 

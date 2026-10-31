@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Geometric outline synthesis and condensation transformations for GenSou Fonts.
 
@@ -11,12 +10,12 @@ Provides:
 - Condensed outline coordinate synthesis (`transform_condensed_glyph`)
 """
 
-from dataclasses import dataclass
-from pathlib import Path
 import sys
 import unicodedata
-import numpy as np
+from dataclasses import dataclass
+from pathlib import Path
 
+import numpy as np
 from fontTools.pens.cu2quPen import Cu2QuMultiPen
 from fontTools.pens.recordingPen import RecordingPen
 
@@ -39,7 +38,9 @@ OPENING_YAKUMONO = set("〈《「『【〔〖〘〚〝（［｛｟“‘")
 CLOSING_YAKUMONO = set("、。，．〉》」』】〕〗〙〛〞〟）］｝｠”’")
 CENTERED_YAKUMONO = set("・：；！？‧")
 TABULAR_DIGITS = set("0123456789")
-CELL_TILING_CODEPOINTS = frozenset({0x3030, 0xFE33, 0xFE4B, 0xFE4C, 0xFE4F, 0xFF3F, 0xFFE3})
+CELL_TILING_CODEPOINTS = frozenset(
+    {0x3030, 0xFE33, 0xFE4B, 0xFE4C, 0xFE4F, 0xFF3F, 0xFFE3}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +77,9 @@ def extract_recording(glyph) -> RecordingOps:
 
 def flatten_ops_points(ops: RecordingOps) -> np.ndarray:
     pts = [pt for _, args in ops for pt in args]
-    return np.array(pts, dtype=np.float64) if pts else np.zeros((0, 2), dtype=np.float64)
+    return (
+        np.array(pts, dtype=np.float64) if pts else np.zeros((0, 2), dtype=np.float64)
+    )
 
 
 def draw_masters_to_multi_pen(
@@ -96,9 +99,9 @@ def draw_masters_to_multi_pen(
                 start_idx = idx
                 multi_pen.moveTo([(pts[idx],) for pts in master_pts_lists])
             else:
-                is_last_seg = (
-                    op_idx + 1 < num_ops
-                    and ops_250[op_idx + 1][0] in ("closePath", "endPath")
+                is_last_seg = op_idx + 1 < num_ops and ops_250[op_idx + 1][0] in (
+                    "closePath",
+                    "endPath",
                 )
                 last_i = end_idx - 1
                 need_explicit_close_line = False
@@ -116,11 +119,17 @@ def draw_masters_to_multi_pen(
                         need_explicit_close_line = True
 
                 if op == "lineTo":
-                    multi_pen.lineTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+                    multi_pen.lineTo(
+                        [tuple(pts[idx:end_idx]) for pts in master_pts_lists]
+                    )
                 elif op == "curveTo":
-                    multi_pen.curveTo([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+                    multi_pen.curveTo(
+                        [tuple(pts[idx:end_idx]) for pts in master_pts_lists]
+                    )
                 else:
-                    getattr(multi_pen, op)([tuple(pts[idx:end_idx]) for pts in master_pts_lists])
+                    getattr(multi_pen, op)(
+                        [tuple(pts[idx:end_idx]) for pts in master_pts_lists]
+                    )
 
                 if need_explicit_close_line:
                     multi_pen.lineTo([(pts[start_idx],) for pts in master_pts_lists])
@@ -189,11 +198,14 @@ def eval_avar_wght(
     return float(np.interp(u, [k for k, _ in segs], [v for _, v in segs]))
 
 
+_DEFAULT_CONDENSATION_PARAMS = CondensationParams()
+
+
 def classify_yakumono(
     ch: str,
     lsb: float,
     rsb: float,
-    params: CondensationParams = CondensationParams(),
+    params: CondensationParams = _DEFAULT_CONDENSATION_PARAMS,
 ) -> str | None:
     """Classify full-width CJK punctuation into 'opening', 'closing', or 'centered'."""
     if not ch:
@@ -230,10 +242,14 @@ def classify_glyph(
 ) -> GlyphClassification:
     """Classify a glyph's width and condensation category from its codepoint and metrics."""
     cp = ord(ch_glyph) if ch_glyph else 0
-    is_halfwidth_cjk = cp == 0x2002 or (0xFF61 <= cp <= 0xFF9F) or (0xFFE8 <= cp <= 0xFFEE)
+    is_halfwidth_cjk = (
+        cp == 0x2002 or (0xFF61 <= cp <= 0xFF9F) or (0xFFE8 <= cp <= 0xFFEE)
+    )
     is_zero_adv = adv_400 == 0
     is_proportional = (
-        (adv_250 != adv_900 or adv_400 < 900) and not is_halfwidth_cjk and not is_zero_adv
+        (adv_250 != adv_900 or adv_400 < 900)
+        and not is_halfwidth_cjk
+        and not is_zero_adv
     )
     yakumono_kind = (
         None
@@ -252,7 +268,9 @@ def classify_glyph(
             or (0x25E2 <= cp <= 0x25E5)
             or cp in CELL_TILING_CODEPOINTS
         )
-        is_cell_or_edge_locked = is_cell_tiling or is_kumimoji or touches_left or touches_right
+        is_cell_or_edge_locked = (
+            is_cell_tiling or is_kumimoji or touches_left or touches_right
+        )
     is_kana = (
         not is_proportional
         and not is_halfwidth_cjk
@@ -382,12 +400,16 @@ def transform_condensed_glyph(
     skel_pts = pts_250 - style.gamma_skel * (pts_900 - pts_250)
     xmax_400 = float(np.max(pts_400[oncurve_indices, 0]))
 
-    new_adv = int(round(cls.adv_w * params.target_wdth_ratio))
+    new_adv = round(cls.adv_w * params.target_wdth_ratio)
     curve_quads: CurveQuads | None = None
     if not cls.is_proportional and not cls.is_zero_adv and cls.yakumono_kind is None:
         v_stems = fast_count_vertical_stems(ops_250, ys_scan)
         density = float(
-            np.clip((v_stems - params.v_stem_density_min) / params.v_stem_density_span, 0.0, 1.0)
+            np.clip(
+                (v_stems - params.v_stem_density_min) / params.v_stem_density_span,
+                0.0,
+                1.0,
+            )
         )
         if cls.is_cell_or_edge_locked:
             s_skel = params.skel_scale_edge_or_tiling
@@ -419,8 +441,14 @@ def transform_condensed_glyph(
 
         if cls.is_zero_adv:
             alpha_prop = style.alpha_prop_base - params.prop_weight_decay * w_norm
-            s_zero = params.target_wdth_ratio if xmax_400 <= 0.0 else params.combining_mark_pos_scale
-            cond_pts[:, 0] = np.round(s_zero * skel_pts[:, 0] + alpha_prop * r_vec[:, 0], 2)
+            s_zero = (
+                params.target_wdth_ratio
+                if xmax_400 <= 0.0
+                else params.combining_mark_pos_scale
+            )
+            cond_pts[:, 0] = np.round(
+                s_zero * skel_pts[:, 0] + alpha_prop * r_vec[:, 0], 2
+            )
             cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
             new_adv_w = 0
         elif cls.is_proportional:
@@ -438,13 +466,13 @@ def transform_condensed_glyph(
             c_xmax = float(np.max(cond_x[oncurve_indices]))
             c_width = c_xmax - c_xmin
             if cls.ch in TABULAR_DIGITS:
-                new_adv_w = int(round(aw * params.tabular_digit_adv_ratio))
+                new_adv_w = round(aw * params.tabular_digit_adv_ratio)
                 target_xmin = 0.5 * (new_adv_w - c_width)
             else:
-                new_lsb = int(round(params.prop_sb_scale * lsb_w))
-                new_rsb = int(round(params.prop_sb_scale * rsb_w))
+                new_lsb = round(params.prop_sb_scale * lsb_w)
+                new_rsb = round(params.prop_sb_scale * rsb_w)
                 target_xmin = float(new_lsb)
-                new_adv_w = new_lsb + int(round(c_width)) + new_rsb
+                new_adv_w = new_lsb + round(c_width) + new_rsb
             cond_pts[:, 0] = np.round(cond_x + (target_xmin - c_xmin), 2)
             cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
         elif cls.yakumono_kind is not None:
@@ -461,28 +489,36 @@ def transform_condensed_glyph(
             c_xmax = float(np.max(cond_x[oncurve_indices]))
             c_width = c_xmax - c_xmin
             if cls.yakumono_kind == "opening":
-                new_lsb = int(round(params.yakumono_open_lsb_scale * lsb_w))
-                new_rsb = int(round(params.yakumono_open_rsb_scale * rsb_w))
+                new_lsb = round(params.yakumono_open_lsb_scale * lsb_w)
+                new_rsb = round(params.yakumono_open_rsb_scale * rsb_w)
             elif cls.yakumono_kind == "closing":
-                new_lsb = int(round(params.yakumono_close_lsb_scale * lsb_w))
-                new_rsb = int(round(params.yakumono_close_rsb_scale * rsb_w))
+                new_lsb = round(params.yakumono_close_lsb_scale * lsb_w)
+                new_rsb = round(params.yakumono_close_rsb_scale * rsb_w)
             else:
-                new_lsb = int(round(params.yakumono_center_sb_scale * lsb_w))
-                new_rsb = int(round(params.yakumono_center_sb_scale * rsb_w))
-            new_adv_w = new_lsb + int(round(c_width)) + new_rsb
+                new_lsb = round(params.yakumono_center_sb_scale * lsb_w)
+                new_rsb = round(params.yakumono_center_sb_scale * rsb_w)
+            new_adv_w = new_lsb + round(c_width) + new_rsb
             cond_pts[:, 0] = np.round(cond_x + (new_lsb - c_xmin), 2)
             cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
         else:
-            alpha_x = (params.cjk_alpha_base - params.cjk_alpha_density_slope * density) - (
-                params.cjk_alpha_weight_base + params.cjk_alpha_weight_density_slope * density
+            alpha_x = (
+                params.cjk_alpha_base - params.cjk_alpha_density_slope * density
+            ) - (
+                params.cjk_alpha_weight_base
+                + params.cjk_alpha_weight_density_slope * density
             ) * (w_norm**params.cjk_alpha_weight_exp)
             new_adv_w = new_adv
             dx_r = alpha_x * r_vec[:, 0]
-            if not cls.is_cell_or_edge_locked and cls.adv_w >= params.fullwidth_adv_threshold:
+            if (
+                not cls.is_cell_or_edge_locked
+                and cls.adv_w >= params.fullwidth_adv_threshold
+            ):
                 x_center_orig, x_center_new = cls.adv_w * 0.5, new_adv_w * 0.5
                 dx_skel = skel_pts[:, 0] - x_center_orig
                 s_w = params.skel_scale_fullwidth
-                min_sb_sum = 2.0 * params.kana_min_sb if cls.is_kana else params.cjk_min_sb_sum
+                min_sb_sum = (
+                    2.0 * params.kana_min_sb if cls.is_kana else params.cjk_min_sb_sum
+                )
                 target_span = float(new_adv_w) - min_sb_sum
                 for _ in range(3):
                     c_xmin, c_xmax, sk_min, sk_max = cubic_x_bounds_and_skel(
@@ -498,21 +534,26 @@ def transform_condensed_glyph(
                 cond_x = x_center_new + s_w * dx_skel + dx_r
                 if cls.is_kana:
                     orig_xmin, orig_xmax, _, _ = cubic_x_bounds_and_skel(
-                        dx_skel, r_vec[:, 0], x_center_orig, 1.0, oncurve_indices, curve_quads
+                        dx_skel,
+                        r_vec[:, 0],
+                        x_center_orig,
+                        1.0,
+                        oncurve_indices,
+                        curve_quads,
                     )
                     lsb_w, rsb_w = orig_xmin, aw - orig_xmax
                     c_width = c_xmax - c_xmin
-                    cell_lsb = max(params.kana_min_sb, int(round(c_xmin)))
-                    cell_rsb = max(params.kana_min_sb, int(round(new_adv - c_xmax)))
+                    cell_lsb = max(params.kana_min_sb, round(c_xmin))
+                    cell_rsb = max(params.kana_min_sb, round(new_adv - c_xmax))
                     new_lsb = max(
                         params.kana_min_sb,
-                        min(cell_lsb, int(round(params.kana_sb_scale * lsb_w))),
+                        min(cell_lsb, round(params.kana_sb_scale * lsb_w)),
                     )
                     new_rsb = max(
                         params.kana_min_sb,
-                        min(cell_rsb, int(round(params.kana_sb_scale * rsb_w))),
+                        min(cell_rsb, round(params.kana_sb_scale * rsb_w)),
                     )
-                    new_adv_w = min(new_adv, new_lsb + int(round(c_width)) + new_rsb)
+                    new_adv_w = min(new_adv, new_lsb + round(c_width) + new_rsb)
                     cond_x = cond_x + (new_lsb - c_xmin)
                 else:
                     min_single = min_sb_sum * 0.5
@@ -535,7 +576,9 @@ def transform_condensed_glyph(
                     target_xmin = r_target * lsb_w
                     target_xmax = new_adv_w - r_target * rsb_w
                     if c_xmax > c_xmin:
-                        cond_x = target_xmin + (cond_x - c_xmin) * ((target_xmax - target_xmin) / (c_xmax - c_xmin))
+                        cond_x = target_xmin + (cond_x - c_xmin) * (
+                            (target_xmax - target_xmin) / (c_xmax - c_xmin)
+                        )
                     else:
                         cond_x = cond_x + (target_xmin - c_xmin)
                 elif cls.touches_left:

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Download and verify official Adobe Source Han Sans & Source Han Serif Variable OTF
 subset fonts into `sources/<region>/`.
@@ -9,10 +8,10 @@ Usage:
 """
 
 import argparse
-from pathlib import Path
 import shutil
 import sys
 import urllib.request
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import (
@@ -61,7 +60,10 @@ def fetch_source(
     print(f"[GET]  {url}\n   ->  {dest_path} ({spec_info})")
     tmp_path = dest_path.with_suffix(f"{dest_path.suffix}.part")
     try:
-        with urllib.request.urlopen(url, timeout=60) as resp, tmp_path.open("wb") as out_f:
+        with (
+            urllib.request.urlopen(url, timeout=60) as resp,
+            tmp_path.open("wb") as out_f,
+        ):
             shutil.copyfileobj(resp, out_f)
         verify_sha256(tmp_path, expected_sha)
         tmp_path.move(dest_path)
@@ -80,10 +82,14 @@ def main() -> None:
         description="Fetch and verify upstream Source Han Sans/Serif Variable OTF subset fonts.",
         suggest_on_error=True,
     )
-    parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")
+    parser.add_argument(
+        "--region", default="jp", help="Target region(s), comma-separated (default: jp)"
+    )
     parser.add_argument("--style", choices=[*STYLES.keys(), "all"], default="all")
     parser.add_argument("--sources-dir", type=Path, default=Path("sources"))
-    parser.add_argument("--force", action="store_true", help="Re-download existing files")
+    parser.add_argument(
+        "--force", action="store_true", help="Re-download existing files"
+    )
     args = parser.parse_args()
 
     try:

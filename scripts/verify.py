@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Verification and regression test suite for GenSou Fonts Variable and Static builds.
 
@@ -14,10 +13,10 @@ Checks performed:
 """
 
 import argparse
-from pathlib import Path
 import sys
-import numpy as np
+from pathlib import Path
 
+import numpy as np
 from fontTools.ttLib import TTFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -153,7 +152,11 @@ def _check_opentype_table_invariants(
         )
         if bail:
             return False
-    elif wght_700_av is None or wght_700_av.Format != 1 or hasattr(wght_700_av, "LinkedValue"):
+    elif (
+        wght_700_av is None
+        or wght_700_av.Format != 1
+        or hasattr(wght_700_av, "LinkedValue")
+    ):
         errors.append(
             f"[{family_ps}] STAT wght=700 must be Format 1 without LinkedValue, got {wght_700_av}"
         )
@@ -233,7 +236,9 @@ def _check_gdi_naming_matrix(
     for d_val, (w_en, w_short, _) in WIDTH_META.items():
         for w_val, (wt_en, _, _, is_bold_ribbi) in WEIGHT_META.items():
             is_ribbi = is_bold_ribbi or wt_en == "Regular"
-            n1 = format_gdi_legacy_family(base_family_en, w_en, w_short, wt_en, is_ribbi)
+            n1 = format_gdi_legacy_family(
+                base_family_en, w_en, w_short, wt_en, is_ribbi
+            )
             n2 = wt_en if is_ribbi else "Regular"
             if len(n1) > 31:
                 matrix_long.append((d_val, w_val, n1, len(n1)))
@@ -241,7 +246,9 @@ def _check_gdi_naming_matrix(
             if not is_ribbi:
                 matrix_prefixes.setdefault(d_val, set()).add(n1.rsplit(" ", 1)[0])
     matrix_collisions = [(k, v) for k, v in matrix_trunc.items() if len(v) > 1]
-    matrix_inconsistent = {d: sorted(v) for d, v in matrix_prefixes.items() if len(v) > 1}
+    matrix_inconsistent = {
+        d: sorted(v) for d, v in matrix_prefixes.items() if len(v) > 1
+    }
     if matrix_long:
         errors.append(
             f"[{family_ps}] WIDTH_META x WEIGHT_META has {len(matrix_long)} GDI nameID 1 > 31 chars: {matrix_long[:5]}"
@@ -280,14 +287,15 @@ def _check_wdth100_advance_widths(
         og = (
             o_gs_def
             if w == 400
-            else o_font.getGlyphSet(location={"wght": float(w), "wdth": 100.0}, normalized=False)
+            else o_font.getGlyphSet(
+                location={"wght": float(w), "wdth": 100.0}, normalized=False
+            )
         )
         bad_adv: list[tuple[float, str, int]] = []
         max_adv_diff = 0.0
         for u_g, o_g in glyph_pairs:
             d = abs(ug[u_g].width - og[o_g].width)
-            if d > max_adv_diff:
-                max_adv_diff = d
+            max_adv_diff = max(max_adv_diff, d)
             if d > 0.5:
                 bad_adv.append((d, o_g, g2c.get(o_g, 0)))
         adv_max_by_weight[w] = max_adv_diff
@@ -346,7 +354,9 @@ def _check_area_fidelity(
         if bad_gap:
             bad_gap.sort(key=lambda x: (-x[0], x[2]))
             fmt_gap = [
-                f"{g} (U+{g2c[g]:04X}: {ms:.3f} UPM)" if g in g2c else f"{g} ({ms:.3f} UPM)"
+                f"{g} (U+{g2c[g]:04X}: {ms:.3f} UPM)"
+                if g in g2c
+                else f"{g} ({ms:.3f} UPM)"
                 for ms, _, g in bad_gap
             ]
             errors.append(
@@ -359,7 +369,9 @@ def _check_area_fidelity(
         if bad_shift:
             bad_shift.sort(key=lambda x: (-x[0], x[2]))
             fmt_shift = [
-                f"{g} (U+{g2c[g]:04X}: {ms:.3f} UPM)" if g in g2c else f"{g} ({ms:.3f} UPM)"
+                f"{g} (U+{g2c[g]:04X}: {ms:.3f} UPM)"
+                if g in g2c
+                else f"{g} ({ms:.3f} UPM)"
                 for ms, _, g in bad_shift
             ]
             errors.append(
@@ -387,7 +399,9 @@ def _check_kanji_sidebearings(
     bail: bool,
 ) -> bool:
     min_sb_floor = style.condensation.cjk_min_sb_sum - 1.5
-    print(f"  [INFO] CJK Unified Ideographs ({len(kanji_glyphs)} glyphs) lsb+rsb summary:")
+    print(
+        f"  [INFO] CJK Unified Ideographs ({len(kanji_glyphs)} glyphs) lsb+rsb summary:"
+    )
     loc_idx = 0
     for wdth in reversed(VF_NAMED_WIDTHS):
         parts: list[str] = []
@@ -432,8 +446,12 @@ def _check_condensed_kana_and_latin_spacing(
     bail: bool,
 ) -> bool:
     params = style.condensation
-    gs70_400 = o_font.getGlyphSet(location={"wght": 400.0, "wdth": 70.0}, normalized=False)
-    gs70_900 = o_font.getGlyphSet(location={"wght": 900.0, "wdth": 70.0}, normalized=False)
+    gs70_400 = o_font.getGlyphSet(
+        location={"wght": 400.0, "wdth": 70.0}, normalized=False
+    )
+    gs70_900 = o_font.getGlyphSet(
+        location={"wght": 900.0, "wdth": 70.0}, normalized=False
+    )
     kana_sb_floor = 2.0 * params.kana_min_sb - 1.5
     kana_advs: list[float] = []
     kana_min_sb = float("inf")
@@ -451,8 +469,7 @@ def _check_condensed_kana_and_latin_spacing(
             b = glyph_bounds(gs, g)
             if b:
                 sb_sum = b[0] + gs[g].width - b[2]
-                if sb_sum < kana_min_sb:
-                    kana_min_sb = sb_sum
+                kana_min_sb = min(kana_min_sb, sb_sum)
                 if sb_sum < kana_sb_floor:
                     bad_kana.append(f"{g} (U+{cp:04X} w{wght}: sb={sb_sum:.1f})")
 
@@ -477,7 +494,9 @@ def _check_condensed_kana_and_latin_spacing(
             if (l100 > 5.0 and l70 > round(params.prop_sb_scale * l100) + 1.5) or (
                 r100 > 5.0 and r70 > round(params.prop_sb_scale * r100) + 1.5
             ):
-                bad_latin.append(f"{chr(cp)} (L:{l100:.0f}->{l70:.0f}, R:{r100:.0f}->{r70:.0f})")
+                bad_latin.append(
+                    f"{chr(cp)} (L:{l100:.0f}->{l70:.0f}, R:{r100:.0f}->{r70:.0f})"
+                )
 
     space_g = o_cmap.get(0x20)
     if space_g:
@@ -554,7 +573,15 @@ def verify_style(
     o_gs_def = o_font.getGlyphSet()
     test_weights = (250, 300, 350, 400, 500, 600, 700, 900)
     adv_max_by_weight = _check_wdth100_advance_widths(
-        family_ps, u_font, o_font, o_gs_def, glyph_pairs, g2c, test_weights, errors, bail
+        family_ps,
+        u_font,
+        o_font,
+        o_gs_def,
+        glyph_pairs,
+        g2c,
+        test_weights,
+        errors,
+        bail,
     )
     if adv_max_by_weight is None:
         return errors
@@ -586,7 +613,9 @@ def verify_style(
         if bail:
             return errors
     else:
-        print(f"  [OK] Zero lost outlines ({len(pool_res.non_empty_glyphs)} non-empty glyphs)")
+        print(
+            f"  [OK] Zero lost outlines ({len(pool_res.non_empty_glyphs)} non-empty glyphs)"
+        )
 
     non_empty = pool_res.non_empty_glyphs
     sample_glyphs = non_empty[:: max(1, len(non_empty) // 400)][:400]
@@ -600,10 +629,19 @@ def verify_style(
         if bail:
             return errors
     else:
-        print(f"  [OK] TrueType clockwise contour direction verified ({len(sample_glyphs)} sampled glyphs)")
+        print(
+            f"  [OK] TrueType clockwise contour direction verified ({len(sample_glyphs)} sampled glyphs)"
+        )
 
     if not _check_area_fidelity(
-        family_ps, test_weights, adv_max_by_weight, pool_res, g2c, max_mean_shift, errors, bail
+        family_ps,
+        test_weights,
+        adv_max_by_weight,
+        pool_res,
+        g2c,
+        max_mean_shift,
+        errors,
+        bail,
     ):
         return errors
 
@@ -615,7 +653,9 @@ def verify_style(
         if bail:
             return errors
     else:
-        print(f"  [OK] Cell-edge contact preserved at wdth=70 ({pool_res.touch_count} touching full-width glyphs)")
+        print(
+            f"  [OK] Cell-edge contact preserved at wdth=70 ({pool_res.touch_count} touching full-width glyphs)"
+        )
 
     if not _check_kanji_sidebearings(
         style, family_ps, kanji_glyphs, pool_res.all_kanji_sums, errors, bail
@@ -636,14 +676,45 @@ def main() -> None:
         description="Verify GenSou Fonts Variable and Static builds against upstream Source Han OTFs.",
         suggest_on_error=True,
     )
-    parser.add_argument("--region", default="jp", help="Target region(s), comma-separated (default: jp)")
-    parser.add_argument("--style", choices=[*STYLES.keys(), "all"], default="all", help="Target style(s) (default: all)")
-    parser.add_argument("--sources-dir", type=Path, default=Path("sources"), help="Upstream OTF directory (default: sources)")
-    parser.add_argument("--dist-dir", type=Path, default=Path("dist"), help="Built font directory (default: dist)")
-    parser.add_argument("--wdth", default=",".join(map(str, DEFAULT_STATIC_WIDTHS)), help="Expected static widths (default: 70,75,80,88)")
-    parser.add_argument("--wght", default=",".join(map(str, DEFAULT_STATIC_WEIGHTS)), help="Expected static weights (default: 400,500,700,900)")
-    parser.add_argument("--bail", action="store_true", help="Stop immediately on the first failing check or font")
-    parser.add_argument("--no-static-check", action="store_true", help="Skip static font checks")
+    parser.add_argument(
+        "--region", default="jp", help="Target region(s), comma-separated (default: jp)"
+    )
+    parser.add_argument(
+        "--style",
+        choices=[*STYLES.keys(), "all"],
+        default="all",
+        help="Target style(s) (default: all)",
+    )
+    parser.add_argument(
+        "--sources-dir",
+        type=Path,
+        default=Path("sources"),
+        help="Upstream OTF directory (default: sources)",
+    )
+    parser.add_argument(
+        "--dist-dir",
+        type=Path,
+        default=Path("dist"),
+        help="Built font directory (default: dist)",
+    )
+    parser.add_argument(
+        "--wdth",
+        default=",".join(map(str, DEFAULT_STATIC_WIDTHS)),
+        help="Expected static widths (default: 70,75,80,88)",
+    )
+    parser.add_argument(
+        "--wght",
+        default=",".join(map(str, DEFAULT_STATIC_WEIGHTS)),
+        help="Expected static weights (default: 400,500,700,900)",
+    )
+    parser.add_argument(
+        "--bail",
+        action="store_true",
+        help="Stop immediately on the first failing check or font",
+    )
+    parser.add_argument(
+        "--no-static-check", action="store_true", help="Skip static font checks"
+    )
     args = parser.parse_args()
 
     try:

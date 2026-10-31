@@ -1,14 +1,13 @@
-#!/usr/bin/env python3
 """
 Multiprocessing glyph outline and metric verification workers for GenSou Fonts.
 """
 
-from dataclasses import dataclass
 import multiprocessing as mp
-from pathlib import Path
 import sys
-import numpy as np
+from dataclasses import dataclass
+from pathlib import Path
 
+import numpy as np
 from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.perimeterPen import PerimeterPen
@@ -64,7 +63,9 @@ def _contour_gaps(gs, g: str) -> list[float]:
             last_pt = args[-1]
         else:
             if start_pt is not None and last_pt is not None:
-                res.append(max(abs(last_pt[0] - start_pt[0]), abs(last_pt[1] - start_pt[1])))
+                res.append(
+                    max(abs(last_pt[0] - start_pt[0]), abs(last_pt[1] - start_pt[1]))
+                )
             start_pt = None
     return res
 
@@ -84,12 +85,20 @@ def _init_verify_worker(src_path: Path, vf_path: Path) -> None:
     }
     o_gs_def = o_font.getGlyphSet()
     o_gs_100 = {
-        250: o_font.getGlyphSet(location={"wght": 250.0, "wdth": 100.0}, normalized=False),
+        250: o_font.getGlyphSet(
+            location={"wght": 250.0, "wdth": 100.0}, normalized=False
+        ),
         400: o_gs_def,
-        700: o_font.getGlyphSet(location={"wght": 700.0, "wdth": 100.0}, normalized=False),
-        900: o_font.getGlyphSet(location={"wght": 900.0, "wdth": 100.0}, normalized=False),
+        700: o_font.getGlyphSet(
+            location={"wght": 700.0, "wdth": 100.0}, normalized=False
+        ),
+        900: o_font.getGlyphSet(
+            location={"wght": 900.0, "wdth": 100.0}, normalized=False
+        ),
     }
-    o_gs_70_400 = o_font.getGlyphSet(location={"wght": 400.0, "wdth": 70.0}, normalized=False)
+    o_gs_70_400 = o_font.getGlyphSet(
+        location={"wght": 400.0, "wdth": 70.0}, normalized=False
+    )
 
     kanji_locs = []
     for wdth in reversed(VF_NAMED_WIDTHS):
@@ -97,7 +106,10 @@ def _init_verify_worker(src_path: Path, vf_path: Path) -> None:
             gs = (
                 o_gs_def
                 if (wdth == 100 and wght == 400)
-                else o_font.getGlyphSet(location={"wght": float(wght), "wdth": float(wdth)}, normalized=False)
+                else o_font.getGlyphSet(
+                    location={"wght": float(wght), "wdth": float(wdth)},
+                    normalized=False,
+                )
             )
             kanji_locs.append((wdth, wght, gs.location, gs))
 
@@ -144,7 +156,9 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
     lost_outlines: list[str] = []
     non_empty_glyphs: list[str] = []
     closing_gap_glyphs: list[str] = []
-    area_results: dict[int, list[tuple[float, float, str, bool]]] = {w: [] for w in area_weights}
+    area_results: dict[int, list[tuple[float, float, str, bool]]] = {
+        w: [] for w in area_weights
+    }
     touch_count = 0
     lost_contact: list[tuple[str, str, int, int, int, int]] = []
     kanji_sb_sums: list[list[float]] = [[] for _ in kanji_locs]
@@ -173,14 +187,20 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
                     orig_coords, control = glyf_tbl._getCoordinatesAndControls(  # type: ignore[attr-defined]
                         o_gname, h_metrics, None
                     )
-                    end_pts = control[1] if control[0] >= 1 else list(range(len(control[1])))
+                    end_pts = (
+                        control[1] if control[0] >= 1 else list(range(len(control[1])))
+                    )
                 v.coordinates = iup_delta(v.coordinates, orig_coords, end_pts)
 
         for w in area_weights:
             au = glyph_area(u_gs[w], u_gname)
             ao = glyph_area(o_gs_100[w], o_gname)
             diff = abs(abs(au) - abs(ao))
-            mean_shift = diff / max(glyph_perimeter(u_gs[w], u_gname), 1.0) if (diff > 10.0 or is_gap) else 0.0
+            mean_shift = (
+                diff / max(glyph_perimeter(u_gs[w], u_gname), 1.0)
+                if (diff > 10.0 or is_gap)
+                else 0.0
+            )
             area_results[w].append((mean_shift, diff, o_gname, is_gap))
 
         xs_base = np.array(gl.coordinates.array[::2], dtype=np.float64)
@@ -210,9 +230,18 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
                     if b70:
                         l70 = b70[0]
                         r70 = o_gs_70_400[o_gname].width - b70[2]  # type: ignore[index]
-                        if (abs(l100) <= 2.0 and abs(l70) > 3.0) or (abs(r100) <= 2.0 and abs(r70) > 3.0):
+                        if (abs(l100) <= 2.0 and abs(l70) > 3.0) or (
+                            abs(r100) <= 2.0 and abs(r70) > 3.0
+                        ):
                             lost_contact.append(
-                                (hex(cp), chr(cp) if cp else "", round(l100), round(r100), round(l70), round(r70))
+                                (
+                                    hex(cp),
+                                    chr(cp) if cp else "",
+                                    round(l100),
+                                    round(r100),
+                                    round(l70),
+                                    round(r70),
+                                )
                             )
 
         if is_kanji:
@@ -220,7 +249,10 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
                 n_pts = len(xs_base)
                 if vars_g:
                     S = _get_kanji_scalars([v.axes for v in vars_g], kanji_locs)
-                    deltas_x = np.array([[pt[0] for pt in v.coordinates[:n_pts]] for v in vars_g], dtype=np.float64)
+                    deltas_x = np.array(
+                        [[pt[0] for pt in v.coordinates[:n_pts]] for v in vars_g],
+                        dtype=np.float64,
+                    )
                     X = xs_base[None, :] + S @ deltas_x
                 else:
                     X = np.broadcast_to(xs_base[None, :], (len(kanji_locs), n_pts))
@@ -229,7 +261,11 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
                 xmins_on, xmaxs_on = X_on.min(axis=1), X_on.max(axis=1)
                 for i, (_, _, _, gs_loc) in enumerate(kanji_locs):
                     if xmins_all[i] == xmins_on[i] and xmaxs_all[i] == xmaxs_on[i]:
-                        kanji_sb_sums[i].append(float(xmins_all[i]) + gs_loc[o_gname].width - float(xmaxs_all[i]))
+                        kanji_sb_sums[i].append(
+                            float(xmins_all[i])
+                            + gs_loc[o_gname].width
+                            - float(xmaxs_all[i])
+                        )
                     else:
                         b = glyph_bounds(gs_loc, o_gname)
                         if b:
@@ -266,7 +302,9 @@ def run_glyph_verification_pool(
     lost_outlines: list[str] = []
     non_empty_glyphs: list[str] = []
     closing_gap_glyphs: set[str] = set()
-    area_results: dict[int, list[tuple[float, float, str, bool]]] = {w: [] for w in area_check_weights}
+    area_results: dict[int, list[tuple[float, float, str, bool]]] = {
+        w: [] for w in area_check_weights
+    }
     touch_count = 0
     lost_contact: list[tuple[str, str, int, int, int, int]] = []
     all_kanji_sums: list[list[float]] = [[] for _ in range(num_kanji_locs)]
@@ -289,7 +327,11 @@ def run_glyph_verification_pool(
         _init_verify_worker(src_path, vf_path)
         _consume(_verify_glyph_chunk(c) for c in chunks)
     else:
-        with mp.Pool(processes=n_workers, initializer=_init_verify_worker, initargs=(src_path, vf_path)) as pool:
+        with mp.Pool(
+            processes=n_workers,
+            initializer=_init_verify_worker,
+            initargs=(src_path, vf_path),
+        ) as pool:
             _consume(pool.imap(_verify_glyph_chunk, chunks))
 
     return GlyphPoolResult(

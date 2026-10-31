@@ -11,8 +11,8 @@
 
 ```python
 for tbl in ("BASE", "GSUB", "VORG", "vhea", "vmtx", "VVAR"):
-	if tbl in font:
-		del font[tbl]
+    if tbl in font:
+        del font[tbl]
 font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
 ```
 
