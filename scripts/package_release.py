@@ -174,10 +174,6 @@ def package_style(
                     f"Missing static font files for '{style.key}' in {static_base}"
                 )
 
-    if style_release_dir.exists():
-        for stale_zip in style_release_dir.glob(f"{family_ps}-*.zip"):
-            stale_zip.unlink()
-
     def _pack_bundle(kind: str, desc: str, font_paths: list[Path]) -> None:
         stem = f"{family_ps}-{kind}-{version_tag}"
         zip_path = style_release_dir / f"{stem}.zip"
