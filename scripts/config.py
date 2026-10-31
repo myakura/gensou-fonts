@@ -5,38 +5,21 @@ Supports JP, SC, TC, HK, and KR subsets of Adobe Source Han Sans & Source Han Se
 
 import hashlib
 import os
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-
-# Fallback epoch (2026-01-01T00:00:00Z) if neither SOURCE_DATE_EPOCH nor git history is available.
-DEFAULT_SOURCE_DATE_EPOCH = 1767225600
 
 
 def ensure_source_date_epoch() -> int:
     """
     Ensure `SOURCE_DATE_EPOCH` is set in `os.environ` for reproducible fontTools
     (`head.modified`) and release ZIP builds. Uses the existing environment variable
-    if set, otherwise defaults to the latest git commit timestamp (`git log -1 --format=%ct`).
+    if set, otherwise defaults to the release epoch `FONT_SOURCE_DATE_EPOCH`.
     """
     existing = os.environ.get("SOURCE_DATE_EPOCH")
     if existing:
         return int(existing)
-    repo_root = Path(__file__).resolve().parent.parent
-    try:
-        res = subprocess.run(
-            ["git", "log", "-1", "--format=%ct"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=5,
-        )
-        epoch = int(res.stdout.strip())
-    except subprocess.SubprocessError, OSError, ValueError:
-        epoch = DEFAULT_SOURCE_DATE_EPOCH
-    os.environ["SOURCE_DATE_EPOCH"] = str(epoch)
-    return epoch
+    os.environ["SOURCE_DATE_EPOCH"] = str(FONT_SOURCE_DATE_EPOCH)
+    return FONT_SOURCE_DATE_EPOCH
 
 
 type WidthInfo = tuple[str, str, int]
@@ -404,6 +387,8 @@ STYLES: dict[str, StyleConfig] = {
 }
 
 FONT_VERSION = "0.100"
+# Fixed release epoch (2026-01-01T00:00:00Z); update together with FONT_VERSION.
+FONT_SOURCE_DATE_EPOCH = 1767225600
 
 # Width metadata: wdth -> (en_full, ps_short, os2_usWidthClass)
 WIDTH_META: dict[int, WidthInfo] = {

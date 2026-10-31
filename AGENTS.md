@@ -18,7 +18,7 @@ GenSou Fonts (`gensou-fonts`) is a Python build and verification pipeline that s
 
 ## Core rules
 
-* Keep font binaries and release archives reproducible via `SOURCE_DATE_EPOCH`, and retain SIL Open Font License metadata and style-specific copyright notices across all outputs.
+* Keep font binaries and release archives reproducible via `SOURCE_DATE_EPOCH` (configured as `FONT_SOURCE_DATE_EPOCH` in `scripts/config.py` and bumped together with `FONT_VERSION`), and retain SIL Open Font License metadata and style-specific copyright notices across all outputs.
 * Keep glyph and metric tables byte-identical across performance and refactoring changes (checked with `compare_builds.py`), and pass the verification suite before finishing.
 * Reject missing directories, empty globs, out-of-range axis coordinates, and incomplete manifests with an explicit error instead of skipping or clamping silently.
 
