@@ -19,20 +19,10 @@ from config import (
     STYLES,
     RegionConfig,
     StyleConfig,
-    compute_sha256,
     ensure_supported_region,
     parse_region_tokens,
+    verify_source_sha256,
 )
-
-
-def verify_sha256(path: Path, expected: str | None) -> None:
-    actual = compute_sha256(path)
-    if expected is not None and actual != expected:
-        raise ValueError(
-            f"SHA-256 mismatch for {path}:\n"
-            f"  expected: {expected}\n"
-            f"  actual:   {actual}"
-        )
 
 
 def fetch_source(
@@ -48,7 +38,7 @@ def fetch_source(
     spec_info = f"{style.upstream_variant}, release {style.upstream_release_tag} (v{style.upstream_version})"
 
     if dest_path.exists() and not force:
-        verify_sha256(dest_path, expected_sha)
+        verify_source_sha256(dest_path, style, region)
         size_mb = dest_path.stat().st_size / (1024 * 1024)
         print(
             f"[OK]   {dest_path} ({size_mb:.1f} MB) — {spec_info}"
@@ -65,7 +55,7 @@ def fetch_source(
             tmp_path.open("wb") as out_f,
         ):
             shutil.copyfileobj(resp, out_f)
-        verify_sha256(tmp_path, expected_sha)
+        verify_source_sha256(tmp_path, style, region)
         tmp_path.move(dest_path)
     except Exception:
         tmp_path.unlink(missing_ok=True)

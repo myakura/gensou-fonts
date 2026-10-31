@@ -49,6 +49,20 @@ def compute_sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def verify_source_sha256(path: Path, style: StyleConfig, region: RegionConfig) -> None:
+    """Compare `path` against `style.expected_sha256(region)` and raise `ValueError` on mismatch."""
+    expected = style.expected_sha256(region)
+    if expected is None:
+        return
+    actual = compute_sha256(path)
+    if actual != expected:
+        raise ValueError(
+            f"SHA-256 mismatch for {path}:\n"
+            f"  expected: {expected}\n"
+            f"  actual:   {actual}"
+        )
+
+
 def default_worker_count() -> int:
     """
     Return the worker process count for parallel build and verification steps.

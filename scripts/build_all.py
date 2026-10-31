@@ -26,6 +26,7 @@ from config import (
     ensure_supported_region,
     parse_int_tokens,
     parse_region_tokens,
+    verify_source_sha256,
 )
 from export_static import export_instances
 from package_release import package_region
@@ -112,6 +113,7 @@ def main() -> None:
                 raise FileNotFoundError(
                     f"Missing source font: {src_path}. Run `python scripts/fetch_sources.py --region {region.key}` first."
                 )
+            verify_source_sha256(src_path, style, region)
             _, family_ps, _ = style.family_names(region)
             out_ttf = args.out_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
 

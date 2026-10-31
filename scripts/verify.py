@@ -33,6 +33,7 @@ from config import (
     default_worker_count,
     parse_int_tokens,
     parse_region_tokens,
+    verify_source_sha256,
 )
 from export_static import format_gdi_legacy_family
 from verify_contracts import (
@@ -540,6 +541,7 @@ def verify_style(
     print(f"\n=== Verifying {family_ps} ({region.code} / {style.label_en}) ===")
     if not src_path.exists():
         return [f"Missing upstream source font: {src_path}"]
+    verify_source_sha256(src_path, style, region)
     if not vf_path.exists():
         return [f"Missing built Variable Font: {vf_path}"]
 
