@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib import newTable
 
 
 def write_tiny_vf(
@@ -32,6 +33,9 @@ def write_tiny_vf(
         axes=[("wght", 250, 400, 900, "Weight"), ("wdth", 70, 100, 100, "Width")],
         instances=[],
     )
+    gvar = newTable("gvar")
+    gvar.variations = {".notdef": [], "a": []}
+    fb.font["gvar"] = gvar
     fb.font["head"].created = 3_000_000_000
     fb.font["head"].modified = modified
     fb.save(str(path))
