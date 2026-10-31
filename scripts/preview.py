@@ -34,6 +34,7 @@ from config import (
     VF_MASTER_WEIGHTS,
     VF_MASTER_WIDTHS,
     ensure_supported_region,
+    parse_region_tokens,
 )
 
 
@@ -493,7 +494,11 @@ def render_line_specimen(
 
 
 def _add_common_args(sub: argparse.ArgumentParser) -> None:
-    sub.add_argument("--region", choices=list(REGIONS.keys()), default="jp")
+    sub.add_argument(
+        "--region",
+        default="jp",
+        help="Target supported region (default: jp)",
+    )
     sub.add_argument("--style", choices=list(STYLES.keys()), default="sans")
     sub.add_argument("--dist-dir", type=Path, default=Path("dist"))
     sub.add_argument(
@@ -540,11 +545,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
+    try:
+        region_keys = parse_region_tokens(args.region)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if len(region_keys) != 1:
+        parser.error("--region must specify a single region")
+    region_key = region_keys[0]
     if args.command == "glyph":
         cp = parse_codepoint(args.char)
         u_only, o_only = render_glyph_diff(
-            region_key=args.region,
+            region_key=region_key,
             style_key=args.style,
             cp=cp,
             wght=args.wght,
@@ -563,7 +576,7 @@ def main() -> None:
         presets = parse_presets(args.presets)
         feats = tuple(f.strip() for f in args.features.split(",") if f.strip())
         render_line_specimen(
-            region_key=args.region,
+            region_key=region_key,
             style_key=args.style,
             text=args.text,
             presets=presets,

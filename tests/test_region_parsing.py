@@ -1,0 +1,44 @@
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+from config import parse_region_tokens
+
+
+class ParseRegionTokensTest(unittest.TestCase):
+    def test_all_expands_to_supported_regions_only(self) -> None:
+        self.assertEqual(parse_region_tokens("all"), ["jp"])
+        self.assertEqual(parse_region_tokens("JP"), ["jp"])
+
+    def test_unsupported_region_raises_not_yet_verified(self) -> None:
+        for spec in ("sc", "SC", "jp,sc", "tc", "hk", "kr"):
+            with self.subTest(spec=spec):
+                with self.assertRaises(ValueError) as ctx:
+                    parse_region_tokens(spec)
+                self.assertIn("not yet verified", str(ctx.exception))
+
+    def test_verify_cli_rejects_unsupported_region_at_argument_parsing(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        res = subprocess.run(
+            [
+                sys.executable,
+                str(repo_root / "scripts" / "verify.py"),
+                "--region",
+                "sc",
+                "--style",
+                "sans",
+            ],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("not yet verified", res.stderr)
+        self.assertEqual(res.stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()
