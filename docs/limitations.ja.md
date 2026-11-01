@@ -32,7 +32,7 @@ font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
 
 * `palt`・`halt`（`SinglePos`、LookupType 1）は、`transform_condensed_glyph()`で合成した各ウエイトの輪郭から標準幅と長体のサイドベアリング（`lsb100`、`rsb100`、`lsb70`、`rsb70`）を計測し、左右の補正量（`dl100 = xp100`、`dr100 = xa100 - xp100`）にグリフごとの実測比`min(1.0, max(0.0, lsb70) / lsb100)`と`min(1.0, max(0.0, rsb70) / rsb100)`（`wdth=100`側のサイドベアリングが`<= 0.0`のときは`0.0`）を掛け、負の補正量は`-round(max(0.0, lsb70))`および`-round(max(0.0, rsb70))`を下限としてクランプしたうえで`XPlacement = dl70`、`XAdvance = dl70 + dr70`を設定する。
 * `mark`（`MarkBasePos`、LookupType 4）は、`wdth=70`においてマークと基底グリフのアンカーの`XCoordinate`を`target_wdth_ratio`（`0.70`）倍にスケーリングし、`YCoordinate`はそのまま維持する。
-* `kern`（`PairPos`、`ExtensionPos` LookupType 9内のLookupType 2）は、Format 1（グリフペア）ではペアのいずれかのコードポイントが`U+3000`以上のときに`kana_sb_scale`（`0.35`）、それ以外のときに`prop_sb_scale`（`0.76`）を`Value1.XAdvance`に掛ける。Format 2（クラスペア）では、`SourceHanSerifJP-VF.otf`の仮名カーニングクラスを含め、すべてのクラスペアの`Value1.XAdvance`に`prop_sb_scale`（`0.76`）を掛ける。
+* `kern`（`PairPos`、`ExtensionPos` LookupType 9内のLookupType 2）は、Format 1（グリフペア）ではペアのいずれかのグリフが`is_fullwidth_kana()`を満たすときに`kana_sb_scale`（`0.35`）、それ以外のときに`prop_sb_scale`（`0.76`）を`Value1.XAdvance`に掛ける。Format 2（クラスペア）でも、いずれかのクラスに`is_fullwidth_kana()`を満たすグリフが含まれるときに`kana_sb_scale`（`0.35`）、それ以外のときに`prop_sb_scale`（`0.76`）を`Value1.XAdvance`に掛ける。
 
 
 ### `GSUB`と未マップグリフ（字形置換・異体字・合字）
