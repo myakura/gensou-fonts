@@ -47,6 +47,12 @@ from vf_synthesis import (
 )
 
 HORIZONTAL_GPOS_FEATURES = frozenset({"halt", "kern", "mark", "palt"})
+EXPECTED_HORIZONTAL_FEATURE_LOOKUPS: dict[str, list[int]] = {
+    "halt": [4],
+    "kern": [5],
+    "mark": [0, 1],
+    "palt": [6],
+}
 HORIZONTAL_LOOKUP_MAP = {0: 0, 1: 1, 4: 2, 5: 3, 6: 4}
 
 
@@ -88,13 +94,97 @@ def prepare_working_font(source_path: Path) -> TTFont:
     return font
 
 
+def _validate_upstream_gpos_gdef_structure(font: TTFont) -> None:
+    if "GDEF" not in font:
+        raise ValueError("Upstream font is missing 'GDEF' table.")
+    if "GPOS" not in font:
+        raise ValueError("Upstream font is missing 'GPOS' table.")
+    gdef_u = font["GDEF"].table
+    gpos_u = font["GPOS"].table
+    vs = getattr(gdef_u, "VarStore", None)
+    if vs is None:
+        raise ValueError("Upstream GDEF table is missing VarStore.")
+    gdef_regions = [
+        [(r.StartCoord, r.PeakCoord, r.EndCoord) for r in reg.VarRegionAxis]
+        for reg in vs.VarRegionList.Region
+    ]
+    if gdef_regions != [[(0.0, 1.0, 1.0)]]:
+        raise ValueError(
+            f"Expected single linear GDEF VarStore region [[(0.0, 1.0, 1.0)]], found {gdef_regions}."
+        )
+    for vd_idx, vd in enumerate(vs.VarData):
+        if list(vd.VarRegionIndex) != [0]:
+            raise ValueError(
+                f"Expected GDEF VarStore VarData[{vd_idx}] VarRegionIndex == [0], found {list(vd.VarRegionIndex)}."
+            )
+
+    seen_features: set[str] = set()
+    for fr in gpos_u.FeatureList.FeatureRecord:
+        tag = fr.FeatureTag
+        if tag in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS:
+            seen_features.add(tag)
+            expected_indices = EXPECTED_HORIZONTAL_FEATURE_LOOKUPS[tag]
+            actual_indices = list(fr.Feature.LookupListIndex)
+            if actual_indices != expected_indices:
+                raise ValueError(
+                    f"Unexpected LookupListIndex for feature '{tag}': expected {expected_indices}, got {actual_indices}."
+                )
+    missing_features = sorted(set(EXPECTED_HORIZONTAL_FEATURE_LOOKUPS) - seen_features)
+    if missing_features:
+        raise ValueError(
+            f"Upstream GPOS FeatureList is missing expected horizontal feature(s): {missing_features}."
+        )
+
+    lookups = gpos_u.LookupList.Lookup
+    for tag, li_list in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS.items():
+        for li in li_list:
+            if li >= len(lookups):
+                raise ValueError(
+                    f"Lookup[{li}] for feature '{tag}' is out of range (LookupCount={len(lookups)})."
+                )
+            lkp = lookups[li]
+            if lkp.LookupFlag != 0:
+                raise ValueError(
+                    f"Unsupported non-zero LookupFlag={lkp.LookupFlag} on Lookup[{li}] for feature '{tag}'."
+                )
+            if not lkp.SubTable:
+                raise ValueError(f"Lookup[{li}] for feature '{tag}' has no subtables.")
+            if tag == "mark" and len(lkp.SubTable) != 1:
+                raise ValueError(
+                    f"Expected 1 subtable in Lookup[{li}] for feature 'mark', found {len(lkp.SubTable)}."
+                )
+            for st_idx, st in enumerate(lkp.SubTable):
+                rst = getattr(st, "ExtSubTable", st)
+                eff_type = getattr(st, "ExtensionLookupType", lkp.LookupType)
+                if tag == "mark":
+                    if eff_type != 4 or getattr(rst, "Format", None) != 1:
+                        raise ValueError(
+                            f"Unexpected Lookup[{li}].SubTable[{st_idx}] for feature 'mark': "
+                            f"type={eff_type}, format={getattr(rst, 'Format', None)}."
+                        )
+                elif tag in ("halt", "palt"):
+                    if eff_type != 1 or getattr(rst, "Format", None) not in (1, 2):
+                        raise ValueError(
+                            f"Unexpected Lookup[{li}].SubTable[{st_idx}] for feature '{tag}': "
+                            f"type={eff_type}, format={getattr(rst, 'Format', None)}."
+                        )
+                elif tag == "kern" and (
+                    eff_type != 2 or getattr(rst, "Format", None) not in (1, 2)
+                ):
+                    raise ValueError(
+                        f"Unexpected Lookup[{li}].SubTable[{st_idx}] for feature 'kern': "
+                        f"type={eff_type}, format={getattr(rst, 'Format', None)}."
+                    )
+
+
 def validate_upstream_vf_structure(font: TTFont) -> None:
     """
     Assert that the upstream Source Han Variable OTF satisfies the structural
-    assumptions required for 2-master linear centerline extraction and 400-centered
-    avar remapping:
+    assumptions required for 2-master linear centerline extraction, 400-centered
+    avar remapping, and horizontal GPOS/GDEF synthesis:
     - `fvar` has `wght` with (minValue, defaultValue, maxValue) == (250.0, 250.0, 900.0)
     - `CFF2` VarStore has a single linear region [(0.0, 1.0, 1.0)]
+    - `GDEF` and `GPOS` match the expected horizontal feature lookup layout and VarStore structure
     """
     if "fvar" not in font:
         raise ValueError("Upstream font is missing 'fvar' table.")
@@ -120,6 +210,8 @@ def validate_upstream_vf_structure(font: TTFont) -> None:
         raise ValueError(
             f"Expected single linear CFF2 VarStore region [[(0.0, 1.0, 1.0)]], found {regions}."
         )
+    if "GDEF" in font or "GPOS" in font:
+        _validate_upstream_gpos_gdef_structure(font)
 
 
 def configure_avar_table(vf: TTFont, wght_segments: dict[float, float]) -> None:
@@ -238,6 +330,7 @@ def build_master_gpos_gdef(
     `cmap`-mapped glyphs and attenuating positioning deltas at `wdth=70` in proportion
     to the condensed sidebearings.
     """
+    _validate_upstream_gpos_gdef_structure(src_font)
     params = style.condensation
     mapped_set = set(glyph_order)
     g2id = {g: i for i, g in enumerate(glyph_order)}
@@ -252,15 +345,23 @@ def build_master_gpos_gdef(
             return 0, 0
         base = getattr(vr, val_attr, 0) or 0
         dev = getattr(vr, dev_attr, None)
-        d900 = (
-            vs.VarData[dev.StartSize].Item[dev.EndSize][0]
-            if (dev is not None and getattr(dev, "DeltaFormat", 0) == 0x8000)
-            else 0
-        )
+        d900 = 0
+        if dev is not None:
+            fmt = getattr(dev, "DeltaFormat", 0)
+            if fmt != 0x8000:
+                raise ValueError(
+                    f"Unsupported Device.DeltaFormat={fmt:#x} on {dev_attr} (expected 0x8000 VariationIndex)."
+                )
+            item = vs.VarData[dev.StartSize].Item[dev.EndSize]
+            if len(item) != 1:
+                raise ValueError(
+                    f"Expected 1 delta in GDEF VarStore VarData[{dev.StartSize}].Item[{dev.EndSize}], found {len(item)}."
+                )
+            d900 = item[0]
         return int(base), int(base + d900)
 
     mark_lookups_data = []
-    for li in (0, 1):
+    for li in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["mark"]:
         st = getattr(
             gpos_u.LookupList.Lookup[li].SubTable[0],
             "ExtSubTable",
@@ -273,12 +374,14 @@ def build_master_gpos_gdef(
                 eval_vr(mr.MarkAnchor, "XCoordinate", "XDeviceTable"),
                 eval_vr(mr.MarkAnchor, "YCoordinate", "YDeviceTable"),
             )
-            for g, mr in zip(st.MarkCoverage.glyphs, st.MarkArray.MarkRecord)
+            for g, mr in zip(
+                st.MarkCoverage.glyphs, st.MarkArray.MarkRecord, strict=True
+            )
             if g in mapped_set
         ]
         m_items.sort(key=lambda x: g2id[x[0]])
         b_items = []
-        for g, br in zip(st.BaseCoverage.glyphs, st.BaseArray.BaseRecord):
+        for g, br in zip(st.BaseCoverage.glyphs, st.BaseArray.BaseRecord, strict=True):
             if g not in mapped_set:
                 continue
             anchors = [
@@ -293,13 +396,19 @@ def build_master_gpos_gdef(
         mark_lookups_data.append((st.ClassCount, m_items, b_items))
 
     single_lookups_data = {}
-    for li in (4, 6):
+    for li in (
+        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["halt"],
+        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["palt"],
+    ):
         records: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {}
         for st in gpos_u.LookupList.Lookup[li].SubTable:
             rst = getattr(st, "ExtSubTable", st)
-            for idx, g in enumerate(rst.Coverage.glyphs):
+            if rst.Format == 2:
+                pairs = zip(rst.Coverage.glyphs, rst.Value, strict=True)
+            else:
+                pairs = ((g, rst.Value) for g in rst.Coverage.glyphs)
+            for g, vr in pairs:
                 if g in mapped_set and g not in records:
-                    vr = rst.Value[idx] if rst.Format == 2 else rst.Value
                     records[g] = (
                         eval_vr(vr, "XPlacement", "XPlaDevice"),
                         eval_vr(vr, "XAdvance", "XAdvDevice"),
@@ -307,44 +416,58 @@ def build_master_gpos_gdef(
         single_lookups_data[li] = sorted(records.items(), key=lambda x: g2id[x[0]])
 
     kern_subtables_data = []
-    for st in gpos_u.LookupList.Lookup[5].SubTable:
-        rst = getattr(st, "ExtSubTable", st)
-        if rst.Format == 1:
-            pair_sets = []
-            for g1, pset in zip(rst.Coverage.glyphs, rst.PairSet):
-                if g1 not in mapped_set:
-                    continue
-                pvrs = []
-                for pvr in pset.PairValueRecord:
-                    g2 = pvr.SecondGlyph
-                    if g2 not in mapped_set:
+    for li in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["kern"]:
+        for st in gpos_u.LookupList.Lookup[li].SubTable:
+            rst = getattr(st, "ExtSubTable", st)
+            if rst.Format == 1:
+                pair_sets = []
+                for g1, pset in zip(rst.Coverage.glyphs, rst.PairSet, strict=True):
+                    if g1 not in mapped_set:
                         continue
-                    xa = eval_vr(pvr.Value1, "XAdvance", "XAdvDevice")
-                    is_cjk_pair = g2cp.get(g1, 0) >= 0x3000 or g2cp.get(g2, 0) >= 0x3000
-                    pvrs.append((g2, xa, is_cjk_pair))
-                if pvrs:
-                    pvrs.sort(key=lambda x: g2id[x[0]])
-                    pair_sets.append((g1, pvrs))
-            pair_sets.sort(key=lambda x: g2id[x[0]])
-            kern_subtables_data.append((1, pair_sets))
-        elif rst.Format == 2:
-            cov_glyphs = sorted(
-                [g for g in rst.Coverage.glyphs if g in mapped_set],
-                key=lambda g: g2id[g],
-            )
-            cdef1 = {
-                g: c for g, c in rst.ClassDef1.classDefs.items() if g in mapped_set
-            }
-            cdef2 = {
-                g: c for g, c in rst.ClassDef2.classDefs.items() if g in mapped_set
-            }
-            matrix = [
-                [eval_vr(r2.Value1, "XAdvance", "XAdvDevice") for r2 in r1.Class2Record]
-                for r1 in rst.Class1Record
-            ]
-            kern_subtables_data.append(
-                (2, cov_glyphs, cdef1, cdef2, rst.Class1Count, rst.Class2Count, matrix)
-            )
+                    pvrs = []
+                    for pvr in pset.PairValueRecord:
+                        g2 = pvr.SecondGlyph
+                        if g2 not in mapped_set:
+                            continue
+                        xa = eval_vr(pvr.Value1, "XAdvance", "XAdvDevice")
+                        is_cjk_pair = (
+                            g2cp.get(g1, 0) >= 0x3000 or g2cp.get(g2, 0) >= 0x3000
+                        )
+                        pvrs.append((g2, xa, is_cjk_pair))
+                    if pvrs:
+                        pvrs.sort(key=lambda x: g2id[x[0]])
+                        pair_sets.append((g1, pvrs))
+                pair_sets.sort(key=lambda x: g2id[x[0]])
+                kern_subtables_data.append((1, pair_sets))
+            elif rst.Format == 2:
+                cov_glyphs = sorted(
+                    [g for g in rst.Coverage.glyphs if g in mapped_set],
+                    key=lambda g: g2id[g],
+                )
+                cdef1 = {
+                    g: c for g, c in rst.ClassDef1.classDefs.items() if g in mapped_set
+                }
+                cdef2 = {
+                    g: c for g, c in rst.ClassDef2.classDefs.items() if g in mapped_set
+                }
+                matrix = [
+                    [
+                        eval_vr(r2.Value1, "XAdvance", "XAdvDevice")
+                        for r2 in r1.Class2Record
+                    ]
+                    for r1 in rst.Class1Record
+                ]
+                kern_subtables_data.append(
+                    (
+                        2,
+                        cov_glyphs,
+                        cdef1,
+                        cdef2,
+                        rst.Class1Count,
+                        rst.Class2Count,
+                        matrix,
+                    )
+                )
 
     old_to_new_feat: dict[int, int] = {}
     new_feat_records = []
