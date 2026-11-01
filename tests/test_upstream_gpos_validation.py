@@ -302,6 +302,144 @@ class UpstreamGposValidationTest(unittest.TestCase):
                 self.sidebearings,
             )
 
+    def test_kern_condensation_scale_uses_is_fullwidth_kana_across_formats_1_and_2(
+        self,
+    ) -> None:
+        glyph_order = [
+            ".notdef",
+            "a",
+            "ff",
+            "adieresis",
+            "a_hira",
+            "a_small_hira",
+            "prolonged",
+            "comma_jp",
+        ]
+        cmap = {
+            0x0061: "a",
+            0xFB00: "ff",
+            0x00E4: "adieresis",
+            0x3042: "a_hira",
+            0x3041: "a_small_hira",
+            0x30FC: "prolonged",
+            0x3001: "comma_jp",
+        }
+        sidebearings = {
+            g: {w: (50.0, 50.0, 35.0, 35.0) for w in VF_MASTER_WEIGHTS}
+            for g in glyph_order
+        }
+
+        ext1 = ot.ExtensionPos()
+        ext1.Format = 1
+        ext1.ExtensionLookupType = 2
+        st1 = ot.PairPos()
+        st1.Format = 1
+        st1.ValueFormat1 = 4
+        st1.ValueFormat2 = 0
+        st1.Coverage = ot.Coverage()
+        st1.Coverage.glyphs = ["ff", "a_small_hira", "prolonged"]
+        ps_ff = ot.PairSet()
+        pvr_ff = ot.PairValueRecord()
+        pvr_ff.SecondGlyph = "adieresis"
+        pvr_ff.Value1 = ValueRecord(4)
+        pvr_ff.Value1.XAdvance = -100
+        pvr_ff.Value2 = None
+        ps_ff.PairValueRecord = [pvr_ff]
+        ps_ff.PairValueCount = 1
+        ps_kana = ot.PairSet()
+        pvr_kana = ot.PairValueRecord()
+        pvr_kana.SecondGlyph = "a_hira"
+        pvr_kana.Value1 = ValueRecord(4)
+        pvr_kana.Value1.XAdvance = -100
+        pvr_kana.Value2 = None
+        ps_kana.PairValueRecord = [pvr_kana]
+        ps_kana.PairValueCount = 1
+        ps_prolonged = ot.PairSet()
+        pvr_prolonged = ot.PairValueRecord()
+        pvr_prolonged.SecondGlyph = "comma_jp"
+        pvr_prolonged.Value1 = ValueRecord(4)
+        pvr_prolonged.Value1.XAdvance = -100
+        pvr_prolonged.Value2 = None
+        ps_prolonged.PairValueRecord = [pvr_prolonged]
+        ps_prolonged.PairValueCount = 1
+        st1.PairSet = [ps_ff, ps_kana, ps_prolonged]
+        st1.PairSetCount = 3
+        ext1.ExtSubTable = st1
+
+        ext2 = ot.ExtensionPos()
+        ext2.Format = 1
+        ext2.ExtensionLookupType = 2
+        st2 = ot.PairPos()
+        st2.Format = 2
+        st2.ValueFormat1 = 4
+        st2.ValueFormat2 = 0
+        st2.Coverage = ot.Coverage()
+        st2.Coverage.glyphs = ["a_hira", "prolonged"]
+        st2.ClassDef1 = ot.ClassDef()
+        st2.ClassDef1.classDefs = {"a_hira": 1, "prolonged": 2}
+        st2.ClassDef2 = ot.ClassDef()
+        st2.ClassDef2.classDefs = {"a_small_hira": 1, "comma_jp": 2}
+        st2.Class1Count = 3
+        st2.Class2Count = 3
+        st2.Class1Record = []
+        for _ in range(3):
+            c1r = ot.Class1Record()
+            c1r.Class2Record = []
+            for _ in range(3):
+                c2r = ot.Class2Record()
+                c2r.Value1 = ValueRecord(4)
+                c2r.Value1.XAdvance = -100
+                c2r.Value2 = None
+                c1r.Class2Record.append(c2r)
+            st2.Class1Record.append(c1r)
+        ext2.ExtSubTable = st2
+
+        kern_lkp = self.font["GPOS"].table.LookupList.Lookup[5]
+        kern_lkp.SubTable = [ext1, ext2]
+        kern_lkp.SubTableCount = 2
+
+        res = build_master_gpos_gdef(
+            self.font,
+            glyph_order,
+            cmap,
+            self.master_keys,
+            self.avar_t,
+            self.style,
+            sidebearings,
+        )
+        _, gpos_70 = res[(400.0, 70.0)]
+        out_kern_subtables = [
+            ext.ExtSubTable for ext in gpos_70.table.LookupList.Lookup[3].SubTable
+        ]
+        out_st1, out_st2 = out_kern_subtables
+
+        fmt1_by_first = {
+            g1: {pvr.SecondGlyph: pvr.Value1.XAdvance for pvr in ps.PairValueRecord}
+            for g1, ps in zip(out_st1.Coverage.glyphs, out_st1.PairSet, strict=True)
+        }
+        with self.subTest("Format 1 Latin ligature ff + adieresis"):
+            self.assertEqual(fmt1_by_first["ff"]["adieresis"], -76)
+        with self.subTest("Format 1 kana pair"):
+            self.assertEqual(fmt1_by_first["a_small_hira"]["a_hira"], -35)
+        with self.subTest("Format 1 prolonged + comma"):
+            self.assertEqual(fmt1_by_first["prolonged"]["comma_jp"], -76)
+
+        with self.subTest("Format 2 both classes contain kana"):
+            self.assertEqual(
+                out_st2.Class1Record[1].Class2Record[1].Value1.XAdvance,
+                -35,
+            )
+        with self.subTest("Format 2 one class contains kana"):
+            self.assertEqual(
+                out_st2.Class1Record[1].Class2Record[2].Value1.XAdvance,
+                -35,
+            )
+        with self.subTest("Format 2 neither class contains kana (prolonged + comma)"):
+            self.assertEqual(
+                out_st2.Class1Record[2].Class2Record[2].Value1.XAdvance,
+                -76,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

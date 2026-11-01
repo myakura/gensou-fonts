@@ -32,7 +32,7 @@ In [`scripts/vf_synthesis.py`](../scripts/vf_synthesis.py), `classify_yakumono()
 
 * `palt` and `halt` (`SinglePos`, LookupType 1) measure each glyph's normal and condensed sidebearings (`lsb100`, `rsb100`, `lsb70`, `rsb70`) from `transform_condensed_glyph()` at each master weight, scale the left and right adjustments (`dl100 = xp100` and `dr100 = xa100 - xp100`) by `min(1.0, max(0.0, lsb70) / lsb100)` and `min(1.0, max(0.0, rsb70) / rsb100)` (or `0.0` when the `wdth=100` sidebearing is `<= 0.0`), clamp negative adjustments to `-round(max(0.0, lsb70))` and `-round(max(0.0, rsb70))`, and set `XPlacement = dl70` and `XAdvance = dl70 + dr70`.
 * `mark` (`MarkBasePos`, LookupType 4) scales mark and base anchor `XCoordinate` values at `wdth=70` by `target_wdth_ratio` (`0.70`) while keeping `YCoordinate` unchanged.
-* `kern` (`PairPos`, LookupType 2 wrapped in `ExtensionPos` LookupType 9) scales Format 1 glyph-pair `Value1.XAdvance` adjustments at `wdth=70` by `kana_sb_scale` (`0.35`) when either glyph is at `U+3000` or above and by `prop_sb_scale` (`0.76`) otherwise; Format 2 class-pair subtables scale all `Value1.XAdvance` entries by `prop_sb_scale` (`0.76`), including the kana kerning classes in `SourceHanSerifJP-VF.otf`.
+* `kern` (`PairPos`, LookupType 2 wrapped in `ExtensionPos` LookupType 9) scales Format 1 glyph-pair `Value1.XAdvance` adjustments at `wdth=70` by `kana_sb_scale` (`0.35`) when either glyph matches `is_fullwidth_kana()` and by `prop_sb_scale` (`0.76`) otherwise; Format 2 class-pair subtables scale `Value1.XAdvance` by `kana_sb_scale` (`0.35`) when either class contains a glyph matching `is_fullwidth_kana()` and by `prop_sb_scale` (`0.76`) otherwise.
 
 
 ### `GSUB` glyph substitutions and unmapped glyphs
