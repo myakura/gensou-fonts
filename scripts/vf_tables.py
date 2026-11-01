@@ -44,6 +44,7 @@ from config import (
 )
 from vf_synthesis import (
     eval_avar_wght,
+    is_fullwidth_kana,
 )
 
 HORIZONTAL_GPOS_FEATURES = frozenset({"halt", "kern", "mark", "palt"})
@@ -430,10 +431,10 @@ def build_master_gpos_gdef(
                         if g2 not in mapped_set:
                             continue
                         xa = eval_vr(pvr.Value1, "XAdvance", "XAdvDevice")
-                        is_cjk_pair = (
-                            g2cp.get(g1, 0) >= 0x3000 or g2cp.get(g2, 0) >= 0x3000
-                        )
-                        pvrs.append((g2, xa, is_cjk_pair))
+                        is_kana_pair = is_fullwidth_kana(
+                            g2cp.get(g1, 0)
+                        ) or is_fullwidth_kana(g2cp.get(g2, 0))
+                        pvrs.append((g2, xa, is_kana_pair))
                     if pvrs:
                         pvrs.sort(key=lambda x: g2id[x[0]])
                         pair_sets.append((g1, pvrs))
@@ -450,12 +451,23 @@ def build_master_gpos_gdef(
                 cdef2 = {
                     g: c for g, c in rst.ClassDef2.classDefs.items() if g in mapped_set
                 }
+                c1_kana = {
+                    cdef1.get(g, 0)
+                    for g in cov_glyphs
+                    if is_fullwidth_kana(g2cp.get(g, 0))
+                }
+                c2_kana = {
+                    c for g, c in cdef2.items() if is_fullwidth_kana(g2cp.get(g, 0))
+                }
                 matrix = [
                     [
-                        eval_vr(r2.Value1, "XAdvance", "XAdvDevice")
-                        for r2 in r1.Class2Record
+                        (
+                            eval_vr(r2.Value1, "XAdvance", "XAdvDevice"),
+                            c1 in c1_kana or c2 in c2_kana,
+                        )
+                        for c2, r2 in enumerate(r1.Class2Record)
                     ]
-                    for r1 in rst.Class1Record
+                    for c1, r1 in enumerate(rst.Class1Record)
                 ]
                 kern_subtables_data.append(
                     (
@@ -650,10 +662,10 @@ def build_master_gpos_gdef(
                 for _, pvrs in pair_sets:
                     ps = ot.PairSet()
                     ps.PairValueRecord = []
-                    for g2, (xa250, xa900), is_cjk in pvrs:
+                    for g2, (xa250, xa900), is_kana in pvrs:
                         xa100 = round(xa250 + tw * (xa900 - xa250))
                         scale = (
-                            (params.kana_sb_scale if is_cjk else params.prop_sb_scale)
+                            (params.kana_sb_scale if is_kana else params.prop_sb_scale)
                             if is_cond
                             else 1.0
                         )
@@ -678,13 +690,17 @@ def build_master_gpos_gdef(
                 st.ClassDef2.classDefs = dict(cdef2)
                 st.Class1Count = c1_cnt
                 st.Class2Count = c2_cnt
-                scale = params.prop_sb_scale if is_cond else 1.0
                 st.Class1Record = []
                 for row in matrix:
                     c1r = ot.Class1Record()
                     c1r.Class2Record = []
-                    for xa250, xa900 in row:
+                    for (xa250, xa900), is_kana in row:
                         xa100 = round(xa250 + tw * (xa900 - xa250))
+                        scale = (
+                            (params.kana_sb_scale if is_kana else params.prop_sb_scale)
+                            if is_cond
+                            else 1.0
+                        )
                         c2r = ot.Class2Record()
                         vr1 = ValueRecord(4)
                         vr1.XAdvance = round(xa100 * scale)
