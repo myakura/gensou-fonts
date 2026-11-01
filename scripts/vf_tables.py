@@ -43,11 +43,7 @@ from config import (
     StyleConfig,
 )
 from vf_synthesis import (
-    classify_glyph,
     eval_avar_wght,
-    extract_recording,
-    flatten_ops_points,
-    transform_condensed_glyph,
 )
 
 HORIZONTAL_GPOS_FEATURES = frozenset({"halt", "kern", "mark", "palt"})
@@ -234,6 +230,7 @@ def build_master_gpos_gdef(
     master_keys: list[MasterKey],
     avar_t: dict[float, float],
     style: StyleConfig,
+    sidebearings_by_glyph: dict[str, dict[float, tuple[float, float, float, float]]],
 ) -> dict[MasterKey, tuple[object, object]]:
     """
     Build static `(GDEF, GPOS)` table pairs for each of the 6 `(wght, wdth)` masters,
@@ -261,62 +258,6 @@ def build_master_gpos_gdef(
             else 0
         )
         return int(base), int(base + d900)
-
-    gset250 = src_font.getGlyphSet(location={"wght": 250.0}, normalized=False)
-    gset900 = src_font.getGlyphSet(location={"wght": 900.0}, normalized=False)
-    weights = sorted({w for w, _ in master_keys})
-    ys_scan = np.linspace(params.scan_y_min, params.scan_y_max, params.scan_y_count)[
-        None, :
-    ]
-    single_geom_cache: dict[str, dict[float, tuple[float, float, float, float]]] = {}
-
-    def get_single_geom(gname: str) -> dict[float, tuple[float, float, float, float]]:
-        cached = single_geom_cache.get(gname)
-        if cached is not None:
-            return cached
-        cp = g2cp.get(gname, 0)
-        ch = chr(cp) if cp else ""
-        ops250 = extract_recording(gset250[gname])
-        ops900 = extract_recording(gset900[gname])
-        pts250 = flatten_ops_points(ops250)
-        pts900 = flatten_ops_points(ops900)
-        if len(pts250) == 0 or len(pts250) != len(pts900):
-            res: dict[float, tuple[float, float, float, float]] = {
-                w: (0.0, 0.0, 0.0, 0.0) for w in weights
-            }
-            single_geom_cache[gname] = res
-            return res
-        adv250 = round(gset250[gname].width)
-        adv900 = round(gset900[gname].width)
-        adv_by_w = {w: round(adv250 + avar_t[w] * (adv900 - adv250)) for w in weights}
-        pts_by_w = {w: pts250 + avar_t[w] * (pts900 - pts250) for w in weights}
-        pts400 = pts_by_w[400.0]
-        oncurve = [i - 1 for i in np.cumsum([len(a) for _, a in ops250 if a])]
-        xmin400 = float(np.min(pts400[oncurve, 0]))
-        xmax400 = float(np.max(pts400[oncurve, 0]))
-        cls = classify_glyph(
-            ch,
-            adv250,
-            adv_by_w[400.0],
-            adv900,
-            xmin400,
-            adv_by_w[400.0] - xmax400,
-            params,
-        )
-        pts100, pts70, adv70_by_w = transform_condensed_glyph(
-            ops250, pts_by_w, adv_by_w, avar_t, weights, oncurve, cls, style, ys_scan
-        )
-        res = {}
-        for idx, w in enumerate(weights):
-            p100 = pts100[idx]
-            p70 = pts70[idx]
-            lsb100 = float(min(p100[i][0] for i in oncurve))
-            rsb100 = float(adv_by_w[w] - max(p100[i][0] for i in oncurve))
-            lsb70 = float(min(p70[i][0] for i in oncurve))
-            rsb70 = float(adv70_by_w[w] - max(p70[i][0] for i in oncurve))
-            res[w] = (lsb100, rsb100, lsb70, rsb70)
-        single_geom_cache[gname] = res
-        return res
 
     mark_lookups_data = []
     for li in (0, 1):
@@ -539,7 +480,7 @@ def build_master_gpos_gdef(
                 xp100 = round(xp250 + tw * (xp900 - xp250))
                 xa100 = round(xa250 + tw * (xa900 - xa250))
                 if is_cond:
-                    lsb100, rsb100, lsb70, rsb70 = get_single_geom(g)[w]
+                    lsb100, rsb100, lsb70, rsb70 = sidebearings_by_glyph[g][w]
                     rl = min(1.0, max(0.0, lsb70) / lsb100) if lsb100 > 0.0 else 0.0
                     rr = min(1.0, max(0.0, rsb70) / rsb100) if rsb100 > 0.0 else 0.0
                     dl100 = xp100
@@ -650,10 +591,17 @@ def assemble_master_ttfonts(
     master_keys: list[MasterKey],
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]],
     style: StyleConfig | None = None,
+    sidebearings_by_glyph: (
+        dict[str, dict[float, tuple[float, float, float, float]]] | None
+    ) = None,
 ) -> dict[MasterKey, TTFont]:
     """Assemble the 6 TrueType master TTFont objects from synthesized hmtx dictionaries."""
     gpos_gdef_per_master: dict[MasterKey, tuple[object, object]] | None = None
     if style is not None and "GPOS" in template_f and "GDEF" in template_f:
+        if sidebearings_by_glyph is None:
+            raise ValueError(
+                "sidebearings_by_glyph is required when synthesizing GPOS/GDEF masters."
+            )
         wght_segs = (
             dict(template_f["avar"].segments.get("wght", {}))
             if "avar" in template_f
@@ -667,6 +615,7 @@ def assemble_master_ttfonts(
             master_keys,
             avar_t,
             style,
+            sidebearings_by_glyph,
         )
 
     for tbl in ("CFF2", "fvar", "avar", "HVAR", "STAT", "GDEF", "GPOS"):
