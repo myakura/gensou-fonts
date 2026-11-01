@@ -171,7 +171,15 @@ def _build_glyph_gvar_variations(
 
 def _synthesize_glyph_chunk(
     chunk: list[tuple[str, str]],
-) -> list[tuple[str, object, dict[MasterKey, tuple[int, int]], list[TupleVariation]]]:
+) -> list[
+    tuple[
+        str,
+        object,
+        dict[MasterKey, tuple[int, int]],
+        list[TupleVariation],
+        dict[float, tuple[float, float, float, float]],
+    ]
+]:
     st = _VF_WORKER_STATE
     gset250 = st["gset250"]
     gset900 = st["gset900"]
@@ -189,7 +197,13 @@ def _synthesize_glyph_chunk(
     base_key: MasterKey = (400.0, 100.0)
 
     results: list[
-        tuple[str, object, dict[MasterKey, tuple[int, int]], list[TupleVariation]]
+        tuple[
+            str,
+            object,
+            dict[MasterKey, tuple[int, int]],
+            list[TupleVariation],
+            dict[float, tuple[float, float, float, float]],
+        ]
     ] = []
     for gname, ch_glyph in chunk:
         g250 = gset250[gname]  # type: ignore[index]
@@ -208,6 +222,7 @@ def _synthesize_glyph_chunk(
 
         hmtx_g: dict[MasterKey, tuple[int, int]] = {}
         master_glyphs: dict[MasterKey, object] = {}
+        sb_g: dict[float, tuple[float, float, float, float]] = {}
 
         if len(pts_250) == 0 or len(pts_250) != len(pts_900):
             empty_cls = classify_glyph(
@@ -232,6 +247,7 @@ def _synthesize_glyph_chunk(
                 empty_g_70.xMin = 0
                 master_glyphs[(w, 100.0)] = empty_g_100
                 master_glyphs[(w, 70.0)] = empty_g_70
+                sb_g[w] = (0.0, 0.0, 0.0, 0.0)
         else:
             delta_250_900 = pts_900 - pts_250
             pts_400 = pts_250 + avar_t[400.0] * delta_250_900
@@ -264,9 +280,16 @@ def _synthesize_glyph_chunk(
                 style,
                 ys_scan,
             )
-            for w in weights:
+            for idx, w in enumerate(weights):
                 hmtx_g[(w, 100.0)] = (adv_by_w[w], 0)
                 hmtx_g[(w, 70.0)] = (adv_70_by_w[w], 0)
+                p100 = pts_100_lists[idx]
+                p70 = pts_70_lists[idx]
+                lsb100 = float(min(p100[i][0] for i in oncurve_indices))
+                rsb100 = float(adv_by_w[w] - max(p100[i][0] for i in oncurve_indices))
+                lsb70 = float(min(p70[i][0] for i in oncurve_indices))
+                rsb70 = float(adv_70_by_w[w] - max(p70[i][0] for i in oncurve_indices))
+                sb_g[w] = (lsb100, rsb100, lsb70, rsb70)
 
             draw_masters_to_multi_pen(
                 ops_250,
@@ -296,7 +319,7 @@ def _synthesize_glyph_chunk(
             var_model,
             round_func,
         )
-        results.append((gname, base_g, hmtx_g, gvar_list))
+        results.append((gname, base_g, hmtx_g, gvar_list, sb_g))
 
     return results
 
@@ -350,6 +373,9 @@ def build_variable_font(
         k: {} for k in master_keys
     }
     gvar_variations: dict[str, list[TupleVariation]] = {}
+    sidebearings_by_glyph: dict[
+        str, dict[float, tuple[float, float, float, float]]
+    ] = {}
 
     processed = 0
     next_report = 2500
@@ -357,11 +383,12 @@ def build_variable_font(
     def _consume(chunk_iterable) -> None:
         nonlocal processed, next_report
         for chunk_res in chunk_iterable:
-            for gname, base_g, hmtx_g, gvar_list in chunk_res:
+            for gname, base_g, hmtx_g, gvar_list, sb_g in chunk_res:
                 base_glyphs[gname] = base_g
                 for k, mval in hmtx_g.items():
                     hmtx_per_master[k][gname] = mval
                 gvar_variations[gname] = gvar_list
+                sidebearings_by_glyph[gname] = sb_g
             processed += len(chunk_res)
             if processed >= next_report and processed < total_glyphs:
                 print(
@@ -392,7 +419,12 @@ def build_variable_font(
 
     t1 = time.time()
     master_ttfonts = assemble_master_ttfonts(
-        subset_font, glyph_order, master_keys, hmtx_per_master, style=style
+        subset_font,
+        glyph_order,
+        master_keys,
+        hmtx_per_master,
+        style=style,
+        sidebearings_by_glyph=sidebearings_by_glyph,
     )
     ds = build_designspace(master_keys, master_ttfonts, region, style)
 
