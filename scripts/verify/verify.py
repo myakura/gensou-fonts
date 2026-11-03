@@ -19,8 +19,11 @@ from pathlib import Path
 import numpy as np
 from fontTools.ttLib import TTFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.build.export_static import format_gdi_legacy_family
+from scripts.build.vf_synthesis import is_fullwidth_kana
+from scripts.build.vf_tables import patch_unmapped_uvs_base_chars
+from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
     DEFAULT_STATIC_WIDTHS,
     REGIONS,
@@ -36,20 +39,17 @@ from config import (
     parse_region_tokens,
     verify_source_sha256,
 )
-from export_static import format_gdi_legacy_family
-from verify_contracts import (
+from scripts.verify.verify_contracts import (
     format_capped_glyph_items,
     verify_pipeline_contracts,
     verify_static_fonts,
 )
-from verify_glyphs import (
+from scripts.verify.verify_glyphs import (
     GlyphPoolResult,
     glyph_area,
     glyph_bounds,
     run_glyph_verification_pool,
 )
-from vf_synthesis import is_fullwidth_kana
-from vf_tables import patch_unmapped_uvs_base_chars
 
 
 def _check_cmap_and_glyph_order(

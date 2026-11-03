@@ -11,8 +11,13 @@ from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.build.export_static import (
+    export_instances,
+    get_weight_info,
+    get_width_info,
+)
+from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
     DEFAULT_STATIC_WIDTHS,
     REGIONS,
@@ -21,13 +26,8 @@ from config import (
     parse_int_tokens,
     parse_region_tokens,
 )
-from export_static import (
-    export_instances,
-    get_weight_info,
-    get_width_info,
-)
-from package_release import package_region, validate_version_tag
-from preview import (
+from scripts.tools.package_release import package_region, validate_version_tag
+from scripts.tools.preview import (
     MAX_GLYPH_CANVAS_SIZE,
     MAX_SPECIMEN_PRESETS,
     parse_presets,
@@ -193,7 +193,7 @@ def verify_pipeline_contracts(
     """Self-test axis boundary rejection, static directory completeness, and atomic release staging."""
     errors: list[str] = []
     _, family_ps, _ = style.family_names(region)
-    repo_root = Path(__file__).resolve().parent.parent
+    repo_root = Path(__file__).resolve().parents[2]
 
     with (
         tempfile.TemporaryDirectory(prefix="gensou-contract-") as tmp_str,

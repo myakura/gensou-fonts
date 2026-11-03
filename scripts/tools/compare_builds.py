@@ -5,8 +5,8 @@ Every table must be byte-identical, except `head.checkSumAdjustment` and
 `head.modified`, which follow the file layout and `SOURCE_DATE_EPOCH`.
 
 Usage:
-  python scripts/compare_builds.py /tmp/dist-main/jp dist/jp
-  python scripts/compare_builds.py /tmp/GenSouSansJP-VF.ttf dist/jp/variable/GenSouSansJP-VF.ttf
+  python scripts/tools/compare_builds.py /tmp/dist-main/jp dist/jp
+  python scripts/tools/compare_builds.py /tmp/GenSouSansJP-VF.ttf dist/jp/variable/GenSouSansJP-VF.ttf
 """
 
 import argparse

@@ -8,9 +8,12 @@ from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables import otTables as ot
 from fontTools.ttLib.tables.otBase import ValueRecord
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from config import STYLES, VF_MASTER_WEIGHTS, VF_MASTER_WIDTHS, MasterKey
-from vf_tables import build_master_gpos_gdef, validate_upstream_vf_structure
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.build.vf_tables import (
+    build_master_gpos_gdef,
+    validate_upstream_vf_structure,
+)
+from scripts.config import STYLES, VF_MASTER_WEIGHTS, VF_MASTER_WIDTHS, MasterKey
 
 
 def _make_synthetic_upstream_font() -> TTFont:

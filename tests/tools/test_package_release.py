@@ -7,16 +7,16 @@ import unittest
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from config import REGIONS, STYLES
-from export_static import export_instances
-from font_fixtures import write_tiny_vf
-from package_release import package_region, render_style_ofl_text
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.build.export_static import export_instances
+from scripts.config import REGIONS, STYLES
+from scripts.tools.package_release import package_region, render_style_ofl_text
+from tests.font_fixtures import write_tiny_vf
 
 
 class RenderStyleOflTextTest(unittest.TestCase):
     def test_current_ofl_serif_starts_with_serif_copyright_years(self) -> None:
-        repo_root = Path(__file__).resolve().parent.parent
+        repo_root = Path(__file__).resolve().parents[2]
         serif_text = render_style_ofl_text(repo_root, STYLES["serif"])
         self.assertTrue(serif_text.startswith("Copyright 2017-2024 Adobe"))
 
@@ -33,7 +33,7 @@ class RenderStyleOflTextTest(unittest.TestCase):
 
 class PackageReleaseManifestAndRegionTest(unittest.TestCase):
     def test_standalone_packaging_without_manifest_file_raises_error(self) -> None:
-        repo_root = Path(__file__).resolve().parent.parent
+        repo_root = Path(__file__).resolve().parents[2]
         with (
             tempfile.TemporaryDirectory() as tmp_str,
             contextlib.redirect_stdout(io.StringIO()),
@@ -58,7 +58,7 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
                 )
 
     def test_export_instances_writes_manifest_and_extra_ttf_is_not_packed(self) -> None:
-        repo_root = Path(__file__).resolve().parent.parent
+        repo_root = Path(__file__).resolve().parents[2]
         with (
             tempfile.TemporaryDirectory() as tmp_str,
             contextlib.redirect_stdout(io.StringIO()),
@@ -107,7 +107,7 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
     def test_standalone_packaging_with_missing_manifest_target_raises_error(
         self,
     ) -> None:
-        repo_root = Path(__file__).resolve().parent.parent
+        repo_root = Path(__file__).resolve().parents[2]
         with (
             tempfile.TemporaryDirectory() as tmp_str,
             contextlib.redirect_stdout(io.StringIO()),

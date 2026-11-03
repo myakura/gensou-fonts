@@ -9,8 +9,8 @@ Provides two subcommands using only `fontTools`, `numpy`, and standard library `
    `(wdth, wght)` presets.
 
 Usage:
-  uv run python scripts/preview.py glyph --style sans --char 弣 --wght 900 --wdth 100 -o diff.png
-  uv run python scripts/preview.py line --style sans --text "機械翻訳の品質" -o line.png
+  uv run python scripts/tools/preview.py glyph --style sans --char 弣 --wght 900 --wdth 100 -o diff.png
+  uv run python scripts/tools/preview.py line --style sans --text "機械翻訳の品質" -o line.png
 """
 
 import argparse
@@ -25,10 +25,10 @@ from fontTools.pens.basePen import BasePen
 from fontTools.ttLib import TTFont
 from fontTools.varLib.varStore import VarStoreInstancer
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import itertools
 
-from config import (
+from scripts.config import (
     REGIONS,
     STYLES,
     VF_MASTER_WEIGHTS,

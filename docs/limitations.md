@@ -7,7 +7,7 @@
 
 ## Which OpenType tables and features the build omits
 
-`prepare_working_font()` in [`scripts/vf_tables.py`](../scripts/vf_tables.py) deletes six vertical and substitution tables from the upstream OTF, retains horizontal `GPOS` and `GDEF`, and keeps only Unicode `cmap` Format 4 and Format 12 subtables:
+`prepare_working_font()` in [`scripts/build/vf_tables.py`](../scripts/build/vf_tables.py) deletes six vertical and substitution tables from the upstream OTF, retains horizontal `GPOS` and `GDEF`, and keeps only Unicode `cmap` Format 4 and Format 12 subtables:
 
 ```python
 for tbl in ("BASE", "GSUB", "VORG", "vhea", "vmtx", "VVAR"):
@@ -28,7 +28,7 @@ The upstream `GPOS` table contains eight features across 10 lookups, along with 
   * `mark` attaches 6 combining diacritical marks (Bopomofo tone marks `U+02EA`, `U+02EB`, `U+0300`, `U+0301`, `U+0307`, and `U+030C`) to 47 mapped Bopomofo base glyph anchors.
 * Four vertical features (`vert`, `vpal`, `vhal`, and `vkrn`) are omitted along with the vertical metric tables.
 
-In [`scripts/vf_synthesis.py`](../scripts/vf_synthesis.py), `classify_yakumono()`, `is_fullwidth_kana()`, and `transform_condensed_glyph()` scale the sidebearings of full-width brackets and punctuation (`0.28` / `0.75` for opening and closing punctuation, `0.48` for centered punctuation) and trim excess sidebearings on full-width kana down to `35%` (with a `10 UPM` per-side floor) at `wdth=70`, writing the resulting widths directly into the glyph outlines, `hmtx`, and `HVAR`. `build_master_gpos_gdef()` in [`scripts/vf_tables.py`](../scripts/vf_tables.py) builds a two-axis `GDEF.VarStore` (5 regions) so `palt`, `halt`, `kern`, and `mark` match upstream at `wdth=100` and scale at `wdth=70` by lookup type:
+In [`scripts/build/vf_synthesis.py`](../scripts/build/vf_synthesis.py), `classify_yakumono()`, `is_fullwidth_kana()`, and `transform_condensed_glyph()` scale the sidebearings of full-width brackets and punctuation (`0.28` / `0.75` for opening and closing punctuation, `0.48` for centered punctuation) and trim excess sidebearings on full-width kana down to `35%` (with a `10 UPM` per-side floor) at `wdth=70`, writing the resulting widths directly into the glyph outlines, `hmtx`, and `HVAR`. `build_master_gpos_gdef()` in [`scripts/build/vf_tables.py`](../scripts/build/vf_tables.py) builds a two-axis `GDEF.VarStore` (5 regions) so `palt`, `halt`, `kern`, and `mark` match upstream at `wdth=100` and scale at `wdth=70` by lookup type:
 
 * `palt` and `halt` (`SinglePos`, LookupType 1) measure each glyph's normal and condensed sidebearings (`lsb100`, `rsb100`, `lsb70`, `rsb70`) from `transform_condensed_glyph()` at each master weight, scale the left and right adjustments (`dl100 = xp100` and `dr100 = xa100 - xp100`) by `min(1.0, max(0.0, lsb70) / lsb100)` and `min(1.0, max(0.0, rsb70) / rsb100)` (or `0.0` when the `wdth=100` sidebearing is `<= 0.0`), clamp negative adjustments to `-round(max(0.0, lsb70))` and `-round(max(0.0, rsb70))`, and set `XPlacement = dl70` and `XAdvance = dl70 + dr70`.
 * `mark` (`MarkBasePos`, LookupType 4) scales mark and base anchor `XCoordinate` values at `wdth=70` by `target_wdth_ratio` (`0.70`) while keeping `YCoordinate` unchanged.
@@ -39,7 +39,7 @@ In [`scripts/vf_synthesis.py`](../scripts/vf_synthesis.py), `classify_yakumono()
 
 Upstream `SourceHanSansJP-VF.otf` (17,944 glyphs) and `SourceHanSerifJP-VF.otf` (17,923 glyphs) map 16,100 base glyphs in Sans (after restoring `U+553E`) and 16,090 base glyphs in Serif through Unicode `cmap` Format 4 and Format 12. The remaining 1,844 glyphs in Sans and 1,833 glyphs in Serif are unmapped glyphs referenced only by `GSUB` lookups or `cmap` Format 14 variation sequences.
 
-`build_variable_font()` in [`scripts/build_vf.py`](../scripts/build_vf.py) synthesizes only `cmap`-mapped glyphs and drops `GSUB`, so 16 upstream `GSUB` features do not operate (counts below are measured on `SourceHanSansJP-VF.otf`):
+`build_variable_font()` in [`scripts/build/build_vf.py`](../scripts/build/build_vf.py) synthesizes only `cmap`-mapped glyphs and drops `GSUB`, so 16 upstream `GSUB` features do not operate (counts below are measured on `SourceHanSansJP-VF.otf`):
 
 * Four features switch between JIS kanji glyph standards:
   * `jp78` substitutes 585 glyphs (373 unmapped) with JIS C 6226-1978 forms such as 丈, 交, 使, 侠, and 侭.
@@ -74,7 +74,7 @@ The build removes all vertical metric tables (`vhea`, `vmtx`, `VORG`, and `VVAR`
 
 * The upstream `cmap` Format 14 (Unicode Variation Sequences) subtable defines 14,795 mappings across 17 variation selectors (`U+E0100..U+E0110`), including 1,473 non-default glyph variants and 1,220 unmapped glyphs referenced only from Format 14.
 * GenSou Fonts retain only `cmap` Format 4 (BMP) and Format 12 (UCS-4), so characters followed by a variation selector render with their base glyph.
-* Upstream `SourceHanSansJP-VF.otf` (`v2.005`) omits the Jōyō and JIS Level 1 kanji `唾` (`U+553E`) from `cmap` Format 4 and Format 12 and maps it only in Format 14 (`U+553E U+E0100` to `glyph03714`). `patch_unmapped_uvs_base_chars()` in [`scripts/vf_tables.py`](../scripts/vf_tables.py) copies `U+553E` into Format 4 and Format 12 before deleting Format 14.
+* Upstream `SourceHanSansJP-VF.otf` (`v2.005`) omits the Jōyō and JIS Level 1 kanji `唾` (`U+553E`) from `cmap` Format 4 and Format 12 and maps it only in Format 14 (`U+553E U+E0100` to `glyph03714`). `patch_unmapped_uvs_base_chars()` in [`scripts/build/vf_tables.py`](../scripts/build/vf_tables.py) copies `U+553E` into Format 4 and Format 12 before deleting Format 14.
 
 
 ### The `BASE` table

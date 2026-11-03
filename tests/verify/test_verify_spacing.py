@@ -7,10 +7,10 @@ from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from config import STYLES
-from font_fixtures import write_tiny_vf
-from verify import _check_condensed_kana_and_latin_spacing
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.config import STYLES
+from scripts.verify.verify import _check_condensed_kana_and_latin_spacing
+from tests.font_fixtures import write_tiny_vf
 
 
 class KanaAndLatinSpacingCheckTest(unittest.TestCase):

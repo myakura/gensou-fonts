@@ -34,8 +34,24 @@ from fontTools.ttLib.tables._g_v_a_r import TupleVariation
 from fontTools.varLib import build as varLib_build
 from fontTools.varLib import load_designspace, models
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.build.vf_synthesis import (
+    classify_glyph,
+    draw_masters_to_multi_pen,
+    eval_avar_wght,
+    extract_recording,
+    flatten_ops_points,
+    transform_condensed_glyph,
+)
+from scripts.build.vf_tables import (
+    assemble_master_ttfonts,
+    build_designspace,
+    configure_avar_table,
+    configure_stat_and_names,
+    prepare_working_font,
+    validate_upstream_vf_structure,
+)
+from scripts.config import (
     REGIONS,
     STYLES,
     VF_MASTER_WEIGHTS,
@@ -49,22 +65,6 @@ from config import (
     ensure_supported_region,
     parse_region_tokens,
     verify_source_sha256,
-)
-from vf_synthesis import (
-    classify_glyph,
-    draw_masters_to_multi_pen,
-    eval_avar_wght,
-    extract_recording,
-    flatten_ops_points,
-    transform_condensed_glyph,
-)
-from vf_tables import (
-    assemble_master_ttfonts,
-    build_designspace,
-    configure_avar_table,
-    configure_stat_and_names,
-    prepare_working_font,
-    validate_upstream_vf_structure,
 )
 
 _VF_WORKER_STATE: dict[str, object] = {}
@@ -498,7 +498,7 @@ def main() -> None:
             src_path = style.source_path(args.sources_dir, region)
             if not src_path.exists():
                 raise FileNotFoundError(
-                    f"Missing source font: {src_path}. Run `python scripts/fetch_sources.py --region {region.key}` first."
+                    f"Missing source font: {src_path}. Run `python scripts/build/fetch_sources.py --region {region.key}` first."
                 )
             verify_source_sha256(src_path, style, region)
             _, family_ps, _ = style.family_names(region)

@@ -12,8 +12,8 @@ Default weight (`wght`) presets:
 - wght=400 (Regular), 500 (Medium), 700 (Bold), 900 (Black)
 
 Usage:
-  python scripts/export_static.py --region jp --style all
-  python scripts/export_static.py --region jp --wdth 70,75,80,88 --wght 400,500,700,900
+  python scripts/build/export_static.py --region jp --style all
+  python scripts/build/export_static.py --region jp --wdth 70,75,80,88 --wght 400,500,700,900
 """
 
 import argparse
@@ -27,8 +27,8 @@ from pathlib import Path
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import OverlapMode, instantiateVariableFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
     DEFAULT_STATIC_WIDTHS,
     FONT_VERSION,
@@ -346,7 +346,7 @@ def export_instances(
     ensure_source_date_epoch()
     if not vf_path.exists():
         raise FileNotFoundError(
-            f"Variable font not found: {vf_path}. Run `python scripts/build_vf.py --region {region.key}` first."
+            f"Variable font not found: {vf_path}. Run `python scripts/build/build_vf.py --region {region.key}` first."
         )
     with TTFont(vf_path, lazy=True) as vf_check:
         validate_axis_values(vf_check, wdth_list, wght_list)

@@ -19,8 +19,8 @@ import numpy as np
 from fontTools.pens.cu2quPen import Cu2QuMultiPen
 from fontTools.pens.recordingPen import RecordingPen
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.config import (
     VF_MASTER_WEIGHTS,
     CondensationParams,
     StyleConfig,

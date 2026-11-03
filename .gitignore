@@ -5,7 +5,7 @@ __pycache__/
 *$py.class
 *.egg-info/
 
-# Upstream Font Binaries (downloaded via scripts/fetch_sources.py)
+# Upstream Font Binaries (downloaded via scripts/build/fetch_sources.py)
 sources/**/*.otf
 sources/**/*.ttc
 sources/**/*.ttf
@@ -13,8 +13,8 @@ sources/**/*.zip
 sources/**/*.part
 
 # Build & Output Artifacts
-build/
-dist/
+/build/
+/dist/
 
 # OS Metadata
 .DS_Store

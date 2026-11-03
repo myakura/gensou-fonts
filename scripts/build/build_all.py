@@ -4,9 +4,9 @@ Build both Variable Fonts (`wght` x `wdth`) and Static condensed
 font families for GenSou Sans and GenSou Serif.
 
 Usage:
-  python scripts/build_all.py --region jp --style all
-  python scripts/build_all.py --region jp --style all --bail
-  python scripts/build_all.py --region jp --package
+  python scripts/build/build_all.py --region jp --style all
+  python scripts/build/build_all.py --region jp --style all --bail
+  python scripts/build/build_all.py --region jp --package
 """
 
 import argparse
@@ -14,9 +14,11 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_vf import build_variable_font
-from config import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.build.build_vf import build_variable_font
+from scripts.build.export_static import export_instances
+from scripts.build.vf_tables import prepare_working_font
+from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
     DEFAULT_STATIC_WIDTHS,
     FONT_VERSION,
@@ -28,10 +30,8 @@ from config import (
     parse_region_tokens,
     verify_source_sha256,
 )
-from export_static import export_instances
-from package_release import package_region
-from verify import verify_style
-from vf_tables import prepare_working_font
+from scripts.tools.package_release import package_region
+from scripts.verify.verify import verify_style
 
 
 def main() -> None:
@@ -113,7 +113,7 @@ def main() -> None:
             src_path = style.source_path(args.sources_dir, region)
             if not src_path.exists():
                 raise FileNotFoundError(
-                    f"Missing source font: {src_path}. Run `python scripts/fetch_sources.py --region {region.key}` first."
+                    f"Missing source font: {src_path}. Run `python scripts/build/fetch_sources.py --region {region.key}` first."
                 )
             verify_source_sha256(src_path, style, region)
             _, family_ps, _ = style.family_names(region)
@@ -172,7 +172,7 @@ def main() -> None:
                 dist_dir=args.out_dir,
                 releases_base_dir=args.out_dir / "releases",
                 version_tag=version_tag,
-                repo_root=Path(__file__).resolve().parent.parent,
+                repo_root=Path(__file__).resolve().parents[2],
                 static_manifests=static_manifests if not args.skip_static else {},
                 include_static=not args.skip_static,
             )

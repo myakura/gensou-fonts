@@ -16,8 +16,8 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib.iup import iup_delta
 from fontTools.varLib.models import supportScalar
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import VF_NAMED_WIDTHS
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.config import VF_NAMED_WIDTHS
 
 
 @dataclass(frozen=True, slots=True)

@@ -3,8 +3,8 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from config import parse_region_tokens
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.config import parse_region_tokens
 
 
 class ParseRegionTokensTest(unittest.TestCase):
@@ -20,11 +20,11 @@ class ParseRegionTokensTest(unittest.TestCase):
                 self.assertIn("not yet verified", str(ctx.exception))
 
     def test_verify_cli_rejects_unsupported_region_at_argument_parsing(self) -> None:
-        repo_root = Path(__file__).resolve().parent.parent
+        repo_root = Path(__file__).resolve().parents[2]
         res = subprocess.run(
             [
                 sys.executable,
-                str(repo_root / "scripts" / "verify.py"),
+                str(repo_root / "scripts" / "verify" / "verify.py"),
                 "--region",
                 "sc",
                 "--style",

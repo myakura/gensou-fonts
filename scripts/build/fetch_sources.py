@@ -3,8 +3,8 @@ Download and verify official Adobe Source Han Sans & Source Han Serif Variable O
 subset fonts into `sources/<region>/`.
 
 Usage:
-  python scripts/fetch_sources.py --region jp --style all
-  python scripts/fetch_sources.py --region all --style all
+  python scripts/build/fetch_sources.py --region jp --style all
+  python scripts/build/fetch_sources.py --region all --style all
 """
 
 import argparse
@@ -13,8 +13,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.config import (
     REGIONS,
     STYLES,
     RegionConfig,

@@ -27,8 +27,12 @@ from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables import otTables as ot
 from fontTools.ttLib.tables.otBase import ValueRecord
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.build.vf_synthesis import (
+    eval_avar_wght,
+    is_fullwidth_kana,
+)
+from scripts.config import (
     FONT_VERSION,
     OFL_LICENSE_DESCRIPTION,
     OFL_LICENSE_URL,
@@ -41,10 +45,6 @@ from config import (
     MasterKey,
     RegionConfig,
     StyleConfig,
-)
-from vf_synthesis import (
-    eval_avar_wght,
-    is_fullwidth_kana,
 )
 
 HORIZONTAL_GPOS_FEATURES = frozenset({"halt", "kern", "mark", "palt"})

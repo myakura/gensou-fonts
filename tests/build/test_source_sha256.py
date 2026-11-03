@@ -4,13 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from config import REGIONS, STYLES, verify_source_sha256
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.config import REGIONS, STYLES, verify_source_sha256
 
 
 class SourceSha256Test(unittest.TestCase):
     def test_unchanged_pinned_source_passes(self) -> None:
-        repo_root = Path(__file__).resolve().parent.parent
+        repo_root = Path(__file__).resolve().parents[2]
         region = REGIONS["jp"]
         style = STYLES["sans"]
         src_path = style.source_path(repo_root / "sources", region)
@@ -23,7 +23,7 @@ class SourceSha256Test(unittest.TestCase):
         style = STYLES["sans"]
         expected = style.expected_sha256(region)
         assert expected is not None
-        repo_root = Path(__file__).resolve().parent.parent
+        repo_root = Path(__file__).resolve().parents[2]
         orig_path = style.source_path(repo_root / "sources", region)
         with tempfile.TemporaryDirectory() as tmp_str:
             corrupted = Path(tmp_str) / orig_path.name

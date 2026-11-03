@@ -4,9 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-import config
-from config import ensure_source_date_epoch
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts import config
+from scripts.config import ensure_source_date_epoch
 
 
 class EnsureSourceDateEpochTest(unittest.TestCase):

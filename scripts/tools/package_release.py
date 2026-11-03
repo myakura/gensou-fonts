@@ -15,8 +15,8 @@ Produces separate release directories per region and style under `dist/releases/
       - RELEASE_NOTES.md
 
 Usage:
-  python scripts/package_release.py --region jp
-  python scripts/package_release.py --region jp --style sans
+  python scripts/tools/package_release.py --region jp
+  python scripts/tools/package_release.py --region jp --style sans
 """
 
 import argparse
@@ -30,8 +30,9 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config import (
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.build.export_static import static_manifest_path
+from scripts.config import (
     FONT_VERSION,
     REGIONS,
     STYLES,
@@ -42,7 +43,6 @@ from config import (
     ensure_supported_region,
     parse_region_tokens,
 )
-from export_static import static_manifest_path
 
 _VERSION_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -368,7 +368,7 @@ def main() -> None:
     parser.add_argument("--version", default=f"v{FONT_VERSION}")
     args = parser.parse_args()
 
-    repo_root = Path(__file__).resolve().parent.parent
+    repo_root = Path(__file__).resolve().parents[2]
     try:
         region_keys = parse_region_tokens(args.region)
         version_tag = validate_version_tag(args.version)
@@ -389,7 +389,7 @@ def main() -> None:
         )
         if not results:
             raise FileNotFoundError(
-                f"No built fonts found under {args.dist_dir / region.key}. Run `python scripts/build_all.py` first."
+                f"No built fonts found under {args.dist_dir / region.key}. Run `python scripts/build/build_all.py` first."
             )
 
 

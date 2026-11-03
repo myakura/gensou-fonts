@@ -5,10 +5,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from font_fixtures import write_tiny_vf
-from verify import _check_area_fidelity
-from verify_glyphs import GlyphPoolResult, run_glyph_verification_pool
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.verify.verify import _check_area_fidelity
+from scripts.verify.verify_glyphs import GlyphPoolResult, run_glyph_verification_pool
+from tests.font_fixtures import write_tiny_vf
 
 
 class AreaFidelityCheckTest(unittest.TestCase):

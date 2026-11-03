@@ -3,9 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-from compare_builds import compare_builds
-from font_fixtures import write_tiny_vf
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.tools.compare_builds import compare_builds
+from tests.font_fixtures import write_tiny_vf
 
 
 class CompareBuildsTest(unittest.TestCase):
