@@ -531,6 +531,14 @@ def build_master_gpos_gdef(
         if g in mapped_set
     }
 
+    def _lerp_round(x250: int, x900: int, tw: float) -> int:
+        return round(x250 + tw * (x900 - x250))
+
+    def _kern_scale(is_kana: bool, is_cond: bool) -> float:
+        if not is_cond:
+            return 1.0
+        return params.kana_sb_scale if is_kana else params.prop_sb_scale
+
     result: dict[MasterKey, tuple[object, object]] = {}
     for w, d in master_keys:
         tw = avar_t[w]
@@ -572,8 +580,8 @@ def build_master_gpos_gdef(
                 mr.Class = m_cls
                 anc = ot.Anchor()
                 anc.Format = 1
-                mx = round(mx250 + tw * (mx900 - mx250))
-                my = round(my250 + tw * (my900 - my250))
+                mx = _lerp_round(mx250, mx900, tw)
+                my = _lerp_round(my250, my900, tw)
                 anc.XCoordinate = (
                     round(mx * params.target_wdth_ratio) if is_cond else int(mx)
                 )
@@ -592,8 +600,8 @@ def build_master_gpos_gdef(
                 for (bx250, bx900), (by250, by900) in anchors:
                     anc = ot.Anchor()
                     anc.Format = 1
-                    bx = round(bx250 + tw * (bx900 - bx250))
-                    by = round(by250 + tw * (by900 - by250))
+                    bx = _lerp_round(bx250, bx900, tw)
+                    by = _lerp_round(by250, by900, tw)
                     anc.XCoordinate = (
                         round(bx * params.target_wdth_ratio) if is_cond else int(bx)
                     )
@@ -621,8 +629,8 @@ def build_master_gpos_gdef(
             st.Coverage.glyphs = [g for g, _ in items]
             st.Value = []
             for g, ((xp250, xp900), (xa250, xa900)) in items:
-                xp100 = round(xp250 + tw * (xp900 - xp250))
-                xa100 = round(xa250 + tw * (xa900 - xa250))
+                xp100 = _lerp_round(xp250, xp900, tw)
+                xa100 = _lerp_round(xa250, xa900, tw)
                 if is_cond:
                     lsb100, rsb100, lsb70, rsb70 = sidebearings_by_glyph[g][w]
                     rl = min(1.0, max(0.0, lsb70) / lsb100) if lsb100 > 0.0 else 0.0
@@ -673,12 +681,8 @@ def build_master_gpos_gdef(
                     ps = ot.PairSet()
                     ps.PairValueRecord = []
                     for g2, (xa250, xa900), is_kana in pvrs:
-                        xa100 = round(xa250 + tw * (xa900 - xa250))
-                        scale = (
-                            (params.kana_sb_scale if is_kana else params.prop_sb_scale)
-                            if is_cond
-                            else 1.0
-                        )
+                        xa100 = _lerp_round(xa250, xa900, tw)
+                        scale = _kern_scale(is_kana, is_cond)
                         pvr = ot.PairValueRecord()
                         pvr.SecondGlyph = g2
                         vr1 = ValueRecord(4)
@@ -705,12 +709,8 @@ def build_master_gpos_gdef(
                     c1r = ot.Class1Record()
                     c1r.Class2Record = []
                     for (xa250, xa900), is_kana in row:
-                        xa100 = round(xa250 + tw * (xa900 - xa250))
-                        scale = (
-                            (params.kana_sb_scale if is_kana else params.prop_sb_scale)
-                            if is_cond
-                            else 1.0
-                        )
+                        xa100 = _lerp_round(xa250, xa900, tw)
+                        scale = _kern_scale(is_kana, is_cond)
                         c2r = ot.Class2Record()
                         vr1 = ValueRecord(4)
                         vr1.XAdvance = round(xa100 * scale)
