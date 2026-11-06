@@ -14,8 +14,30 @@ from scripts.tools.package_release import (
     collect_doc_files,
     package_region,
     render_style_ofl_text,
+    validate_version_tag,
 )
 from tests.font_fixtures import write_tiny_vf
+
+
+class ValidateVersionTagTest(unittest.TestCase):
+    def test_validate_version_tag_contract(self) -> None:
+        self.assertEqual(
+            validate_version_tag(" v0.100-rc.1_test "), "v0.100-rc.1_test"
+        )
+        for bad_ver in (
+            "",
+            "../evil",
+            "v0.100/../../etc",
+            "v0..100",
+            ".hidden",
+            "v1\\foo",
+            "v1 bar",
+        ):
+            with (
+                self.subTest(bad_ver=bad_ver),
+                self.assertRaisesRegex(ValueError, "Invalid version tag"),
+            ):
+                validate_version_tag(bad_ver)
 
 
 class CollectDocFilesTest(unittest.TestCase):

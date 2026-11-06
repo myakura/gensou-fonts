@@ -6,9 +6,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.tools.preview import (
+    MAX_GLYPH_CANVAS_SIZE,
+    MAX_SPECIMEN_PRESETS,
     apply_gpos_layout,
     parse_features,
     parse_presets,
+    render_glyph_diff,
+    render_line_specimen,
 )
 from tests.font_fixtures import write_tiny_vf
 
@@ -18,6 +22,44 @@ class PreviewValidationTest(unittest.TestCase):
         for bad in ("", "100:400,", ",100:400", "100:400,,70:700"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 parse_presets(bad)
+
+    def test_parse_presets_rejects_too_many_presets(self) -> None:
+        too_many_spec = ",".join(["100:400"] * (MAX_SPECIMEN_PRESETS + 1))
+        with self.assertRaisesRegex(ValueError, "Too many presets"):
+            parse_presets(too_many_spec)
+
+    def test_render_glyph_diff_and_line_specimen_reject_out_of_range_dimensions(
+        self,
+    ) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp_root = Path(tmp_str)
+            for bad_size in (16, MAX_GLYPH_CANVAS_SIZE + 1):
+                with (
+                    self.subTest(bad_size=bad_size),
+                    self.assertRaisesRegex(ValueError, "Canvas size"),
+                ):
+                    render_glyph_diff(
+                        "jp",
+                        "sans",
+                        0x5F23,
+                        900.0,
+                        100.0,
+                        bad_size,
+                        tmp_root / "out.png",
+                        repo_root / "sources",
+                        tmp_root,
+                    )
+            with self.assertRaisesRegex(ValueError, "Specimen dimensions"):
+                render_line_specimen(
+                    "jp",
+                    "sans",
+                    "あ" * 200,
+                    [(100.0, 400.0)],
+                    1.0,
+                    tmp_root / "line.png",
+                    tmp_root,
+                )
 
     def test_parse_features_rejects_empty_and_unknown_tags(self) -> None:
         self.assertEqual(parse_features(""), ())
