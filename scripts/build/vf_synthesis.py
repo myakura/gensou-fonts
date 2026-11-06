@@ -86,7 +86,7 @@ def draw_masters_to_multi_pen(
     ops_250: RecordingOps,
     master_pts_lists: list[list[Point2D]],
     multi_pen: Cu2QuMultiPen,
-    closing_drift_tol: float = 0.5,
+    closing_drift_tol: float,
 ) -> None:
     idx = 0
     start_idx = 0
@@ -145,14 +145,12 @@ def draw_masters_to_multi_pen(
 
 def fast_count_vertical_stems(
     ops: RecordingOps,
-    ys_scan: np.ndarray | None = None,
+    ys_scan: np.ndarray,
 ) -> float:
     """
     Estimate the number of horizontally arranged vertical stems by counting
     contour control-polygon crossings along horizontal scanlines (`ys_scan`).
     """
-    if ys_scan is None:
-        ys_scan = np.linspace(-40.0, 780.0, 18)[None, :]
     y1s: list[float] = []
     y2s: list[float] = []
     start_pt: Point2D | None = None
@@ -198,14 +196,11 @@ def eval_avar_wght(
     return float(np.interp(u, [k for k, _ in segs], [v for _, v in segs]))
 
 
-_DEFAULT_CONDENSATION_PARAMS = CondensationParams()
-
-
 def classify_yakumono(
     ch: str,
     lsb: float,
     rsb: float,
-    params: CondensationParams = _DEFAULT_CONDENSATION_PARAMS,
+    params: CondensationParams,
 ) -> str | None:
     """Classify full-width CJK punctuation into 'opening', 'closing', or 'centered'."""
     if not ch:
