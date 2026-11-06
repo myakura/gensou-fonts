@@ -3,7 +3,7 @@ OpenType Variable Font table configuration, upstream source preparation, and Des
 
 Provides:
 - Upstream cmap UVS base character patching and working font preparation (`patch_unmapped_uvs_base_chars`, `prepare_working_font`)
-- Upstream CFF2/fvar structural validation (`validate_upstream_vf_structure`)
+- Upstream CFF2/fvar/avar structural validation (`validate_upstream_vf_structure`, `get_upstream_wght_avar_segments`)
 - 400-centered `avar` remapping (`configure_avar_table`)
 - `STAT`, `OS/2`, `head`, and localized `name` table setup (`configure_stat_and_names`)
 - TrueType master TTFont and 2-axis DesignSpace assembly (`assemble_master_ttfonts`, `build_designspace`)
@@ -177,12 +177,25 @@ def _validate_upstream_gpos_gdef_structure(font: TTFont) -> None:
                     )
 
 
+def get_upstream_wght_avar_segments(font: TTFont) -> dict[float, float]:
+    """Return non-empty `wght` segments from the upstream `avar` table, or raise ValueError."""
+    if "avar" not in font:
+        raise ValueError("Upstream font is missing 'avar' table.")
+    wght_segments = dict(font["avar"].segments.get("wght", {}))
+    if not wght_segments:
+        raise ValueError("Upstream 'avar' table is missing 'wght' segments.")
+    if not any(k >= 0.0 for k in wght_segments):
+        raise ValueError("Upstream 'avar' table has no non-negative 'wght' segments.")
+    return wght_segments
+
+
 def validate_upstream_vf_structure(font: TTFont) -> None:
     """
     Assert that the upstream Source Han Variable OTF satisfies the structural
     assumptions required for 2-master linear centerline extraction, 400-centered
     avar remapping, and horizontal GPOS/GDEF synthesis:
     - `fvar` has `wght` with (minValue, defaultValue, maxValue) == (250.0, 250.0, 900.0)
+    - `avar` has non-empty `wght` segments
     - `CFF2` VarStore has a single linear region [(0.0, 1.0, 1.0)]
     - `GDEF` and `GPOS` match the expected horizontal feature lookup layout and VarStore structure
     """
@@ -199,6 +212,7 @@ def validate_upstream_vf_structure(font: TTFont) -> None:
             f"Unexpected upstream wght axis bounds: "
             f"({ax.minValue}, {ax.defaultValue}, {ax.maxValue}) != (250.0, 250.0, 900.0)"
         )
+    get_upstream_wght_avar_segments(font)
     if "CFF2" not in font:
         raise ValueError("Upstream font is missing 'CFF2' table.")
     vs = font["CFF2"].cff.topDictIndex[0].VarStore.otVarStore
@@ -752,11 +766,7 @@ def assemble_master_ttfonts(
             raise ValueError(
                 "sidebearings_by_glyph is required when synthesizing GPOS/GDEF masters."
             )
-        wght_segs = (
-            dict(template_f["avar"].segments.get("wght", {}))
-            if "avar" in template_f
-            else {}
-        )
+        wght_segs = get_upstream_wght_avar_segments(template_f)
         avar_t = {w: eval_avar_wght(wght_segs, w) for w in VF_MASTER_WEIGHTS}
         gpos_gdef_per_master = build_master_gpos_gdef(
             template_f,
