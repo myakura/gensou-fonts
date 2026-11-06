@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import stat
 import sys
 import tempfile
 import unittest
@@ -133,6 +134,59 @@ class ExportStaticAtomicSwapTest(unittest.TestCase):
                 sorted(p.name for p in out_dir.glob("GenSouSansJP*.ttf")),
                 ["GenSouSansJPSemiCond-Regular.ttf"],
             )
+
+    def test_preserves_out_dir_permissions_and_retains_backup_if_rollback_fails(
+        self,
+    ) -> None:
+        region = REGIONS["jp"]
+        style = STYLES["sans"]
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            tmp_dir = Path(tmp_str)
+            vf_path = write_tiny_vf(tmp_dir / "GenSouSansJP-VF.ttf")
+            out_dir = tmp_dir / "static"
+            out_dir.mkdir(mode=0o755)
+            out_dir.chmod(0o755)
+
+            export_instances(
+                vf_path=vf_path,
+                region=region,
+                style=style,
+                wdth_list=[75],
+                wght_list=[400],
+                out_dir=out_dir,
+                workers=1,
+            )
+            self.assertEqual(stat.S_IMODE(out_dir.stat().st_mode), 0o755)
+
+            orig_replace = Path.replace
+
+            def _fail_publish_and_restore(self_path: Path, target: Path) -> Path:
+                if target == out_dir:
+                    raise OSError("Simulated publish and restore failure")
+                return orig_replace(self_path, target)
+
+            with (
+                patch.object(Path, "replace", _fail_publish_and_restore),
+                self.assertRaisesRegex(
+                    OSError, "Simulated publish and restore failure"
+                ),
+            ):
+                export_instances(
+                    vf_path=vf_path,
+                    region=region,
+                    style=style,
+                    wdth_list=[80],
+                    wght_list=[400],
+                    out_dir=out_dir,
+                    workers=1,
+                )
+
+            backups = list(tmp_dir.glob(".static.old-*"))
+            self.assertEqual(len(backups), 1)
+            self.assertTrue((backups[0] / "GenSouSansJPCond-Regular.ttf").exists())
 
 
 if __name__ == "__main__":

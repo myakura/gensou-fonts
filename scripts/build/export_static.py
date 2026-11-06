@@ -412,6 +412,7 @@ def export_instances(
         )
 
         if out_dir.exists():
+            shutil.copymode(out_dir, stage_dir)
             for existing in out_dir.iterdir():
                 if existing.name == manifest_path.name or (
                     existing.name.startswith(base_family_ps)
@@ -423,6 +424,10 @@ def export_instances(
                     shutil.copytree(existing, dest, symlinks=True)
                 else:
                     shutil.copy2(existing, dest)
+        else:
+            current_umask = os.umask(0)
+            os.umask(current_umask)
+            stage_dir.chmod(0o777 & ~current_umask)
 
         backup_dir = out_dir.parent / f".{out_dir.name}.old-{os.getpid()}"
         if backup_dir.exists():
@@ -437,9 +442,8 @@ def export_instances(
             if had_existing and backup_dir.exists() and not out_dir.exists():
                 backup_dir.replace(out_dir)
             raise
-        finally:
-            if backup_dir.exists():
-                shutil.rmtree(backup_dir)
+        if backup_dir.exists():
+            shutil.rmtree(backup_dir)
 
     return manifest
 
