@@ -22,7 +22,10 @@ from fontTools.ttLib import TTFont
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import format_gdi_legacy_family
 from scripts.build.vf_synthesis import is_fullwidth_kana
-from scripts.build.vf_tables import patch_unmapped_uvs_base_chars
+from scripts.build.vf_tables import (
+    HORIZONTAL_GPOS_FEATURES,
+    patch_unmapped_uvs_base_chars,
+)
 from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
     DEFAULT_STATIC_WIDTHS,
@@ -211,10 +214,9 @@ def _check_opentype_table_invariants(
 
     gpos_tbl = o_font["GPOS"].table
     feat_tags = {fr.FeatureTag for fr in gpos_tbl.FeatureList.FeatureRecord}
-    expected_feats = {"halt", "kern", "mark", "palt"}
-    if feat_tags != expected_feats:
+    if feat_tags != HORIZONTAL_GPOS_FEATURES:
         errors.append(
-            f"[{family_ps}] Unexpected GPOS features: got {sorted(feat_tags)}, expected {sorted(expected_feats)}"
+            f"[{family_ps}] Unexpected GPOS features: got {sorted(feat_tags)}, expected {sorted(HORIZONTAL_GPOS_FEATURES)}"
         )
         if bail:
             return False

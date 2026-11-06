@@ -47,14 +47,13 @@ from scripts.config import (
     StyleConfig,
 )
 
-HORIZONTAL_GPOS_FEATURES = frozenset({"halt", "kern", "mark", "palt"})
 EXPECTED_HORIZONTAL_FEATURE_LOOKUPS: dict[str, list[int]] = {
     "halt": [4],
     "kern": [5],
     "mark": [0, 1],
     "palt": [6],
 }
-HORIZONTAL_LOOKUP_MAP = {0: 0, 1: 1, 4: 2, 5: 3, 6: 4}
+HORIZONTAL_GPOS_FEATURES = frozenset(EXPECTED_HORIZONTAL_FEATURE_LOOKUPS)
 
 
 def patch_unmapped_uvs_base_chars(font: TTFont) -> dict[int, str]:
@@ -481,6 +480,16 @@ def build_master_gpos_gdef(
                     )
                 )
 
+    appended_lookup_order = [
+        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["mark"],
+        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["halt"],
+        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["kern"],
+        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["palt"],
+    ]
+    horizontal_lookup_map = {
+        old_li: new_li for new_li, old_li in enumerate(appended_lookup_order)
+    }
+
     old_to_new_feat: dict[int, int] = {}
     new_feat_records = []
     for old_idx, fr in enumerate(gpos_u.FeatureList.FeatureRecord):
@@ -492,9 +501,9 @@ def build_master_gpos_gdef(
             new_fr.Feature = ot.Feature()
             new_fr.Feature.FeatureParams = None
             new_fr.Feature.LookupListIndex = [
-                HORIZONTAL_LOOKUP_MAP[li]
+                horizontal_lookup_map[li]
                 for li in fr.Feature.LookupListIndex
-                if li in HORIZONTAL_LOOKUP_MAP
+                if li in horizontal_lookup_map
             ]
             new_fr.Feature.LookupCount = len(new_fr.Feature.LookupListIndex)
             new_feat_records.append(new_fr)
@@ -640,7 +649,8 @@ def build_master_gpos_gdef(
             lkp.SubTableCount = 1
             return lkp
 
-        lookups.append(make_single_lookup(single_lookups_data[4]))
+        for li in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["halt"]:
+            lookups.append(make_single_lookup(single_lookups_data[li]))
 
         lkp_kern = ot.Lookup()
         lkp_kern.LookupType = 9
@@ -713,7 +723,8 @@ def build_master_gpos_gdef(
         lkp_kern.SubTableCount = len(lkp_kern.SubTable)
         lookups.append(lkp_kern)
 
-        lookups.append(make_single_lookup(single_lookups_data[6]))
+        for li in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["palt"]:
+            lookups.append(make_single_lookup(single_lookups_data[li]))
 
         gpos_ot.LookupList = ot.LookupList()
         gpos_ot.LookupList.Lookup = lookups
