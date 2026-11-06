@@ -110,11 +110,15 @@ def render_style_ofl_text(repo_root: Path, style: StyleConfig) -> str:
 
 
 def collect_doc_files(repo_root: Path) -> list[tuple[Path, str]]:
-    return [
-        (repo_root / name, name)
-        for name in ("LICENSE", "README.md", "README.ja.md")
-        if (repo_root / name).exists()
-    ]
+    docs: list[tuple[Path, str]] = []
+    for name in ("LICENSE", "README.md", "README.ja.md"):
+        doc_path = repo_root / name
+        if not doc_path.exists():
+            raise FileNotFoundError(
+                f"Missing required release document '{name}': {doc_path}"
+            )
+        docs.append((doc_path, name))
+    return docs
 
 
 def count_static_dimensions(

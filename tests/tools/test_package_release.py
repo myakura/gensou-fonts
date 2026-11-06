@@ -10,8 +10,33 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import export_instances
 from scripts.config import REGIONS, STYLES
-from scripts.tools.package_release import package_region, render_style_ofl_text
+from scripts.tools.package_release import (
+    collect_doc_files,
+    package_region,
+    render_style_ofl_text,
+)
 from tests.font_fixtures import write_tiny_vf
+
+
+class CollectDocFilesTest(unittest.TestCase):
+    def test_collect_doc_files_returns_all_three_required_docs(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        docs = collect_doc_files(repo_root)
+        self.assertEqual(
+            [name for _, name in docs],
+            ["LICENSE", "README.md", "README.ja.md"],
+        )
+
+    def test_collect_doc_files_raises_when_any_required_doc_is_missing(self) -> None:
+        required = ("LICENSE", "README.md", "README.ja.md")
+        for missing_name in required:
+            with self.subTest(missing=missing_name), tempfile.TemporaryDirectory() as tmp_str:
+                tmp_root = Path(tmp_str)
+                for name in required:
+                    if name != missing_name:
+                        (tmp_root / name).write_text("doc\n", encoding="utf-8")
+                with self.assertRaisesRegex(FileNotFoundError, missing_name):
+                    collect_doc_files(tmp_root)
 
 
 class RenderStyleOflTextTest(unittest.TestCase):
