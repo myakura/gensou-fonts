@@ -7,14 +7,7 @@
 
 ## Source Hanからどのテーブルと機能を省いたか
 
-[`scripts/build/vf_tables.py`](../scripts/build/vf_tables.py)の`prepare_working_font()`では、上流のOTFから6個のレイアウト・縦書き関連テーブルを削除し、横書きの`GPOS`・`GDEF`と`cmap`（Format 4・Format 12）にマップされたグリフを残している。
-
-```python
-for tbl in ("BASE", "GSUB", "VORG", "vhea", "vmtx", "VVAR"):
-    if tbl in font:
-        del font[tbl]
-font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
-```
+[`scripts/build/vf_tables.py`](../scripts/build/vf_tables.py)の`prepare_working_font()`は、上流のOTFから6個のレイアウト・縦書き関連テーブル（`BASE`・`GSUB`・`VORG`・`vhea`・`vmtx`・`VVAR`）を削除し、横書きの`GPOS`・`GDEF`とUnicode `cmap`のFormat 4・Format 12サブテーブルのみを残す。
 
 
 ### `GPOS`と`GDEF`（文字詰め・カーニング・マーク位置合わせ）
