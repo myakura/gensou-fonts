@@ -5,11 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fontTools.ttLib import TTFont
+from fontTools.otlLib.builder import buildStatTable
+from fontTools.ttLib import TTFont, newTable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import export_instances
 from scripts.config import REGIONS, STYLES
+from scripts.verify.verify import _check_opentype_table_invariants
 from scripts.verify.verify_contracts import (
     verify_pipeline_contracts,
     verify_static_fonts,
@@ -71,6 +73,53 @@ class PipelineContractsTest(unittest.TestCase):
                 any("missing required English nameID" in e for e in errors),
                 f"Expected missing nameID error, got: {errors}",
             )
+
+    def test_stat_wght_400_and_700_failures_are_both_reported(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            vf_path = write_tiny_vf(Path(tmp_str) / "Tiny-VF.ttf")
+            with TTFont(vf_path) as vf:
+                avar = newTable("avar")
+                avar.segments = {
+                    "wght": {-1.0: -1.0, 0.0: 0.0, 1.0: 1.0},
+                    "wdth": {-1.0: -1.0, 0.0: 0.0, 1.0: 1.0},
+                }
+                vf["avar"] = avar
+                buildStatTable(
+                    vf,
+                    [
+                        {
+                            "tag": "wght",
+                            "name": "Weight",
+                            "ordering": 0,
+                            "values": [
+                                {"value": 400, "name": "Regular"},
+                                {"value": 700, "name": "Bold", "linkedValue": 400},
+                            ],
+                        },
+                        {
+                            "tag": "wdth",
+                            "name": "Width",
+                            "ordering": 1,
+                            "values": [{"value": 100, "name": "Normal"}],
+                        },
+                    ],
+                    macNames=False,
+                )
+                errors: list[str] = []
+                _check_opentype_table_invariants(
+                    "GenSouSansJP", vf, errors, bail=False
+                )
+                self.assertTrue(
+                    any("STAT wght=400" in e for e in errors),
+                    f"Expected wght=400 STAT error, got: {errors}",
+                )
+                self.assertTrue(
+                    any("STAT wght=700" in e for e in errors),
+                    f"Expected wght=700 STAT error, got: {errors}",
+                )
 
 
 if __name__ == "__main__":

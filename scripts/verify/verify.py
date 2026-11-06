@@ -143,6 +143,7 @@ def _check_opentype_table_invariants(
                 wght_700_av = av
     used_name_ids.add(stat_tbl.ElidedFallbackNameID)
 
+    stat_start = len(errors)
     if (
         wght_400_av is None
         or wght_400_av.Format != 3
@@ -154,7 +155,7 @@ def _check_opentype_table_invariants(
         )
         if bail:
             return False
-    elif (
+    if (
         wght_700_av is None
         or wght_700_av.Format != 1
         or hasattr(wght_700_av, "LinkedValue")
@@ -164,7 +165,7 @@ def _check_opentype_table_invariants(
         )
         if bail:
             return False
-    else:
+    if len(errors) == stat_start:
         print(
             "  [OK] STAT wght=400 Format 3 (linkedValue=700.0, flags=0x2) & wght=700 Format 1 verified"
         )
