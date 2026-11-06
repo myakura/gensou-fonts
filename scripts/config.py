@@ -36,6 +36,10 @@ def verify_source_sha256(path: Path, style: StyleConfig, region: RegionConfig) -
     """Compare `path` against `style.expected_sha256(region)` and raise `ValueError` on mismatch."""
     expected = style.expected_sha256(region)
     if expected is None:
+        if region.supported:
+            raise ValueError(
+                f"Missing SHA-256 pin for supported region '{region.key}' ({style.key}): {path}"
+            )
         return
     actual = compute_sha256(path)
     if actual != expected:
