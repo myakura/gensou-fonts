@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import stat
 import sys
 import tempfile
@@ -188,18 +189,36 @@ class ExportStaticAtomicSwapTest(unittest.TestCase):
             self.assertEqual(len(backups), 1)
             self.assertTrue((backups[0] / "GenSouSansJPCond-Regular.ttf").exists())
 
+            with patch(
+                "scripts.build.export_static.os.getpid",
+                return_value=os.getpid() + 1,
+            ):
+                export_instances(
+                    vf_path=vf_path,
+                    region=region,
+                    style=STYLES["serif"],
+                    wdth_list=[75],
+                    wght_list=[400],
+                    out_dir=out_dir,
+                    workers=1,
+                )
+            self.assertEqual(list(tmp_dir.glob(".static.old-*")), [])
+            self.assertTrue((out_dir / "GenSouSansJPCond-Regular.ttf").exists())
+            self.assertTrue((out_dir / "GenSouSerifJPCond-Regular.ttf").exists())
+
+            dangling_link = out_dir / "notes-link"
+            dangling_link.symlink_to("missing-notes")
             export_instances(
                 vf_path=vf_path,
                 region=region,
-                style=STYLES["serif"],
-                wdth_list=[75],
+                style=style,
+                wdth_list=[80],
                 wght_list=[400],
                 out_dir=out_dir,
                 workers=1,
             )
-            self.assertEqual(list(tmp_dir.glob(".static.old-*")), [])
-            self.assertTrue((out_dir / "GenSouSansJPCond-Regular.ttf").exists())
-            self.assertTrue((out_dir / "GenSouSerifJPCond-Regular.ttf").exists())
+            self.assertTrue(dangling_link.is_symlink())
+            self.assertEqual(str(dangling_link.readlink()), "missing-notes")
 
     def test_symlinked_out_dir_stays_symlink_and_writes_to_target(self) -> None:
         region = REGIONS["jp"]

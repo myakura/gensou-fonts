@@ -413,8 +413,14 @@ def export_instances(
         )
 
         backup_dir = target_dir.parent / f".{target_dir.name}.old-{os.getpid()}"
-        if not target_dir.exists() and backup_dir.exists():
-            backup_dir.replace(target_dir)
+        if not target_dir.exists():
+            stale_backups = sorted(
+                target_dir.parent.glob(f".{target_dir.name}.old-*"),
+                key=lambda p: p.stat().st_mtime_ns,
+                reverse=True,
+            )
+            if stale_backups:
+                stale_backups[0].replace(target_dir)
 
         if target_dir.exists():
             shutil.copymode(target_dir, stage_dir)
@@ -425,7 +431,9 @@ def export_instances(
                 ):
                     continue
                 dest = stage_dir / existing.name
-                if existing.is_dir():
+                if existing.is_symlink():
+                    dest.symlink_to(existing.readlink())
+                elif existing.is_dir():
                     shutil.copytree(existing, dest, symlinks=True)
                 else:
                     shutil.copy2(existing, dest)
@@ -446,8 +454,8 @@ def export_instances(
             if had_existing and backup_dir.exists() and not target_dir.exists():
                 backup_dir.replace(target_dir)
             raise
-        if backup_dir.exists():
-            shutil.rmtree(backup_dir)
+        for old_backup in target_dir.parent.glob(f".{target_dir.name}.old-*"):
+            shutil.rmtree(old_backup)
 
     return manifest
 
