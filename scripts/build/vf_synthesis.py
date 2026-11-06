@@ -173,12 +173,12 @@ def eval_avar_wght(
     w_max: float = 900.0,
 ) -> float:
     """Evaluate the normalized [0, 1] CFF2 interpolation coordinate for a given `wght`."""
-    u = float(np.clip((wght - w_min) / (w_max - w_min), 0.0, 1.0))
     if not wght_segments:
-        return u
+        raise ValueError("Upstream 'avar' table is missing 'wght' segments.")
     segs = sorted((k, v) for k, v in wght_segments.items() if k >= 0.0)
     if not segs:
-        return u
+        raise ValueError("Upstream 'avar' table has no non-negative 'wght' segments.")
+    u = float(np.clip((wght - w_min) / (w_max - w_min), 0.0, 1.0))
     return float(np.interp(u, [k for k, _ in segs], [v for _, v in segs]))
 
 

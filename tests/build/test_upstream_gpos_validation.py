@@ -9,6 +9,7 @@ from fontTools.ttLib.tables import otTables as ot
 from fontTools.ttLib.tables.otBase import ValueRecord
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.build.vf_synthesis import eval_avar_wght
 from scripts.build.vf_tables import (
     build_master_gpos_gdef,
     validate_upstream_vf_structure,
@@ -25,6 +26,10 @@ def _make_synthetic_upstream_font() -> TTFont:
     )
     fvar.axes = [ax]
     font["fvar"] = fvar
+
+    avar = newTable("avar")
+    avar.segments = {"wght": {-1.0: -1.0, 0.0: 0.0, 0.2308: 0.39, 1.0: 1.0}}
+    font["avar"] = avar
 
     def _make_var_store() -> ot.VarStore:
         vs = ot.VarStore()
@@ -276,6 +281,23 @@ class UpstreamGposValidationTest(unittest.TestCase):
         vs.VarRegionList.RegionCount = len(vs.VarRegionList.Region)
         with self.assertRaisesRegex(ValueError, "GDEF"):
             validate_upstream_vf_structure(self.font)
+
+    def test_missing_or_empty_avar_wght_segments_raises_error(self) -> None:
+        del self.font["avar"]
+        with self.assertRaisesRegex(ValueError, "avar"):
+            validate_upstream_vf_structure(self.font)
+
+        avar = newTable("avar")
+        avar.segments = {"wght": {}}
+        self.font["avar"] = avar
+        with self.assertRaisesRegex(ValueError, "wght"):
+            validate_upstream_vf_structure(self.font)
+
+    def test_eval_avar_wght_without_positive_segments_raises_error(self) -> None:
+        with self.assertRaisesRegex(ValueError, "wght"):
+            eval_avar_wght({}, 400.0)
+        with self.assertRaisesRegex(ValueError, "wght"):
+            eval_avar_wght({-1.0: -1.0}, 400.0)
 
     def test_mismatched_coverage_and_records_raises_value_error(self) -> None:
         st = self.font["GPOS"].table.LookupList.Lookup[0].SubTable[0]

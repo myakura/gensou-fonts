@@ -48,6 +48,7 @@ from scripts.build.vf_tables import (
     build_designspace,
     configure_avar_table,
     configure_stat_and_names,
+    get_upstream_wght_avar_segments,
     prepare_working_font,
     validate_upstream_vf_structure,
 )
@@ -80,9 +81,7 @@ def _init_vf_worker(
     params = style.condensation
     gset250 = font.getGlyphSet(location={"wght": 250.0}, normalized=False)
     gset900 = font.getGlyphSet(location={"wght": 900.0}, normalized=False)
-    wght_avar_segments: dict[float, float] = (
-        dict(font["avar"].segments.get("wght", {})) if "avar" in font else {}
-    )
+    wght_avar_segments = get_upstream_wght_avar_segments(font)
     weights = list(VF_MASTER_WEIGHTS)
     avar_t = {w: eval_avar_wght(wght_avar_segments, w) for w in weights}
     widths = list(VF_MASTER_WIDTHS)
@@ -339,11 +338,7 @@ def build_variable_font(
     mapped_gnames = set(cmap.values()) | {".notdef"}
     glyph_order = [g for g in subset_font.getGlyphOrder() if g in mapped_gnames]
 
-    wght_avar_segments: dict[float, float] = (
-        dict(subset_font["avar"].segments.get("wght", {}))
-        if "avar" in subset_font
-        else {}
-    )
+    wght_avar_segments = get_upstream_wght_avar_segments(subset_font)
     master_keys: list[MasterKey] = [
         (w, d) for d in VF_MASTER_WIDTHS for w in VF_MASTER_WEIGHTS
     ]
