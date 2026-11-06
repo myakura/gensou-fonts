@@ -122,22 +122,12 @@ def collect_doc_files(repo_root: Path) -> list[tuple[Path, str]]:
 
 
 def count_static_dimensions(
-    family_ps: str,
-    ttf_paths: list[Path],
-    manifest: list[dict[str, str | int]] | None,
+    manifest: list[dict[str, str | int]],
 ) -> tuple[int, int]:
-    if manifest:
-        return len({int(m["wdth"]) for m in manifest}), len(
-            {int(m["wght"]) for m in manifest}
-        )
-    widths_seen: set[str] = set()
-    weights_seen: set[str] = set()
-    for p in ttf_paths:
-        if p.stem.startswith(family_ps) and "-" in p.stem:
-            w_part, wt_part = p.stem[len(family_ps) :].split("-", 1)
-            widths_seen.add(w_part)
-            weights_seen.add(wt_part)
-    return len(widths_seen), len(weights_seen)
+    return (
+        len({int(m["wdth"]) for m in manifest}),
+        len({int(m["wght"]) for m in manifest}),
+    )
 
 
 def load_static_manifest(
@@ -228,9 +218,8 @@ def package_style(
         [f_path],
     )
     if include_static:
-        n_widths, n_weights = count_static_dimensions(
-            family_ps, static_ttfs, static_manifest
-        )
+        assert static_manifest is not None
+        n_widths, n_weights = count_static_dimensions(static_manifest)
         _pack_bundle(
             "Static",
             f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
@@ -383,7 +372,7 @@ def main() -> None:
 
     for r_key in region_keys:
         region = REGIONS[r_key]
-        results = package_region(
+        package_region(
             region=region,
             style_keys=style_keys,
             dist_dir=args.dist_dir,
@@ -391,10 +380,6 @@ def main() -> None:
             version_tag=version_tag,
             repo_root=repo_root,
         )
-        if not results:
-            raise FileNotFoundError(
-                f"No built fonts found under {args.dist_dir / region.key}. Run `python scripts/build/build_all.py` first."
-            )
 
 
 if __name__ == "__main__":
