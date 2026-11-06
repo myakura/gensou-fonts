@@ -118,29 +118,15 @@ def draw_masters_to_multi_pen(
                     elif any(pts[last_i] == pts[start_idx] for pts in master_pts_lists):
                         need_explicit_close_line = True
 
-                if op == "lineTo":
-                    multi_pen.lineTo(
-                        [tuple(pts[idx:end_idx]) for pts in master_pts_lists]
-                    )
-                elif op == "curveTo":
-                    multi_pen.curveTo(
-                        [tuple(pts[idx:end_idx]) for pts in master_pts_lists]
-                    )
-                else:
-                    getattr(multi_pen, op)(
-                        [tuple(pts[idx:end_idx]) for pts in master_pts_lists]
-                    )
+                getattr(multi_pen, op)(
+                    [tuple(pts[idx:end_idx]) for pts in master_pts_lists]
+                )
 
                 if need_explicit_close_line:
                     multi_pen.lineTo([(pts[start_idx],) for pts in master_pts_lists])
             idx = end_idx
         else:
-            if op == "closePath":
-                multi_pen.closePath()
-            elif op == "endPath":
-                multi_pen.endPath()
-            else:
-                getattr(multi_pen, op)()
+            getattr(multi_pen, op)()
 
 
 def fast_count_vertical_stems(
