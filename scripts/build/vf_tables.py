@@ -47,14 +47,13 @@ from scripts.config import (
     StyleConfig,
 )
 
-HORIZONTAL_GPOS_FEATURES = frozenset({"halt", "kern", "mark", "palt"})
 EXPECTED_HORIZONTAL_FEATURE_LOOKUPS: dict[str, list[int]] = {
     "halt": [4],
     "kern": [5],
     "mark": [0, 1],
     "palt": [6],
 }
-HORIZONTAL_LOOKUP_MAP = {0: 0, 1: 1, 4: 2, 5: 3, 6: 4}
+HORIZONTAL_GPOS_FEATURES = frozenset(EXPECTED_HORIZONTAL_FEATURE_LOOKUPS)
 
 
 def patch_unmapped_uvs_base_chars(font: TTFont) -> dict[int, str]:
@@ -481,6 +480,16 @@ def build_master_gpos_gdef(
                     )
                 )
 
+    appended_lookup_order = [
+        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["mark"],
+        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["halt"],
+        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["kern"],
+        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["palt"],
+    ]
+    horizontal_lookup_map = {
+        old_li: new_li for new_li, old_li in enumerate(appended_lookup_order)
+    }
+
     old_to_new_feat: dict[int, int] = {}
     new_feat_records = []
     for old_idx, fr in enumerate(gpos_u.FeatureList.FeatureRecord):
@@ -492,9 +501,9 @@ def build_master_gpos_gdef(
             new_fr.Feature = ot.Feature()
             new_fr.Feature.FeatureParams = None
             new_fr.Feature.LookupListIndex = [
-                HORIZONTAL_LOOKUP_MAP[li]
+                horizontal_lookup_map[li]
                 for li in fr.Feature.LookupListIndex
-                if li in HORIZONTAL_LOOKUP_MAP
+                if li in horizontal_lookup_map
             ]
             new_fr.Feature.LookupCount = len(new_fr.Feature.LookupListIndex)
             new_feat_records.append(new_fr)
@@ -521,6 +530,14 @@ def build_master_gpos_gdef(
         )
         if g in mapped_set
     }
+
+    def _lerp_round(x250: int, x900: int, tw: float) -> int:
+        return round(x250 + tw * (x900 - x250))
+
+    def _kern_scale(is_kana: bool, is_cond: bool) -> float:
+        if not is_cond:
+            return 1.0
+        return params.kana_sb_scale if is_kana else params.prop_sb_scale
 
     result: dict[MasterKey, tuple[object, object]] = {}
     for w, d in master_keys:
@@ -563,8 +580,8 @@ def build_master_gpos_gdef(
                 mr.Class = m_cls
                 anc = ot.Anchor()
                 anc.Format = 1
-                mx = round(mx250 + tw * (mx900 - mx250))
-                my = round(my250 + tw * (my900 - my250))
+                mx = _lerp_round(mx250, mx900, tw)
+                my = _lerp_round(my250, my900, tw)
                 anc.XCoordinate = (
                     round(mx * params.target_wdth_ratio) if is_cond else int(mx)
                 )
@@ -583,8 +600,8 @@ def build_master_gpos_gdef(
                 for (bx250, bx900), (by250, by900) in anchors:
                     anc = ot.Anchor()
                     anc.Format = 1
-                    bx = round(bx250 + tw * (bx900 - bx250))
-                    by = round(by250 + tw * (by900 - by250))
+                    bx = _lerp_round(bx250, bx900, tw)
+                    by = _lerp_round(by250, by900, tw)
                     anc.XCoordinate = (
                         round(bx * params.target_wdth_ratio) if is_cond else int(bx)
                     )
@@ -612,8 +629,8 @@ def build_master_gpos_gdef(
             st.Coverage.glyphs = [g for g, _ in items]
             st.Value = []
             for g, ((xp250, xp900), (xa250, xa900)) in items:
-                xp100 = round(xp250 + tw * (xp900 - xp250))
-                xa100 = round(xa250 + tw * (xa900 - xa250))
+                xp100 = _lerp_round(xp250, xp900, tw)
+                xa100 = _lerp_round(xa250, xa900, tw)
                 if is_cond:
                     lsb100, rsb100, lsb70, rsb70 = sidebearings_by_glyph[g][w]
                     rl = min(1.0, max(0.0, lsb70) / lsb100) if lsb100 > 0.0 else 0.0
@@ -640,7 +657,8 @@ def build_master_gpos_gdef(
             lkp.SubTableCount = 1
             return lkp
 
-        lookups.append(make_single_lookup(single_lookups_data[4]))
+        for li in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["halt"]:
+            lookups.append(make_single_lookup(single_lookups_data[li]))
 
         lkp_kern = ot.Lookup()
         lkp_kern.LookupType = 9
@@ -663,12 +681,8 @@ def build_master_gpos_gdef(
                     ps = ot.PairSet()
                     ps.PairValueRecord = []
                     for g2, (xa250, xa900), is_kana in pvrs:
-                        xa100 = round(xa250 + tw * (xa900 - xa250))
-                        scale = (
-                            (params.kana_sb_scale if is_kana else params.prop_sb_scale)
-                            if is_cond
-                            else 1.0
-                        )
+                        xa100 = _lerp_round(xa250, xa900, tw)
+                        scale = _kern_scale(is_kana, is_cond)
                         pvr = ot.PairValueRecord()
                         pvr.SecondGlyph = g2
                         vr1 = ValueRecord(4)
@@ -695,12 +709,8 @@ def build_master_gpos_gdef(
                     c1r = ot.Class1Record()
                     c1r.Class2Record = []
                     for (xa250, xa900), is_kana in row:
-                        xa100 = round(xa250 + tw * (xa900 - xa250))
-                        scale = (
-                            (params.kana_sb_scale if is_kana else params.prop_sb_scale)
-                            if is_cond
-                            else 1.0
-                        )
+                        xa100 = _lerp_round(xa250, xa900, tw)
+                        scale = _kern_scale(is_kana, is_cond)
                         c2r = ot.Class2Record()
                         vr1 = ValueRecord(4)
                         vr1.XAdvance = round(xa100 * scale)
@@ -713,7 +723,8 @@ def build_master_gpos_gdef(
         lkp_kern.SubTableCount = len(lkp_kern.SubTable)
         lookups.append(lkp_kern)
 
-        lookups.append(make_single_lookup(single_lookups_data[6]))
+        for li in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["palt"]:
+            lookups.append(make_single_lookup(single_lookups_data[li]))
 
         gpos_ot.LookupList = ot.LookupList()
         gpos_ot.LookupList.Lookup = lookups

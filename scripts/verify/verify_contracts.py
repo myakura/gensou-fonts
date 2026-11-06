@@ -20,20 +20,10 @@ from scripts.build.export_static import (
 from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
     DEFAULT_STATIC_WIDTHS,
-    REGIONS,
     RegionConfig,
     StyleConfig,
-    parse_int_tokens,
-    parse_region_tokens,
 )
-from scripts.tools.package_release import package_region, validate_version_tag
-from scripts.tools.preview import (
-    MAX_GLYPH_CANVAS_SIZE,
-    MAX_SPECIMEN_PRESETS,
-    parse_presets,
-    render_glyph_diff,
-    render_line_specimen,
-)
+from scripts.tools.package_release import package_region
 
 
 def format_capped_glyph_items(items: list[object], limit: int = 10) -> str:
@@ -103,6 +93,7 @@ def verify_static_fonts(
         ]
 
     long_n1: list[tuple[str, str, int]] = []
+    missing_name_records: list[tuple[str, list[int]]] = []
     trunc_groups: dict[tuple[str, str], list[str]] = {}
     non_ribbi_prefixes: dict[str, set[str]] = {}
     leftover_var_tables: list[tuple[str, list[str]]] = []
@@ -111,15 +102,23 @@ def verify_static_fonts(
 
     for sp in static_paths:
         with TTFont(sp, lazy=True) as sf:
-            n1 = sf["name"].getName(1, 3, 1, 0x0409).toUnicode()
-            n2 = sf["name"].getName(2, 3, 1, 0x0409).toUnicode()
-            n16 = sf["name"].getName(16, 3, 1, 0x0409).toUnicode()
-            n17 = sf["name"].getName(17, 3, 1, 0x0409).toUnicode()
-            if len(n1) > 31:
-                long_n1.append((sp.name, n1, len(n1)))
-            trunc_groups.setdefault((n1[:31].rstrip(), n2), []).append(sp.name)
-            if n17 not in ("Regular", "Bold"):
-                non_ribbi_prefixes.setdefault(n16, set()).add(n1.rsplit(" ", 1)[0])
+            name_tbl = sf["name"]
+            raw_names = {
+                nid: name_tbl.getName(nid, 3, 1, 0x0409) for nid in (1, 2, 16, 17)
+            }
+            missing_nids = [nid for nid, rec in raw_names.items() if rec is None]
+            if missing_nids:
+                missing_name_records.append((sp.name, missing_nids))
+            else:
+                n1 = raw_names[1].toUnicode()
+                n2 = raw_names[2].toUnicode()
+                n16 = raw_names[16].toUnicode()
+                n17 = raw_names[17].toUnicode()
+                if len(n1) > 31:
+                    long_n1.append((sp.name, n1, len(n1)))
+                trunc_groups.setdefault((n1[:31].rstrip(), n2), []).append(sp.name)
+                if n17 not in ("Regular", "Bold"):
+                    non_ribbi_prefixes.setdefault(n16, set()).add(n1.rsplit(" ", 1)[0])
             rem_tables = [
                 t for t in ("fvar", "gvar", "HVAR", "STAT", "avar") if t in sf
             ]
@@ -153,6 +152,11 @@ def verify_static_fonts(
     inconsistent_prefixes = {
         k: sorted(v) for k, v in non_ribbi_prefixes.items() if len(v) > 1
     }
+    if missing_name_records:
+        errors.append(
+            f"[{family_ps}] {len(missing_name_records)} static fonts missing required English nameID(s) (1, 2, 16, 17): "
+            f"{missing_name_records[:5]}"
+        )
     if long_n1:
         errors.append(
             f"[{family_ps}] {len(long_n1)} static fonts have nameID 1 > 31 chars: {long_n1[:5]}"
@@ -300,113 +304,6 @@ def verify_pipeline_contracts(
             errors.append(
                 f"[{family_ps}] Stale ZIP or checksum mismatch after re-packaging"
             )
-
-        supported_regions = [k for k, r in REGIONS.items() if r.supported]
-        if (
-            parse_region_tokens("JP") != ["jp"]
-            or parse_region_tokens("all") != supported_regions
-        ):
-            errors.append(f"[{family_ps}] parse_region_tokens contract failed")
-        if parse_int_tokens("70, 75,80", "--wdth") != [70, 75, 80]:
-            errors.append(f"[{family_ps}] parse_int_tokens contract failed")
-        for bad_reg, sub in (
-            ("", "At least one"),
-            ("jp,", "Empty region"),
-            ("bad", "Invalid region"),
-            ("sc", "not yet verified"),
-        ):
-            try:
-                parse_region_tokens(bad_reg)
-                errors.append(f"[{family_ps}] parse_region_tokens accepted {bad_reg!r}")
-            except ValueError as exc:
-                if sub not in str(exc):
-                    errors.append(f"[{family_ps}] Unexpected ValueError: {exc}")
-        for bad_int, sub in (
-            ("", "At least one"),
-            ("70,", "Empty value"),
-            ("70,abc", "Invalid integer"),
-        ):
-            try:
-                parse_int_tokens(bad_int, "--wdth")
-                errors.append(f"[{family_ps}] parse_int_tokens accepted {bad_int!r}")
-            except ValueError as exc:
-                if sub not in str(exc):
-                    errors.append(f"[{family_ps}] Unexpected ValueError: {exc}")
-
-        if validate_version_tag(" v0.100-rc.1_test ") != "v0.100-rc.1_test":
-            errors.append(f"[{family_ps}] validate_version_tag valid contract failed")
-        for bad_ver in (
-            "",
-            "../evil",
-            "v0.100/../../etc",
-            "v0..100",
-            ".hidden",
-            "v1\\foo",
-            "v1 bar",
-        ):
-            try:
-                validate_version_tag(bad_ver)
-                errors.append(
-                    f"[{family_ps}] validate_version_tag accepted {bad_ver!r}"
-                )
-            except ValueError as exc:
-                if "Invalid version tag" not in str(exc):
-                    errors.append(
-                        f"[{family_ps}] Unexpected ValueError for version tag: {exc}"
-                    )
-
-        for bad_size in (16, MAX_GLYPH_CANVAS_SIZE + 1):
-            try:
-                render_glyph_diff(
-                    region.key,
-                    style.key,
-                    0x5F23,
-                    900.0,
-                    100.0,
-                    bad_size,
-                    tmp_root / "out.png",
-                    repo_root / "sources",
-                    pkg_dist,
-                )
-                errors.append(
-                    f"[{family_ps}] render_glyph_diff accepted out-of-range size={bad_size}"
-                )
-            except ValueError as exc:
-                if "Canvas size" not in str(exc):
-                    errors.append(
-                        f"[{family_ps}] Unexpected ValueError for size={bad_size}: {exc}"
-                    )
-
-        too_many_spec = ",".join(["100:400"] * (MAX_SPECIMEN_PRESETS + 1))
-        try:
-            parse_presets(too_many_spec)
-            errors.append(
-                f"[{family_ps}] parse_presets accepted > {MAX_SPECIMEN_PRESETS} presets"
-            )
-        except ValueError as exc:
-            if "Too many presets" not in str(exc):
-                errors.append(
-                    f"[{family_ps}] Unexpected ValueError for too many presets: {exc}"
-                )
-
-        try:
-            render_line_specimen(
-                region.key,
-                style.key,
-                "あ" * 200,
-                [(100.0, 400.0)],
-                1.0,
-                tmp_root / "line.png",
-                pkg_dist,
-            )
-            errors.append(
-                f"[{family_ps}] render_line_specimen accepted oversized canvas"
-            )
-        except ValueError as exc:
-            if "Specimen dimensions" not in str(exc):
-                errors.append(
-                    f"[{family_ps}] Unexpected ValueError for oversized specimen: {exc}"
-                )
 
     if not errors:
         print(

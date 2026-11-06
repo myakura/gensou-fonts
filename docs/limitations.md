@@ -7,14 +7,7 @@
 
 ## Which OpenType tables and features the build omits
 
-`prepare_working_font()` in [`scripts/build/vf_tables.py`](../scripts/build/vf_tables.py) deletes six vertical and substitution tables from the upstream OTF, retains horizontal `GPOS` and `GDEF`, and keeps only Unicode `cmap` Format 4 and Format 12 subtables:
-
-```python
-for tbl in ("BASE", "GSUB", "VORG", "vhea", "vmtx", "VVAR"):
-    if tbl in font:
-        del font[tbl]
-font["cmap"].tables = [t for t in font["cmap"].tables if t.format in (4, 12)]
-```
+`prepare_working_font()` in [`scripts/build/vf_tables.py`](../scripts/build/vf_tables.py) deletes six vertical and substitution tables (`BASE`, `GSUB`, `VORG`, `vhea`, `vmtx`, and `VVAR`) from the upstream OTF, retains horizontal `GPOS` and `GDEF`, and filters `cmap` down to the Unicode Format 4 and Format 12 subtables.
 
 
 ### `GPOS` and `GDEF` kerning and punctuation spacing

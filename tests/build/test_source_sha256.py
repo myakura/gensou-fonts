@@ -1,3 +1,4 @@
+import dataclasses
 import shutil
 import sys
 import tempfile
@@ -17,6 +18,15 @@ class SourceSha256Test(unittest.TestCase):
         if not src_path.exists():
             self.skipTest(f"Missing source font: {src_path}")
         verify_source_sha256(src_path, style, region)
+
+    def test_supported_region_without_sha256_pin_raises_value_error(self) -> None:
+        region = REGIONS["jp"]
+        style_no_pin = dataclasses.replace(STYLES["sans"], sha256_by_region={})
+        with tempfile.TemporaryDirectory() as tmp_str:
+            dummy_src = Path(tmp_str) / "SourceHanSansJP-VF.otf"
+            dummy_src.write_bytes(b"dummy")
+            with self.assertRaisesRegex(ValueError, "Missing SHA-256 pin"):
+                verify_source_sha256(dummy_src, style_no_pin, region)
 
     def test_modified_source_raises_with_both_hashes(self) -> None:
         region = REGIONS["jp"]

@@ -333,6 +333,7 @@ def build_variable_font(
 ) -> TTFont:
     t0 = time.time()
     ensure_supported_region(region)
+    ensure_source_date_epoch()
     validate_upstream_vf_structure(subset_font)
     cmap = subset_font.getBestCmap()
     mapped_gnames = set(cmap.values()) | {".notdef"}

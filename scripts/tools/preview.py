@@ -28,6 +28,7 @@ from fontTools.varLib.varStore import VarStoreInstancer
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import itertools
 
+from scripts.build.vf_tables import HORIZONTAL_GPOS_FEATURES
 from scripts.config import (
     REGIONS,
     STYLES,
@@ -195,11 +196,13 @@ MAX_SPECIMEN_PRESETS = 32
 
 def parse_presets(spec: str) -> list[tuple[float, float]]:
     """Parse comma-separated `wdth:wght` pairs such as `100:900,75:900,70:900,70:700`."""
+    if not spec.strip():
+        raise ValueError("At least one 'wdth:wght' preset is required")
     presets: list[tuple[float, float]] = []
     for item in spec.split(","):
         part = item.strip()
         if not part:
-            continue
+            raise ValueError(f"Empty preset entry in '{spec}'")
         if ":" not in part:
             raise ValueError(
                 f"Invalid preset '{part}': expected 'wdth:wght' (e.g. '70:900')"
@@ -208,13 +211,29 @@ def parse_presets(spec: str) -> list[tuple[float, float]]:
         wdth, wght = float(wdth_s), float(wght_s)
         validate_axes(wdth, wght)
         presets.append((wdth, wght))
-    if not presets:
-        raise ValueError("At least one 'wdth:wght' preset is required")
     if len(presets) > MAX_SPECIMEN_PRESETS:
         raise ValueError(
             f"Too many presets ({len(presets)}): maximum is {MAX_SPECIMEN_PRESETS}"
         )
     return presets
+
+
+def parse_features(spec: str) -> tuple[str, ...]:
+    """Parse comma-separated horizontal GPOS feature tags (e.g. `'palt,kern'`)."""
+    if not spec.strip():
+        return ()
+    features: list[str] = []
+    for item in spec.split(","):
+        tag = item.strip()
+        if not tag:
+            raise ValueError(f"Empty feature entry in '{spec}'")
+        if tag not in HORIZONTAL_GPOS_FEATURES:
+            raise ValueError(
+                f"Unsupported GPOS feature '{tag}': choose from {sorted(HORIZONTAL_GPOS_FEATURES)}"
+            )
+        if tag not in features:
+            features.append(tag)
+    return tuple(features)
 
 
 def render_glyph_diff(
@@ -306,6 +325,11 @@ def apply_gpos_layout(
     x_pla = [0.0] * n
     y_pla = [0.0] * n
     x_adv = [float(gs[g].width) for g in gnames]
+    for tag in features:
+        if tag not in HORIZONTAL_GPOS_FEATURES:
+            raise ValueError(
+                f"Unsupported GPOS feature '{tag}': choose from {sorted(HORIZONTAL_GPOS_FEATURES)}"
+            )
     if not features or "GPOS" not in font:
         return x_pla, y_pla, x_adv
 
@@ -555,7 +579,10 @@ def main() -> None:
         parser.error("--region must specify a single region")
     region_key = region_keys[0]
     if args.command == "glyph":
-        cp = parse_codepoint(args.char)
+        try:
+            cp = parse_codepoint(args.char)
+        except ValueError as exc:
+            parser.error(str(exc))
         u_only, o_only = render_glyph_diff(
             region_key=region_key,
             style_key=args.style,
@@ -573,8 +600,11 @@ def main() -> None:
             f"upstream-only px={u_only}, output-only px={o_only})"
         )
     elif args.command == "line":
-        presets = parse_presets(args.presets)
-        feats = tuple(f.strip() for f in args.features.split(",") if f.strip())
+        try:
+            presets = parse_presets(args.presets)
+            feats = parse_features(args.features)
+        except ValueError as exc:
+            parser.error(str(exc))
         render_line_specimen(
             region_key=region_key,
             style_key=args.style,
