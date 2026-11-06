@@ -223,7 +223,11 @@ def _synthesize_glyph_chunk(
         master_glyphs: dict[MasterKey, object] = {}
         sb_g: dict[float, tuple[float, float, float, float]] = {}
 
-        if len(pts_250) == 0 or len(pts_250) != len(pts_900):
+        if len(pts_250) != len(pts_900):
+            raise ValueError(
+                f"Glyph {gname!r} has mismatched point counts between wght=250 ({len(pts_250)}) and wght=900 ({len(pts_900)})."
+            )
+        if len(pts_250) == 0:
             empty_cls = classify_glyph(
                 ch_glyph, adv_250, adv_w, adv_900, 0.0, float(adv_w), params
             )
