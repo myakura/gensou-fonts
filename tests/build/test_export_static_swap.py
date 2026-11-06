@@ -188,6 +188,58 @@ class ExportStaticAtomicSwapTest(unittest.TestCase):
             self.assertEqual(len(backups), 1)
             self.assertTrue((backups[0] / "GenSouSansJPCond-Regular.ttf").exists())
 
+            export_instances(
+                vf_path=vf_path,
+                region=region,
+                style=STYLES["serif"],
+                wdth_list=[75],
+                wght_list=[400],
+                out_dir=out_dir,
+                workers=1,
+            )
+            self.assertEqual(list(tmp_dir.glob(".static.old-*")), [])
+            self.assertTrue((out_dir / "GenSouSansJPCond-Regular.ttf").exists())
+            self.assertTrue((out_dir / "GenSouSerifJPCond-Regular.ttf").exists())
+
+    def test_symlinked_out_dir_stays_symlink_and_writes_to_target(self) -> None:
+        region = REGIONS["jp"]
+        style = STYLES["sans"]
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            tmp_dir = Path(tmp_str)
+            vf_path = write_tiny_vf(tmp_dir / "GenSouSansJP-VF.ttf")
+            real_dir = tmp_dir / "real_static"
+            real_dir.mkdir()
+            symlink_dir = tmp_dir / "static"
+            symlink_dir.symlink_to(real_dir, target_is_directory=True)
+
+            export_instances(
+                vf_path=vf_path,
+                region=region,
+                style=style,
+                wdth_list=[75],
+                wght_list=[400],
+                out_dir=symlink_dir,
+                workers=1,
+            )
+            export_instances(
+                vf_path=vf_path,
+                region=region,
+                style=style,
+                wdth_list=[80],
+                wght_list=[400],
+                out_dir=symlink_dir,
+                workers=1,
+            )
+
+            self.assertTrue(symlink_dir.is_symlink())
+            self.assertEqual(
+                sorted(p.name for p in real_dir.glob("*.ttf")),
+                ["GenSouSansJPMedCond-Regular.ttf"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
