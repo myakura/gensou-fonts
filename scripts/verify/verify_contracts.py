@@ -103,6 +103,7 @@ def verify_static_fonts(
         ]
 
     long_n1: list[tuple[str, str, int]] = []
+    missing_name_records: list[tuple[str, list[int]]] = []
     trunc_groups: dict[tuple[str, str], list[str]] = {}
     non_ribbi_prefixes: dict[str, set[str]] = {}
     leftover_var_tables: list[tuple[str, list[str]]] = []
@@ -111,15 +112,23 @@ def verify_static_fonts(
 
     for sp in static_paths:
         with TTFont(sp, lazy=True) as sf:
-            n1 = sf["name"].getName(1, 3, 1, 0x0409).toUnicode()
-            n2 = sf["name"].getName(2, 3, 1, 0x0409).toUnicode()
-            n16 = sf["name"].getName(16, 3, 1, 0x0409).toUnicode()
-            n17 = sf["name"].getName(17, 3, 1, 0x0409).toUnicode()
-            if len(n1) > 31:
-                long_n1.append((sp.name, n1, len(n1)))
-            trunc_groups.setdefault((n1[:31].rstrip(), n2), []).append(sp.name)
-            if n17 not in ("Regular", "Bold"):
-                non_ribbi_prefixes.setdefault(n16, set()).add(n1.rsplit(" ", 1)[0])
+            name_tbl = sf["name"]
+            raw_names = {
+                nid: name_tbl.getName(nid, 3, 1, 0x0409) for nid in (1, 2, 16, 17)
+            }
+            missing_nids = [nid for nid, rec in raw_names.items() if rec is None]
+            if missing_nids:
+                missing_name_records.append((sp.name, missing_nids))
+            else:
+                n1 = raw_names[1].toUnicode()
+                n2 = raw_names[2].toUnicode()
+                n16 = raw_names[16].toUnicode()
+                n17 = raw_names[17].toUnicode()
+                if len(n1) > 31:
+                    long_n1.append((sp.name, n1, len(n1)))
+                trunc_groups.setdefault((n1[:31].rstrip(), n2), []).append(sp.name)
+                if n17 not in ("Regular", "Bold"):
+                    non_ribbi_prefixes.setdefault(n16, set()).add(n1.rsplit(" ", 1)[0])
             rem_tables = [
                 t for t in ("fvar", "gvar", "HVAR", "STAT", "avar") if t in sf
             ]
@@ -153,6 +162,11 @@ def verify_static_fonts(
     inconsistent_prefixes = {
         k: sorted(v) for k, v in non_ribbi_prefixes.items() if len(v) > 1
     }
+    if missing_name_records:
+        errors.append(
+            f"[{family_ps}] {len(missing_name_records)} static fonts missing required English nameID(s) (1, 2, 16, 17): "
+            f"{missing_name_records[:5]}"
+        )
     if long_n1:
         errors.append(
             f"[{family_ps}] {len(long_n1)} static fonts have nameID 1 > 31 chars: {long_n1[:5]}"
