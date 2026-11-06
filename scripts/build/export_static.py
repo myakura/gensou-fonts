@@ -19,6 +19,8 @@ Usage:
 import argparse
 import json
 import multiprocessing as mp
+import os
+import shutil
 import sys
 import tempfile
 import time
@@ -352,7 +354,7 @@ def export_instances(
         validate_axis_values(vf_check, wdth_list, wght_list)
 
     print(f"\nLoading variable font: {vf_path} ...")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
     _, base_family_ps, _ = style.family_names(region)
 
     spec_pairs = [(wdth, wght) for wdth in wdth_list for wght in wght_list]
@@ -363,7 +365,7 @@ def export_instances(
 
     manifest: list[ManifestEntry] = []
     with tempfile.TemporaryDirectory(
-        prefix=f".staging-{base_family_ps}-", dir=out_dir
+        prefix=f".staging-{base_family_ps}-", dir=out_dir.parent
     ) as tmp_str:
         stage_dir = Path(tmp_str)
         tasks = [(wdth, wght, stage_dir) for wdth, wght in spec_pairs]
@@ -392,18 +394,13 @@ def export_instances(
                 f"Expected {len(spec_pairs)} static instances for {base_family_ps}, got {len(manifest)}."
             )
 
-        for stale_ttf in out_dir.glob(f"{base_family_ps}*.ttf"):
-            stale_ttf.unlink()
-
+        manifest_path = static_manifest_path(out_dir, style)
         for entry in manifest:
             staged_path = Path(str(entry["ttf_path"]))
             if not staged_path.exists():
                 raise FileNotFoundError(f"Missing staged static font: {staged_path}")
-            final_path = out_dir / staged_path.name
-            staged_path.replace(final_path)
-            entry["ttf_path"] = str(final_path)
+            entry["ttf_path"] = str(out_dir / staged_path.name)
 
-        manifest_path = static_manifest_path(out_dir, style)
         staged_manifest = stage_dir / manifest_path.name
         serialized_manifest = [
             {**entry, "ttf_path": Path(str(entry["ttf_path"])).name}
@@ -413,7 +410,36 @@ def export_instances(
             json.dumps(serialized_manifest, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-        staged_manifest.replace(manifest_path)
+
+        if out_dir.exists():
+            for existing in out_dir.iterdir():
+                if existing.name == manifest_path.name or (
+                    existing.name.startswith(base_family_ps)
+                    and existing.suffix == ".ttf"
+                ):
+                    continue
+                dest = stage_dir / existing.name
+                if existing.is_dir():
+                    shutil.copytree(existing, dest, symlinks=True)
+                else:
+                    shutil.copy2(existing, dest)
+
+        backup_dir = out_dir.parent / f".{out_dir.name}.old-{os.getpid()}"
+        if backup_dir.exists():
+            shutil.rmtree(backup_dir)
+        had_existing = out_dir.exists()
+        if had_existing:
+            out_dir.replace(backup_dir)
+        try:
+            stage_dir.replace(out_dir)
+            stage_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            if had_existing and backup_dir.exists() and not out_dir.exists():
+                backup_dir.replace(out_dir)
+            raise
+        finally:
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir)
 
     return manifest
 
