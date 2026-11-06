@@ -21,9 +21,7 @@ from tests.font_fixtures import write_tiny_vf
 
 class ValidateVersionTagTest(unittest.TestCase):
     def test_validate_version_tag_contract(self) -> None:
-        self.assertEqual(
-            validate_version_tag(" v0.100-rc.1_test "), "v0.100-rc.1_test"
-        )
+        self.assertEqual(validate_version_tag(" v0.100-rc.1_test "), "v0.100-rc.1_test")
         for bad_ver in (
             "",
             "../evil",
@@ -52,7 +50,10 @@ class CollectDocFilesTest(unittest.TestCase):
     def test_collect_doc_files_raises_when_any_required_doc_is_missing(self) -> None:
         required = ("LICENSE", "README.md", "README.ja.md")
         for missing_name in required:
-            with self.subTest(missing=missing_name), tempfile.TemporaryDirectory() as tmp_str:
+            with (
+                self.subTest(missing=missing_name),
+                tempfile.TemporaryDirectory() as tmp_str,
+            ):
                 tmp_root = Path(tmp_str)
                 for name in required:
                     if name != missing_name:

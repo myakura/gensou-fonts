@@ -109,9 +109,7 @@ class PipelineContractsTest(unittest.TestCase):
                     macNames=False,
                 )
                 errors: list[str] = []
-                _check_opentype_table_invariants(
-                    "GenSouSansJP", vf, errors, bail=False
-                )
+                _check_opentype_table_invariants("GenSouSansJP", vf, errors, bail=False)
                 self.assertTrue(
                     any("STAT wght=400" in e for e in errors),
                     f"Expected wght=400 STAT error, got: {errors}",

@@ -20,9 +20,11 @@ class ParseRegionTokensTest(unittest.TestCase):
             ("bad", "Invalid region"),
             ("sc", "not yet verified"),
         ):
-            with self.subTest(bad_reg=bad_reg):
-                with self.assertRaisesRegex(ValueError, sub):
-                    parse_region_tokens(bad_reg)
+            with (
+                self.subTest(bad_reg=bad_reg),
+                self.assertRaisesRegex(ValueError, sub),
+            ):
+                parse_region_tokens(bad_reg)
 
     def test_parse_int_tokens_contract(self) -> None:
         self.assertEqual(parse_int_tokens("70, 75,80", "--wdth"), [70, 75, 80])
@@ -31,9 +33,11 @@ class ParseRegionTokensTest(unittest.TestCase):
             ("70,", "Empty value"),
             ("70,abc", "Invalid integer"),
         ):
-            with self.subTest(bad_int=bad_int):
-                with self.assertRaisesRegex(ValueError, sub):
-                    parse_int_tokens(bad_int, "--wdth")
+            with (
+                self.subTest(bad_int=bad_int),
+                self.assertRaisesRegex(ValueError, sub),
+            ):
+                parse_int_tokens(bad_int, "--wdth")
 
     def test_unsupported_region_raises_not_yet_verified(self) -> None:
         for spec in ("sc", "SC", "jp,sc", "tc", "hk", "kr"):
