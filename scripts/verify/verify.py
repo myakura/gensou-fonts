@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 from fontTools.ttLib import TTFont
+from fontTools.varLib.varStore import VarStoreInstancer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import format_gdi_legacy_family
@@ -25,6 +26,7 @@ from scripts.build.vf_synthesis import is_fullwidth_kana
 from scripts.build.vf_tables import (
     HORIZONTAL_GPOS_FEATURES,
     patch_unmapped_uvs_base_chars,
+    resolve_horizontal_feature_lookups,
 )
 from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
@@ -280,7 +282,62 @@ def _check_opentype_table_invariants(
         )
         if bail:
             return False
-    elif gdef_ok:
+
+    try:
+        feature_lookups = resolve_horizontal_feature_lookups(gpos_tbl)
+    except ValueError as exc:
+        errors.append(f"[{family_ps}] Invalid GPOS lookup layout: {exc}")
+        return not bail
+
+    halt_ok = True
+    if gdef_ok and "hmtx" in o_font and "fvar" in o_font and feature_lookups["halt"]:
+        wdth_axes = [a for a in o_font["fvar"].axes if a.axisTag == "wdth"]
+        if wdth_axes:
+            min_wdth = float(wdth_axes[0].minValue)
+            def_wdth = float(wdth_axes[0].defaultValue)
+            wdth_ratio = min_wdth / def_wdth
+            gs100 = o_font.getGlyphSet(
+                location={"wght": 400.0, "wdth": def_wdth}, normalized=False
+            )
+            gs70 = o_font.getGlyphSet(
+                location={"wght": 400.0, "wdth": min_wdth}, normalized=False
+            )
+            vsi70 = VarStoreInstancer(var_store, o_font["fvar"].axes, gs70.location)
+            bad_halt: list[str] = []
+            for li in feature_lookups["halt"]:
+                for st_raw in gpos_tbl.LookupList.Lookup[li].SubTable:
+                    st = getattr(st_raw, "ExtSubTable", st_raw)
+                    pairs = (
+                        zip(st.Coverage.glyphs, st.Value, strict=True)
+                        if st.Format == 2
+                        else ((g, st.Value) for g in st.Coverage.glyphs)
+                    )
+                    for g, vr in pairs:
+                        if g not in gs100 or g not in gs70:
+                            bad_halt.append(f"{g} (missing from hmtx)")
+                            continue
+                        xa100 = int(getattr(vr, "XAdvance", 0) or 0)
+                        dev = getattr(vr, "XAdvDevice", None)
+                        xa70 = xa100
+                        if dev is not None and getattr(dev, "DeltaFormat", 0) == 0x8000:
+                            var_idx = (dev.StartSize << 16) + dev.EndSize
+                            xa70 += round(vsi70[var_idx])
+                        exp_adv70 = round((round(gs100[g].width) + xa100) * wdth_ratio)
+                        got_adv70 = round(gs70[g].width) + xa70
+                        if abs(got_adv70 - exp_adv70) > 1:
+                            bad_halt.append(
+                                f"{g} (got {got_adv70}, expected {exp_adv70})"
+                            )
+            if bad_halt:
+                halt_ok = False
+                errors.append(
+                    f"[{family_ps}] GPOS halt wdth={min_wdth:g} advance mismatch on "
+                    f"{len(bad_halt)} glyphs: {format_capped_glyph_items(bad_halt)}"
+                )
+                if bail:
+                    return False
+
+    if gdef_ok and halt_ok:
         print(
             f"  [OK] 2-axis GDEF.VarStore ({len(region_list)} regions) & GPOS ({sorted(feat_tags)}) verified"
         )

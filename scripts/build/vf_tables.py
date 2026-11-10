@@ -47,13 +47,7 @@ from scripts.config import (
     StyleConfig,
 )
 
-EXPECTED_HORIZONTAL_FEATURE_LOOKUPS: dict[str, list[int]] = {
-    "halt": [4],
-    "kern": [5],
-    "mark": [0, 1],
-    "palt": [6],
-}
-HORIZONTAL_GPOS_FEATURES = frozenset(EXPECTED_HORIZONTAL_FEATURE_LOOKUPS)
+HORIZONTAL_GPOS_FEATURES: frozenset[str] = frozenset({"halt", "kern", "mark", "palt"})
 
 
 def patch_unmapped_uvs_base_chars(font: TTFont) -> dict[int, str]:
@@ -94,54 +88,54 @@ def prepare_working_font(source_path: Path) -> TTFont:
     return font
 
 
-def _validate_upstream_gpos_gdef_structure(font: TTFont) -> None:
-    if "GDEF" not in font:
-        raise ValueError("Upstream font is missing 'GDEF' table.")
-    if "GPOS" not in font:
-        raise ValueError("Upstream font is missing 'GPOS' table.")
-    gdef_u = font["GDEF"].table
-    gpos_u = font["GPOS"].table
-    vs = getattr(gdef_u, "VarStore", None)
-    if vs is None:
-        raise ValueError("Upstream GDEF table is missing VarStore.")
-    gdef_regions = [
-        [(r.StartCoord, r.PeakCoord, r.EndCoord) for r in reg.VarRegionAxis]
-        for reg in vs.VarRegionList.Region
-    ]
-    if gdef_regions != [[(0.0, 1.0, 1.0)]]:
-        raise ValueError(
-            f"Expected single linear GDEF VarStore region [[(0.0, 1.0, 1.0)]], found {gdef_regions}."
-        )
-    for vd_idx, vd in enumerate(vs.VarData):
-        if list(vd.VarRegionIndex) != [0]:
-            raise ValueError(
-                f"Expected GDEF VarStore VarData[{vd_idx}] VarRegionIndex == [0], found {list(vd.VarRegionIndex)}."
-            )
+def resolve_horizontal_feature_lookups(gpos_u: object) -> dict[str, list[int]]:
+    """
+    Resolve and validate LookupList indices for the 4 horizontal GPOS features
+    (`halt`, `kern`, `mark`, `palt`) dynamically from `gpos_u.FeatureList`.
+    """
+    feat_list = getattr(gpos_u, "FeatureList", None)
+    lkp_list = getattr(gpos_u, "LookupList", None)
+    if feat_list is None or lkp_list is None:
+        raise ValueError("GPOS table is missing FeatureList or LookupList.")
 
+    feature_lookups: dict[str, list[int]] = {
+        tag: [] for tag in HORIZONTAL_GPOS_FEATURES
+    }
     seen_features: set[str] = set()
-    for fr in gpos_u.FeatureList.FeatureRecord:
+    for fr in feat_list.FeatureRecord:
         tag = fr.FeatureTag
-        if tag in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS:
-            seen_features.add(tag)
-            expected_indices = EXPECTED_HORIZONTAL_FEATURE_LOOKUPS[tag]
-            actual_indices = list(fr.Feature.LookupListIndex)
-            if actual_indices != expected_indices:
-                raise ValueError(
-                    f"Unexpected LookupListIndex for feature '{tag}': expected {expected_indices}, got {actual_indices}."
-                )
-    missing_features = sorted(set(EXPECTED_HORIZONTAL_FEATURE_LOOKUPS) - seen_features)
+        if tag not in HORIZONTAL_GPOS_FEATURES:
+            continue
+        seen_features.add(tag)
+        indices = list(fr.Feature.LookupListIndex) if fr.Feature is not None else []
+        if not indices:
+            raise ValueError(
+                f"Feature '{tag}' in GPOS FeatureList has empty LookupListIndex."
+            )
+        for li in indices:
+            if li not in feature_lookups[tag]:
+                feature_lookups[tag].append(li)
+
+    missing_features = sorted(HORIZONTAL_GPOS_FEATURES - seen_features)
     if missing_features:
         raise ValueError(
-            f"Upstream GPOS FeatureList is missing expected horizontal feature(s): {missing_features}."
+            f"GPOS FeatureList is missing expected horizontal feature(s): {missing_features}."
         )
 
-    lookups = gpos_u.LookupList.Lookup
-    for tag, li_list in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS.items():
-        for li in li_list:
-            if li >= len(lookups):
+    lookups = lkp_list.Lookup
+    owner_by_lookup: dict[int, str] = {}
+    for tag in sorted(HORIZONTAL_GPOS_FEATURES):
+        for li in feature_lookups[tag]:
+            if li < 0 or li >= len(lookups):
                 raise ValueError(
                     f"Lookup[{li}] for feature '{tag}' is out of range (LookupCount={len(lookups)})."
                 )
+            if li in owner_by_lookup and owner_by_lookup[li] != tag:
+                raise ValueError(
+                    f"Lookup[{li}] is shared by incompatible horizontal features "
+                    f"'{owner_by_lookup[li]}' and '{tag}'."
+                )
+            owner_by_lookup[li] = tag
             lkp = lookups[li]
             if lkp.LookupFlag != 0:
                 raise ValueError(
@@ -175,6 +169,33 @@ def _validate_upstream_gpos_gdef_structure(font: TTFont) -> None:
                         f"Unexpected Lookup[{li}].SubTable[{st_idx}] for feature 'kern': "
                         f"type={eff_type}, format={getattr(rst, 'Format', None)}."
                     )
+    return feature_lookups
+
+
+def _validate_upstream_gpos_gdef_structure(font: TTFont) -> dict[str, list[int]]:
+    if "GDEF" not in font:
+        raise ValueError("Upstream font is missing 'GDEF' table.")
+    if "GPOS" not in font:
+        raise ValueError("Upstream font is missing 'GPOS' table.")
+    gdef_u = font["GDEF"].table
+    gpos_u = font["GPOS"].table
+    vs = getattr(gdef_u, "VarStore", None)
+    if vs is None:
+        raise ValueError("Upstream GDEF table is missing VarStore.")
+    gdef_regions = [
+        [(r.StartCoord, r.PeakCoord, r.EndCoord) for r in reg.VarRegionAxis]
+        for reg in vs.VarRegionList.Region
+    ]
+    if gdef_regions != [[(0.0, 1.0, 1.0)]]:
+        raise ValueError(
+            f"Expected single linear GDEF VarStore region [[(0.0, 1.0, 1.0)]], found {gdef_regions}."
+        )
+    for vd_idx, vd in enumerate(vs.VarData):
+        if list(vd.VarRegionIndex) != [0]:
+            raise ValueError(
+                f"Expected GDEF VarStore VarData[{vd_idx}] VarRegionIndex == [0], found {list(vd.VarRegionIndex)}."
+            )
+    return resolve_horizontal_feature_lookups(gpos_u)
 
 
 def get_upstream_wght_avar_segments(font: TTFont) -> dict[float, float]:
@@ -337,14 +358,16 @@ def build_master_gpos_gdef(
     avar_t: dict[float, float],
     style: StyleConfig,
     sidebearings_by_glyph: dict[str, dict[float, tuple[float, float, float, float]]],
+    hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]],
 ) -> dict[MasterKey, tuple[object, object]]:
     """
     Build static `(GDEF, GPOS)` table pairs for each of the 6 `(wght, wdth)` masters,
-    retaining the 4 horizontal features (`halt`, `kern`, `mark`, `palt`) filtered to
-    `cmap`-mapped glyphs and attenuating positioning deltas at `wdth=70` in proportion
-    to the condensed sidebearings.
+    resolving the 4 horizontal features (`halt`, `kern`, `mark`, `palt`) dynamically
+    from `FeatureList`, filtering to `cmap`-mapped glyphs, scaling `palt`/`kern`/`mark`
+    at `wdth=70` by condensed sidebearing/width ratios, and adjusting `halt` at `wdth=70`
+    from condensed `hmtx` advance widths to the proportional half-cell target.
     """
-    _validate_upstream_gpos_gdef_structure(src_font)
+    feature_lookups = _validate_upstream_gpos_gdef_structure(src_font)
     params = style.condensation
     mapped_set = set(glyph_order)
     g2id = {g: i for i, g in enumerate(glyph_order)}
@@ -374,8 +397,8 @@ def build_master_gpos_gdef(
             d900 = item[0]
         return int(base), int(base + d900)
 
-    mark_lookups_data = []
-    for li in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["mark"]:
+    mark_lookups_data: dict[int, tuple[int, list, list]] = {}
+    for li in feature_lookups["mark"]:
         st = getattr(
             gpos_u.LookupList.Lookup[li].SubTable[0],
             "ExtSubTable",
@@ -407,13 +430,10 @@ def build_master_gpos_gdef(
             ]
             b_items.append((g, anchors))
         b_items.sort(key=lambda x: g2id[x[0]])
-        mark_lookups_data.append((st.ClassCount, m_items, b_items))
+        mark_lookups_data[li] = (st.ClassCount, m_items, b_items)
 
-    single_lookups_data = {}
-    for li in (
-        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["halt"],
-        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["palt"],
-    ):
+    single_lookups_data: dict[int, list] = {}
+    for li in (*feature_lookups["halt"], *feature_lookups["palt"]):
         records: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {}
         for st in gpos_u.LookupList.Lookup[li].SubTable:
             rst = getattr(st, "ExtSubTable", st)
@@ -429,8 +449,9 @@ def build_master_gpos_gdef(
                     )
         single_lookups_data[li] = sorted(records.items(), key=lambda x: g2id[x[0]])
 
-    kern_subtables_data = []
-    for li in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["kern"]:
+    kern_lookups_data: dict[int, list] = {}
+    for li in feature_lookups["kern"]:
+        subtables_data = []
         for st in gpos_u.LookupList.Lookup[li].SubTable:
             rst = getattr(st, "ExtSubTable", st)
             if rst.Format == 1:
@@ -452,7 +473,7 @@ def build_master_gpos_gdef(
                         pvrs.sort(key=lambda x: g2id[x[0]])
                         pair_sets.append((g1, pvrs))
                 pair_sets.sort(key=lambda x: g2id[x[0]])
-                kern_subtables_data.append((1, pair_sets))
+                subtables_data.append((1, pair_sets))
             elif rst.Format == 2:
                 cov_glyphs = sorted(
                     [g for g in rst.Coverage.glyphs if g in mapped_set],
@@ -482,7 +503,7 @@ def build_master_gpos_gdef(
                     ]
                     for c1, r1 in enumerate(rst.Class1Record)
                 ]
-                kern_subtables_data.append(
+                subtables_data.append(
                     (
                         2,
                         cov_glyphs,
@@ -493,13 +514,10 @@ def build_master_gpos_gdef(
                         matrix,
                     )
                 )
+        kern_lookups_data[li] = subtables_data
 
-    appended_lookup_order = [
-        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["mark"],
-        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["halt"],
-        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["kern"],
-        *EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["palt"],
-    ]
+    owner_by_lookup = {li: tag for tag, lis in feature_lookups.items() for li in lis}
+    appended_lookup_order = sorted(owner_by_lookup)
     horizontal_lookup_map = {
         old_li: new_li for new_li, old_li in enumerate(appended_lookup_order)
     }
@@ -577,8 +595,13 @@ def build_master_gpos_gdef(
         gpos_ot.FeatureList.FeatureRecord = copy.deepcopy(new_feat_records)
         gpos_ot.FeatureList.FeatureCount = len(new_feat_records)
 
-        lookups = []
-        for class_cnt, m_items, b_items in mark_lookups_data:
+        def make_mark_lookup(
+            class_cnt: int,
+            m_items: list,
+            b_items: list,
+            tw: float = tw,
+            is_cond: bool = is_cond,
+        ) -> ot.Lookup:
             lkp = ot.Lookup()
             lkp.LookupType = 4
             lkp.LookupFlag = 0
@@ -625,13 +648,16 @@ def build_master_gpos_gdef(
             st.BaseArray.BaseCount = len(st.BaseArray.BaseRecord)
             lkp.SubTable = [st]
             lkp.SubTableCount = 1
-            lookups.append(lkp)
+            return lkp
 
         def make_single_lookup(
-            items,
+            items: list,
+            *,
+            is_halt: bool,
             tw: float = tw,
             is_cond: bool = is_cond,
             w: float = w,
+            d: float = d,
         ) -> ot.Lookup:
             lkp = ot.Lookup()
             lkp.LookupType = 1
@@ -646,19 +672,29 @@ def build_master_gpos_gdef(
                 xp100 = _lerp_round(xp250, xp900, tw)
                 xa100 = _lerp_round(xa250, xa900, tw)
                 if is_cond:
-                    lsb100, rsb100, lsb70, rsb70 = sidebearings_by_glyph[g][w]
-                    rl = min(1.0, max(0.0, lsb70) / lsb100) if lsb100 > 0.0 else 0.0
-                    rr = min(1.0, max(0.0, rsb70) / rsb100) if rsb100 > 0.0 else 0.0
-                    dl100 = xp100
-                    dr100 = xa100 - xp100
-                    dl70 = round(dl100 * rl)
-                    dr70 = round(dr100 * rr)
-                    if dl100 < 0:
-                        dl70 = max(-round(max(0.0, lsb70)), dl70)
-                    if dr100 < 0:
-                        dr70 = max(-round(max(0.0, rsb70)), dr70)
-                    xp_val = dl70
-                    xa_val = dl70 + dr70
+                    if is_halt:
+                        adv100 = hmtx_per_master[(w, 100.0)][g][0]
+                        adv_cond = hmtx_per_master[(w, d)][g][0]
+                        target_adv = round((adv100 + xa100) * params.target_wdth_ratio)
+                        xa_val = target_adv - adv_cond
+                        if xa100 != 0:
+                            xp_val = round(xa_val * (xp100 / xa100))
+                        else:
+                            xp_val = round(xp100 * params.target_wdth_ratio)
+                    else:
+                        lsb100, rsb100, lsb70, rsb70 = sidebearings_by_glyph[g][w]
+                        rl = min(1.0, max(0.0, lsb70) / lsb100) if lsb100 > 0.0 else 0.0
+                        rr = min(1.0, max(0.0, rsb70) / rsb100) if rsb100 > 0.0 else 0.0
+                        dl100 = xp100
+                        dr100 = xa100 - xp100
+                        dl70 = round(dl100 * rl)
+                        dr70 = round(dr100 * rr)
+                        if dl100 < 0:
+                            dl70 = max(-round(max(0.0, lsb70)), dl70)
+                        if dr100 < 0:
+                            dr70 = max(-round(max(0.0, rsb70)), dr70)
+                        xp_val = dl70
+                        xa_val = dl70 + dr70
                 else:
                     xp_val = xp100
                     xa_val = xa100
@@ -671,74 +707,90 @@ def build_master_gpos_gdef(
             lkp.SubTableCount = 1
             return lkp
 
-        for li in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["halt"]:
-            lookups.append(make_single_lookup(single_lookups_data[li]))
+        def make_kern_lookup(
+            subtables_data: list,
+            tw: float = tw,
+            is_cond: bool = is_cond,
+        ) -> ot.Lookup:
+            lkp_kern = ot.Lookup()
+            lkp_kern.LookupType = 9
+            lkp_kern.LookupFlag = 0
+            lkp_kern.SubTable = []
+            for k_entry in subtables_data:
+                ext = ot.ExtensionPos()
+                ext.Format = 1
+                ext.ExtensionLookupType = 2
+                st = ot.PairPos()
+                st.ValueFormat1 = 4
+                st.ValueFormat2 = 0
+                if k_entry[0] == 1:
+                    _, pair_sets = k_entry
+                    st.Format = 1
+                    st.Coverage = ot.Coverage()
+                    st.Coverage.glyphs = [g1 for g1, _ in pair_sets]
+                    st.PairSet = []
+                    for _, pvrs in pair_sets:
+                        ps = ot.PairSet()
+                        ps.PairValueRecord = []
+                        for g2, (xa250, xa900), is_kana in pvrs:
+                            xa100 = _lerp_round(xa250, xa900, tw)
+                            scale = _kern_scale(is_kana, is_cond)
+                            pvr = ot.PairValueRecord()
+                            pvr.SecondGlyph = g2
+                            vr1 = ValueRecord(4)
+                            vr1.XAdvance = round(xa100 * scale)
+                            pvr.Value1 = vr1
+                            pvr.Value2 = None
+                            ps.PairValueRecord.append(pvr)
+                        ps.PairValueCount = len(ps.PairValueRecord)
+                        st.PairSet.append(ps)
+                    st.PairSetCount = len(st.PairSet)
+                else:
+                    _, cov_glyphs, cdef1, cdef2, c1_cnt, c2_cnt, matrix = k_entry
+                    st.Format = 2
+                    st.Coverage = ot.Coverage()
+                    st.Coverage.glyphs = list(cov_glyphs)
+                    st.ClassDef1 = ot.ClassDef()
+                    st.ClassDef1.classDefs = dict(cdef1)
+                    st.ClassDef2 = ot.ClassDef()
+                    st.ClassDef2.classDefs = dict(cdef2)
+                    st.Class1Count = c1_cnt
+                    st.Class2Count = c2_cnt
+                    st.Class1Record = []
+                    for row in matrix:
+                        c1r = ot.Class1Record()
+                        c1r.Class2Record = []
+                        for (xa250, xa900), is_kana in row:
+                            xa100 = _lerp_round(xa250, xa900, tw)
+                            scale = _kern_scale(is_kana, is_cond)
+                            c2r = ot.Class2Record()
+                            vr1 = ValueRecord(4)
+                            vr1.XAdvance = round(xa100 * scale)
+                            c2r.Value1 = vr1
+                            c2r.Value2 = None
+                            c1r.Class2Record.append(c2r)
+                        st.Class1Record.append(c1r)
+                ext.ExtSubTable = st
+                lkp_kern.SubTable.append(ext)
+            lkp_kern.SubTableCount = len(lkp_kern.SubTable)
+            return lkp_kern
 
-        lkp_kern = ot.Lookup()
-        lkp_kern.LookupType = 9
-        lkp_kern.LookupFlag = 0
-        lkp_kern.SubTable = []
-        for k_entry in kern_subtables_data:
-            ext = ot.ExtensionPos()
-            ext.Format = 1
-            ext.ExtensionLookupType = 2
-            st = ot.PairPos()
-            st.ValueFormat1 = 4
-            st.ValueFormat2 = 0
-            if k_entry[0] == 1:
-                _, pair_sets = k_entry
-                st.Format = 1
-                st.Coverage = ot.Coverage()
-                st.Coverage.glyphs = [g1 for g1, _ in pair_sets]
-                st.PairSet = []
-                for _, pvrs in pair_sets:
-                    ps = ot.PairSet()
-                    ps.PairValueRecord = []
-                    for g2, (xa250, xa900), is_kana in pvrs:
-                        xa100 = _lerp_round(xa250, xa900, tw)
-                        scale = _kern_scale(is_kana, is_cond)
-                        pvr = ot.PairValueRecord()
-                        pvr.SecondGlyph = g2
-                        vr1 = ValueRecord(4)
-                        vr1.XAdvance = round(xa100 * scale)
-                        pvr.Value1 = vr1
-                        pvr.Value2 = None
-                        ps.PairValueRecord.append(pvr)
-                    ps.PairValueCount = len(ps.PairValueRecord)
-                    st.PairSet.append(ps)
-                st.PairSetCount = len(st.PairSet)
-            else:
-                _, cov_glyphs, cdef1, cdef2, c1_cnt, c2_cnt, matrix = k_entry
-                st.Format = 2
-                st.Coverage = ot.Coverage()
-                st.Coverage.glyphs = list(cov_glyphs)
-                st.ClassDef1 = ot.ClassDef()
-                st.ClassDef1.classDefs = dict(cdef1)
-                st.ClassDef2 = ot.ClassDef()
-                st.ClassDef2.classDefs = dict(cdef2)
-                st.Class1Count = c1_cnt
-                st.Class2Count = c2_cnt
-                st.Class1Record = []
-                for row in matrix:
-                    c1r = ot.Class1Record()
-                    c1r.Class2Record = []
-                    for (xa250, xa900), is_kana in row:
-                        xa100 = _lerp_round(xa250, xa900, tw)
-                        scale = _kern_scale(is_kana, is_cond)
-                        c2r = ot.Class2Record()
-                        vr1 = ValueRecord(4)
-                        vr1.XAdvance = round(xa100 * scale)
-                        c2r.Value1 = vr1
-                        c2r.Value2 = None
-                        c1r.Class2Record.append(c2r)
-                    st.Class1Record.append(c1r)
-            ext.ExtSubTable = st
-            lkp_kern.SubTable.append(ext)
-        lkp_kern.SubTableCount = len(lkp_kern.SubTable)
-        lookups.append(lkp_kern)
-
-        for li in EXPECTED_HORIZONTAL_FEATURE_LOOKUPS["palt"]:
-            lookups.append(make_single_lookup(single_lookups_data[li]))
+        lookups = []
+        for old_li in appended_lookup_order:
+            tag = owner_by_lookup[old_li]
+            if tag == "mark":
+                class_cnt, m_items, b_items = mark_lookups_data[old_li]
+                lookups.append(make_mark_lookup(class_cnt, m_items, b_items))
+            elif tag == "halt":
+                lookups.append(
+                    make_single_lookup(single_lookups_data[old_li], is_halt=True)
+                )
+            elif tag == "kern":
+                lookups.append(make_kern_lookup(kern_lookups_data[old_li]))
+            elif tag == "palt":
+                lookups.append(
+                    make_single_lookup(single_lookups_data[old_li], is_halt=False)
+                )
 
         gpos_ot.LookupList = ot.LookupList()
         gpos_ot.LookupList.Lookup = lookups
@@ -776,6 +828,7 @@ def assemble_master_ttfonts(
             avar_t,
             style,
             sidebearings_by_glyph,
+            hmtx_per_master,
         )
 
     for tbl in ("CFF2", "fvar", "avar", "HVAR", "STAT", "GDEF", "GPOS"):

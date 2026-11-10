@@ -11,6 +11,7 @@ from fontTools.ttLib.tables.otBase import ValueRecord
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.vf_synthesis import eval_avar_wght
 from scripts.build.vf_tables import (
+    assemble_master_ttfonts,
     build_master_gpos_gdef,
     validate_upstream_vf_structure,
 )
@@ -212,6 +213,13 @@ class UpstreamGposValidationTest(unittest.TestCase):
             ".notdef": {w: (0.0, 0.0, 0.0, 0.0) for w in VF_MASTER_WEIGHTS},
             "a": {w: (50.0, 50.0, 35.0, 35.0) for w in VF_MASTER_WEIGHTS},
         }
+        self.hmtx_per_master = {
+            (w, d): {
+                ".notdef": (500 if d == 100.0 else 350, 0),
+                "a": (1000 if d == 100.0 else 700, 0),
+            }
+            for w, d in self.master_keys
+        }
 
     def test_valid_upstream_font_passes_validation_and_build(self) -> None:
         validate_upstream_vf_structure(self.font)
@@ -223,6 +231,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
             self.avar_t,
             self.style,
             self.sidebearings,
+            self.hmtx_per_master,
         )
         self.assertEqual(len(res), len(self.master_keys))
 
@@ -241,6 +250,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
                 self.avar_t,
                 self.style,
                 self.sidebearings,
+                self.hmtx_per_master,
             )
 
     def test_second_mark_subtable_raises_error_with_feature_tag(self) -> None:
@@ -258,6 +268,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
                 self.avar_t,
                 self.style,
                 self.sidebearings,
+                self.hmtx_per_master,
             )
 
     def test_nonzero_lookup_flag_raises_error_with_lookup_flag(self) -> None:
@@ -273,6 +284,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
                 self.avar_t,
                 self.style,
                 self.sidebearings,
+                self.hmtx_per_master,
             )
 
     def test_extra_gdef_varstore_region_raises_error(self) -> None:
@@ -311,6 +323,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
                 self.avar_t,
                 self.style,
                 self.sidebearings,
+                self.hmtx_per_master,
             )
 
     def test_multi_item_varstore_delta_raises_error_in_eval_vr(self) -> None:
@@ -325,6 +338,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
                 self.avar_t,
                 self.style,
                 self.sidebearings,
+                self.hmtx_per_master,
             )
 
     def test_kern_condensation_scale_uses_is_fullwidth_kana_across_formats_1_and_2(
@@ -423,6 +437,10 @@ class UpstreamGposValidationTest(unittest.TestCase):
         kern_lkp.SubTable = [ext1, ext2]
         kern_lkp.SubTableCount = 2
 
+        hmtx_per_master = {
+            (w, d): {g: (1000 if d == 100.0 else 700, 0) for g in glyph_order}
+            for w, d in self.master_keys
+        }
         res = build_master_gpos_gdef(
             self.font,
             glyph_order,
@@ -431,6 +449,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
             self.avar_t,
             self.style,
             sidebearings,
+            hmtx_per_master,
         )
         _, gpos_70 = res[(400.0, 70.0)]
         out_kern_subtables = [
@@ -464,6 +483,282 @@ class UpstreamGposValidationTest(unittest.TestCase):
                 out_st2.Class1Record[2].Class2Record[2].Value1.XAdvance,
                 -76,
             )
+
+    def test_halt_wdth70_reaches_half_cell_target_without_double_attenuation(
+        self,
+    ) -> None:
+        # Metrics and upstream halt/palt records taken from issue #43 and docs/limitations.md:
+        # SourceHanSansJP-VF.otf maps full-width yakumono (adv100=1000) to 0.5 em (500 UPM,
+        # XAdvance=-500) at wdth=100, with XPlacement=-500 (opening), 0 (closing), or -250
+        # (centered). At wdth=70 (target_wdth_ratio=0.70 -> 350 UPM half-cell target),
+        # transform_condensed_glyph has already trimmed base hmtx advances to 455/543/566/479.
+        glyph_order = [
+            ".notdef",
+            "a",
+            "uniFF08",
+            "uniFF09",
+            "uniFF1A",
+            "uni2027",
+            "uni300C",
+        ]
+        cmap = {
+            0x0061: "a",
+            0xFF08: "uniFF08",
+            0xFF09: "uniFF09",
+            0xFF1A: "uniFF1A",
+            0x2027: "uni2027",
+            0x300C: "uni300C",
+        }
+        sb_400 = {
+            ".notdef": (0.0, 0.0, 0.0, 0.0),
+            "a": (50.0, 50.0, 35.0, 35.0),
+            "uniFF08": (695.0, 46.0, 195.0, 34.0),
+            "uniFF09": (46.0, 695.0, 34.0, 195.0),
+            "uniFF1A": (425.0, 424.0, 204.0, 204.0),
+            "uni2027": (394.0, 394.0, 189.0, 189.0),
+            "uni300C": (650.0, 35.0, 182.0, 26.0),
+        }
+        sidebearings = {
+            g: dict.fromkeys(VF_MASTER_WEIGHTS, sb_400[g]) for g in glyph_order
+        }
+        adv_70_map = {
+            ".notdef": 350,
+            "a": 700,
+            "uniFF08": 455,
+            "uniFF09": 455,
+            "uniFF1A": 543,
+            "uni2027": 566,
+            "uni300C": 479,
+        }
+        adv_100_map = {
+            ".notdef": 500,
+            "a": 1000,
+            "uniFF08": 1000,
+            "uniFF09": 1000,
+            "uniFF1A": 1000,
+            "uni2027": 1000,
+            "uni300C": 1000,
+        }
+        hmtx_per_master = {
+            (w, d): {
+                g: (adv_100_map[g] if d == 100.0 else adv_70_map[g], 0)
+                for g in glyph_order
+            }
+            for w, d in self.master_keys
+        }
+
+        halt_specs = [
+            ("uniFF08", -500, -500),
+            ("uniFF09", 0, -500),
+            ("uniFF1A", -250, -500),
+            ("uni2027", -250, -500),
+            ("uni300C", -500, -500),
+        ]
+        st_halt = ot.SinglePos()
+        st_halt.Format = 2
+        st_halt.ValueFormat = 5
+        st_halt.Coverage = ot.Coverage()
+        st_halt.Coverage.glyphs = [g for g, _, _ in halt_specs]
+        st_halt.Value = []
+        for _, xp, xa in halt_specs:
+            vr = ValueRecord(5)
+            vr.XPlacement = xp
+            vr.XAdvance = xa
+            st_halt.Value.append(vr)
+        st_halt.ValueCount = len(st_halt.Value)
+        self.font["GPOS"].table.LookupList.Lookup[4].SubTable = [st_halt]
+
+        # Also configure palt on uniFF08 (-649, -649) to confirm palt still scales by rl/rr
+        # per docs/limitations.md: round(-649 * (195.0 / 695.0)) == -182.
+        st_palt = ot.SinglePos()
+        st_palt.Format = 2
+        st_palt.ValueFormat = 5
+        st_palt.Coverage = ot.Coverage()
+        st_palt.Coverage.glyphs = ["uniFF08"]
+        vr_palt = ValueRecord(5)
+        vr_palt.XPlacement = -649
+        vr_palt.XAdvance = -649
+        st_palt.Value = [vr_palt]
+        st_palt.ValueCount = 1
+        self.font["GPOS"].table.LookupList.Lookup[6].SubTable = [st_palt]
+
+        template = copy.deepcopy(self.font)
+        cmap_tbl = newTable("cmap")
+        cmap_sub = ot.cmap_format_4(4) if hasattr(ot, "cmap_format_4") else None
+        from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+
+        cmap_sub = CmapSubtable.newSubtable(4)
+        cmap_sub.platformID = 3
+        cmap_sub.platEncID = 1
+        cmap_sub.language = 0
+        cmap_sub.cmap = dict(cmap)
+        cmap_tbl.tableVersion = 0
+        cmap_tbl.tables = [cmap_sub]
+        template["cmap"] = cmap_tbl
+        template["name"] = newTable("name")
+        template["name"].names = []
+        template["post"] = newTable("post")
+
+        masters = assemble_master_ttfonts(
+            template,
+            glyph_order,
+            self.master_keys,
+            hmtx_per_master,
+            style=self.style,
+            sidebearings_by_glyph=sidebearings,
+        )
+        m70 = masters[(400.0, 70.0)]
+        gpos70 = m70["GPOS"].table
+        halt_li = next(
+            fr.Feature.LookupListIndex[0]
+            for fr in gpos70.FeatureList.FeatureRecord
+            if fr.FeatureTag == "halt"
+        )
+        palt_li = next(
+            fr.Feature.LookupListIndex[0]
+            for fr in gpos70.FeatureList.FeatureRecord
+            if fr.FeatureTag == "palt"
+        )
+        halt_st = gpos70.LookupList.Lookup[halt_li].SubTable[0]
+        halt_by_glyph = {
+            g: (vr.XPlacement, vr.XAdvance)
+            for g, vr in zip(halt_st.Coverage.glyphs, halt_st.Value, strict=True)
+        }
+        expected_halt_70 = {
+            "uniFF08": (-105, -105),
+            "uniFF09": (0, -105),
+            "uniFF1A": (-96, -193),
+            "uni2027": (-108, -216),
+            "uni300C": (-129, -129),
+        }
+        for g, (exp_xp, exp_xa) in expected_halt_70.items():
+            with self.subTest(glyph=g):
+                xp_got, xa_got = halt_by_glyph[g]
+                self.assertEqual(
+                    adv_70_map[g] + xa_got,
+                    350,
+                    f"{g}: expected 350 UPM halt advance at wdth=70, got {adv_70_map[g] + xa_got}",
+                )
+                self.assertEqual((xp_got, xa_got), (exp_xp, exp_xa))
+
+        palt_st = gpos70.LookupList.Lookup[palt_li].SubTable[0]
+        palt_vr = palt_st.Value[0]
+        self.assertEqual((palt_vr.XPlacement, palt_vr.XAdvance), (-182, -182))
+
+    def test_non_jp_horizontal_lookup_indices_succeed_and_reject_invalid_layouts(
+        self,
+    ) -> None:
+        # Reorder LookupList to non-JP indices (including 2 kern lookups and vertical
+        # lookups interspersed) so FeatureList drives lookup resolution dynamically:
+        #   0: palt (SinglePos), 1: vpal (SinglePos, vertical), 2: halt (SinglePos),
+        #   3: kern #1 (PairPos), 4: vkrn (PairPos, vertical), 5: kern #2 (PairPos),
+        #   6: mark #1 (MarkBasePos), 7: mark #2 (MarkBasePos)
+        orig_lookups = self.font["GPOS"].table.LookupList.Lookup
+        lkp_mark0 = copy.deepcopy(orig_lookups[0])
+        lkp_mark1 = copy.deepcopy(orig_lookups[1])
+        lkp_halt = copy.deepcopy(orig_lookups[4])
+        lkp_kern0 = copy.deepcopy(orig_lookups[5])
+        lkp_kern1 = copy.deepcopy(orig_lookups[5])
+        lkp_palt = copy.deepcopy(orig_lookups[6])
+        lkp_vpal = copy.deepcopy(orig_lookups[2])
+        lkp_vkrn = copy.deepcopy(orig_lookups[5])
+
+        gpos_ot = self.font["GPOS"].table
+        gpos_ot.LookupList.Lookup = [
+            lkp_palt,  # 0
+            lkp_vpal,  # 1
+            lkp_halt,  # 2
+            lkp_kern0,  # 3
+            lkp_vkrn,  # 4
+            lkp_kern1,  # 5
+            lkp_mark0,  # 6
+            lkp_mark1,  # 7
+        ]
+        gpos_ot.LookupList.LookupCount = 8
+
+        feat_specs = [
+            ("palt", [0]),
+            ("palt", [0]),  # duplicate FeatureRecord for a second Script/LangSys
+            ("halt", [2]),
+            ("kern", [3, 5]),
+            ("mark", [6, 7]),
+            ("vpal", [1]),
+            ("vkrn", [4]),
+        ]
+        gpos_ot.FeatureList.FeatureRecord = []
+        for tag, indices in feat_specs:
+            fr = ot.FeatureRecord()
+            fr.FeatureTag = tag
+            fr.Feature = ot.Feature()
+            fr.Feature.FeatureParams = None
+            fr.Feature.LookupListIndex = list(indices)
+            fr.Feature.LookupCount = len(indices)
+            gpos_ot.FeatureList.FeatureRecord.append(fr)
+        gpos_ot.FeatureList.FeatureCount = len(feat_specs)
+
+        validate_upstream_vf_structure(self.font)
+
+        template = copy.deepcopy(self.font)
+        from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+
+        cmap_tbl = newTable("cmap")
+        cmap_sub = CmapSubtable.newSubtable(4)
+        cmap_sub.platformID = 3
+        cmap_sub.platEncID = 1
+        cmap_sub.language = 0
+        cmap_sub.cmap = {0x61: "a"}
+        cmap_tbl.tableVersion = 0
+        cmap_tbl.tables = [cmap_sub]
+        template["cmap"] = cmap_tbl
+        template["name"] = newTable("name")
+        template["name"].names = []
+        template["post"] = newTable("post")
+        hmtx_per_master = {
+            (w, d): {
+                ".notdef": (500 if d == 100.0 else 350, 0),
+                "a": (1000 if d == 100.0 else 700, 0),
+            }
+            for w, d in self.master_keys
+        }
+        masters = assemble_master_ttfonts(
+            template,
+            [".notdef", "a"],
+            self.master_keys,
+            hmtx_per_master,
+            style=self.style,
+            sidebearings_by_glyph=self.sidebearings,
+        )
+        out_gpos = masters[(400.0, 100.0)]["GPOS"].table
+        # Upstream LookupList order [0 (palt), 2 (halt), 3 (kern), 5 (kern), 6 (mark), 7 (mark)]
+        # maps 1:1 to synthesized LookupList indices [0, 1, 2, 3, 4, 5].
+        self.assertEqual(len(out_gpos.LookupList.Lookup), 6)
+        by_tag = {}
+        for fr in out_gpos.FeatureList.FeatureRecord:
+            by_tag.setdefault(fr.FeatureTag, []).append(
+                list(fr.Feature.LookupListIndex)
+            )
+        self.assertEqual(by_tag["palt"], [[0], [0]])
+        self.assertEqual(by_tag["halt"], [[1]])
+        self.assertEqual(by_tag["kern"], [[2, 3]])
+        self.assertEqual(by_tag["mark"], [[4, 5]])
+        self.assertNotIn("vpal", by_tag)
+        self.assertNotIn("vkrn", by_tag)
+
+        # Empty LookupListIndex on a horizontal feature must be rejected.
+        bad_empty = copy.deepcopy(self.font)
+        bad_empty["GPOS"].table.FeatureList.FeatureRecord[
+            2
+        ].Feature.LookupListIndex = []
+        with self.assertRaisesRegex(ValueError, "halt"):
+            validate_upstream_vf_structure(bad_empty)
+
+        # Sharing a lookup index between halt and palt must be rejected.
+        bad_shared = copy.deepcopy(self.font)
+        bad_shared["GPOS"].table.FeatureList.FeatureRecord[
+            2
+        ].Feature.LookupListIndex = [0]
+        with self.assertRaisesRegex(ValueError, "halt|palt"):
+            validate_upstream_vf_structure(bad_shared)
 
 
 if __name__ == "__main__":
