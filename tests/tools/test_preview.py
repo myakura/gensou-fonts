@@ -173,13 +173,21 @@ class PreviewValidationTest(unittest.TestCase):
             }
         )
 
-        # Without "mark", GDEF class-3 mark keeps its hmtx advance width (500.0).
+        # Baseline (existing behavior with features=()): unshaped glyphs use hmtx width (500.0).
+        self.assertEqual(
+            apply_gpos_layout(mock_font, gs, ["mark_glyph"], features=()),
+            ([0.0], [0.0], [500.0]),
+        )
+        # Enabling "palt" (which only covers "base_glyph") must match the unshaped baseline
+        # for "mark_glyph" rather than collapsing GDEF class-3 hmtx advances when "mark" is off.
         x_pla, y_pla, x_adv = apply_gpos_layout(
             mock_font, gs, ["mark_glyph"], features=("palt",)
         )
         self.assertEqual((x_pla, y_pla, x_adv), ([0.0], [0.0], [500.0]))
 
-        # Unattached mark (preceded by a glyph outside BaseCoverage) keeps its advance width.
+        # Per OpenType GPOS LookupType 4 (MarkBasePosFormat1) and apply_gpos_layout's docstring,
+        # a mark not preceded by a glyph in BaseCoverage is not attached and keeps its hmtx width
+        # (consistent with unattached non-class-3 marks such as U+02EA/U+02EB in docs/limitations.md).
         _, _, x_adv_unattached = apply_gpos_layout(
             mock_font, gs, ["other_glyph", "mark_glyph"], features=("mark",)
         )
@@ -200,6 +208,17 @@ class PreviewValidationTest(unittest.TestCase):
         self.assertEqual(x_adv_pm, [920.0, 0.0])
         self.assertEqual(x_pla_pm, [-40.0, -610.0])
         self.assertEqual(y_pla_pm, [0.0, 120.0])
+
+        # A subsequent SinglePos lookup targeting the attached mark itself preserves its delta.
+        sp.Coverage.glyphs = ["mark_glyph"]
+        vr.XPlacement = -40
+        vr.XAdvance = 0
+        x_pla_mp, y_pla_mp, x_adv_mp = apply_gpos_layout(
+            mock_font, gs, ["base_glyph", "mark_glyph"], features=("mark", "palt")
+        )
+        self.assertEqual(x_adv_mp, [1000.0, 0.0])
+        self.assertEqual(x_pla_mp, [0.0, -690.0])
+        self.assertEqual(y_pla_mp, [0.0, 120.0])
 
     def test_cli_converts_parse_value_errors_into_parser_error(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]

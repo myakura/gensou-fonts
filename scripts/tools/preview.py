@@ -320,6 +320,14 @@ def apply_gpos_layout(
     """
     Evaluate horizontal GPOS features (`halt`, `kern`, `mark`, `palt`) for `gnames`
     at `gs.location`, returning `(x_placements, y_placements, x_advances)`.
+
+    Glyphs start with their `hmtx` advance widths (`gs[g].width`) and zero placement
+    offsets. Per OpenType GPOS LookupType 4 (`MarkBasePos`), only mark glyphs matched
+    to a preceding covered base glyph by an active `MarkBasePos` subtable have `x_adv`
+    zeroed and their anchor offset (`bx - mx`, `by - my`) propagated from the matched
+    base glyph after all active lookups settle; unattached marks retain their `hmtx`
+    advance widths, and subsequent `SinglePos`/`PairPos` adjustments on either base or
+    mark glyphs are preserved.
     """
     n = len(gnames)
     x_pla = [0.0] * n
@@ -343,7 +351,7 @@ def apply_gpos_layout(
         if getattr(gdef, "VarStore", None) is not None and "fvar" in font:
             vsi = VarStoreInstancer(gdef.VarStore, font["fvar"].axes, gs.location)
 
-    attached_marks: dict[int, tuple[int, float, float]] = {}
+    attached_marks: dict[int, int] = {}
 
     def eval_val(obj: object, val_attr: str, dev_attr: str) -> float:
         if obj is None:
@@ -375,9 +383,10 @@ def apply_gpos_layout(
                 cov = st.Coverage.glyphs
                 cov_map = {g: i for i, g in enumerate(cov)}
                 for i, g in enumerate(gnames):
-                    if g in cov_map and i not in attached_marks:
+                    if g in cov_map:
                         vr = st.Value[cov_map[g]] if st.Format == 2 else st.Value
                         x_pla[i] += eval_val(vr, "XPlacement", "XPlaDevice")
+                        y_pla[i] += eval_val(vr, "YPlacement", "YPlaDevice")
                         x_adv[i] += eval_val(vr, "XAdvance", "XAdvDevice")
             elif ltype == 4:
                 m_cov = {g: i for i, g in enumerate(st.MarkCoverage.glyphs)}
@@ -408,8 +417,10 @@ def apply_gpos_layout(
                             my = eval_val(m_anc, "YCoordinate", "YDeviceTable")
                             bx = eval_val(b_anc, "XCoordinate", "XDeviceTable")
                             by = eval_val(b_anc, "YCoordinate", "YDeviceTable")
+                            x_pla[i] = bx - mx
+                            y_pla[i] = by - my
                             x_adv[i] = 0.0
-                            attached_marks[i] = (b_idx, bx - mx, by - my)
+                            attached_marks[i] = b_idx
                             matched_marks_in_lookup.add(i)
         if any(
             (
@@ -446,9 +457,10 @@ def apply_gpos_layout(
                             x_adv[i] += eval_val(vr1, "XAdvance", "XAdvDevice")
                             break
 
-    for i, (b_idx, dx, dy) in attached_marks.items():
-        x_pla[i] = x_pla[b_idx] - sum(x_adv[b_idx:i]) + dx
-        y_pla[i] = y_pla[b_idx] + dy
+    for i in sorted(attached_marks):
+        b_idx = attached_marks[i]
+        x_pla[i] += x_pla[b_idx] - sum(x_adv[b_idx:i])
+        y_pla[i] += y_pla[b_idx]
 
     return x_pla, y_pla, x_adv
 
