@@ -7,16 +7,80 @@ from pathlib import Path
 
 from fontTools.otlLib.builder import buildStatTable
 from fontTools.ttLib import TTFont, newTable
+from fontTools.ttLib.tables import otTables
+from fontTools.varLib import build as varLib_build
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import export_instances
-from scripts.config import REGIONS, STYLES
-from scripts.verify.verify import _check_opentype_table_invariants
+from scripts.build.vf_tables import (
+    HORIZONTAL_GPOS_FEATURES,
+    build_designspace,
+    configure_avar_table,
+    configure_stat_and_names,
+)
+from scripts.config import (
+    REGIONS,
+    STYLES,
+    VF_MASTER_WEIGHTS,
+    VF_MASTER_WIDTHS,
+    VF_NAMED_WEIGHTS,
+    VF_NAMED_WIDTHS,
+)
+from scripts.verify.verify import (
+    _check_kanji_sidebearings,
+    _check_opentype_table_invariants,
+)
 from scripts.verify.verify_contracts import (
     verify_pipeline_contracts,
     verify_static_fonts,
 )
 from tests.font_fixtures import write_tiny_vf
+
+
+def _build_minimal_vf_for_invariants(tmp_dir: Path) -> TTFont:
+    master_keys = [(w, d) for w in VF_MASTER_WEIGHTS for d in VF_MASTER_WIDTHS]
+    master_ttfonts: dict[tuple[float, float], TTFont] = {}
+    for idx, (w, d) in enumerate(master_keys):
+        p = write_tiny_vf(tmp_dir / f"master_{idx}.ttf", advance=round(5.0 * d))
+        mf = TTFont(p)
+        del mf["fvar"]
+        del mf["gvar"]
+        master_ttfonts[(w, d)] = mf
+
+    region = REGIONS["jp"]
+    style = STYLES["sans"]
+    ds = build_designspace(master_keys, master_ttfonts, region, style)
+    vf, _, _ = varLib_build(ds, exclude=["STAT", "avar", "gvar"])
+    configure_avar_table(vf, {0.0: 0.0, 0.2307739: 0.16, 1.0: 1.0})
+    configure_stat_and_names(vf, region, style)
+
+    gdef = newTable("GDEF")
+    gdef.table = otTables.GDEF()
+    gdef.table.Version = 0x00010003
+    vs = otTables.VarStore()
+    vs.Format = 1
+    vrl = otTables.VarRegionList()
+    vrl.RegionAxisCount = 2
+    vrl.Region = [otTables.VarRegion(), otTables.VarRegion()]
+    vs.VarRegionList = vrl
+    vs.VarData = []
+    gdef.table.VarStore = vs
+    vf["GDEF"] = gdef
+
+    gpos = newTable("GPOS")
+    gpos.table = otTables.GPOS()
+    gpos.table.Version = 0x00010000
+    fl = otTables.FeatureList()
+    fl.FeatureRecord = []
+    for tag in sorted(HORIZONTAL_GPOS_FEATURES):
+        fr = otTables.FeatureRecord()
+        fr.FeatureTag = tag
+        fr.Feature = otTables.Feature()
+        fr.Feature.LookupListIndex = []
+        fl.FeatureRecord.append(fr)
+    gpos.table.FeatureList = fl
+    vf["GPOS"] = gpos
+    return vf
 
 
 class PipelineContractsTest(unittest.TestCase):
@@ -118,6 +182,147 @@ class PipelineContractsTest(unittest.TestCase):
                     any("STAT wght=700" in e for e in errors),
                     f"Expected wght=700 STAT error, got: {errors}",
                 )
+
+    def test_vf_named_widths_includes_narrow_94_in_stat_and_fvar(self) -> None:
+        self.assertEqual(VF_NAMED_WIDTHS, [70, 75, 80, 88, 94, 100])
+        self.assertEqual(len(VF_NAMED_WIDTHS) * len(VF_NAMED_WEIGHTS), 42)
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            vf = _build_minimal_vf_for_invariants(Path(tmp_str))
+            self.assertEqual(len(vf["fvar"].instances), 42)
+            narrow_instances = [
+                inst
+                for inst in vf["fvar"].instances
+                if round(float(inst.coordinates["wdth"]), 1) == 94.0
+            ]
+            self.assertEqual(len(narrow_instances), 7)
+            self.assertEqual(
+                vf["name"].getDebugName(narrow_instances[2].subfamilyNameID),
+                "Narrow Regular",
+            )
+            self.assertEqual(
+                vf["name"].getDebugName(narrow_instances[2].postscriptNameID),
+                "GenSouSansJPNarrow-Regular",
+            )
+
+            stat_tbl = vf["STAT"].table
+            axis_tags = [ax.AxisTag for ax in stat_tbl.DesignAxisRecord.Axis]
+            wdth_idx = axis_tags.index("wdth")
+            wdth_avs = [
+                (
+                    round(float(av.Value), 1),
+                    vf["name"].getDebugName(av.ValueNameID),
+                )
+                for av in stat_tbl.AxisValueArray.AxisValue
+                if getattr(av, "AxisIndex", None) == wdth_idx
+            ]
+            self.assertEqual(
+                wdth_avs,
+                [
+                    (70.0, "ExtraCondensed"),
+                    (75.0, "Condensed"),
+                    (80.0, "MediumCondensed"),
+                    (88.0, "SemiCondensed"),
+                    (94.0, "Narrow"),
+                    (100.0, "Normal"),
+                ],
+            )
+
+            errors: list[str] = []
+            ok = _check_opentype_table_invariants(
+                "GenSouSansJP", vf, errors, bail=False
+            )
+            self.assertTrue(ok)
+            self.assertEqual(errors, [])
+
+    def test_opentype_table_invariants_reports_missing_narrow_in_stat_and_fvar(
+        self,
+    ) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            vf = _build_minimal_vf_for_invariants(Path(tmp_str))
+            vf["fvar"].instances = [
+                inst
+                for inst in vf["fvar"].instances
+                if round(float(inst.coordinates["wdth"]), 1) != 94.0
+            ]
+            stat_tbl = vf["STAT"].table
+            axis_tags = [ax.AxisTag for ax in stat_tbl.DesignAxisRecord.Axis]
+            wdth_idx = axis_tags.index("wdth")
+            stat_tbl.AxisValueArray.AxisValue = [
+                av
+                for av in stat_tbl.AxisValueArray.AxisValue
+                if not (
+                    getattr(av, "AxisIndex", None) == wdth_idx
+                    and round(float(av.Value), 1) == 94.0
+                )
+            ]
+            errors: list[str] = []
+            _check_opentype_table_invariants("GenSouSansJP", vf, errors, bail=False)
+            self.assertTrue(
+                any("fvar named instances" in e for e in errors),
+                f"Expected fvar named instances error, got: {errors}",
+            )
+            self.assertTrue(
+                any("STAT wdth AxisValues" in e for e in errors),
+                f"Expected STAT wdth AxisValues error, got: {errors}",
+            )
+
+    def test_check_kanji_sidebearings_interpolates_upstream_negative_floor_at_wdth94(
+        self,
+    ) -> None:
+        style = STYLES["serif"]
+        kanji_glyphs = ["uni4E00", "uni9FA2"]
+
+        def _make_sums(sb_100: tuple[float, float], sb_70: tuple[float, float]):
+            out: list[list[float]] = []
+            for wdth in reversed(VF_NAMED_WIDTHS):
+                t = (100.0 - float(wdth)) / 30.0
+                for wght in (400, 700, 900):
+                    if wght == 900:
+                        out.append(
+                            [
+                                (1.0 - t) * sb_100[0] + t * sb_70[0],
+                                (1.0 - t) * sb_100[1] + t * sb_70[1],
+                            ]
+                        )
+                    else:
+                        out.append([40.0, 20.0])
+            return out
+
+        # U+9FA2 has -6.0 UPM at wdth=100, wght=900 in SourceHanSerifJP-VF.otf
+        # and condenses to +12.0 UPM at wdth=70 (-2.4 UPM at wdth=94).
+        valid_sums = _make_sums((35.0, -6.0), (12.0, 12.0))
+        errors: list[str] = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            ok = _check_kanji_sidebearings(
+                style, "GenSouSerifJP", kanji_glyphs, valid_sums, errors, bail=False
+            )
+        self.assertTrue(ok)
+        self.assertEqual(errors, [])
+
+        # A glyph that starts non-negative (+4.0) at wdth=100 and turns negative (-0.5) at wdth=94 must fail.
+        bad_newly_neg = _make_sums((35.0, 4.0), (12.0, 12.0))
+        idx_94_w900 = list(reversed(VF_NAMED_WIDTHS)).index(94) * 3 + 2
+        bad_newly_neg[idx_94_w900][1] = -0.5
+        errors_neg: list[str] = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            _check_kanji_sidebearings(
+                style,
+                "GenSouSerifJP",
+                kanji_glyphs,
+                bad_newly_neg,
+                errors_neg,
+                bail=False,
+            )
+        self.assertTrue(
+            any("wdth=94 wght=900" in e for e in errors_neg),
+            f"Expected wdth=94 wght=900 failure, got: {errors_neg}",
+        )
 
 
 if __name__ == "__main__":
