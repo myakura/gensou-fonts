@@ -31,6 +31,7 @@ from scripts.config import (
     DEFAULT_STATIC_WIDTHS,
     REGIONS,
     STYLES,
+    VF_NAMED_WEIGHTS,
     VF_NAMED_WIDTHS,
     WEIGHT_META,
     WIDTH_META,
@@ -124,29 +125,88 @@ def _check_opentype_table_invariants(
     used_name_ids: set[int] = set()
     for ax in o_font["fvar"].axes:
         used_name_ids.add(ax.axisNameID)
+    actual_fvar_coords: list[tuple[float, float]] = []
     for inst in o_font["fvar"].instances:
         used_name_ids.add(inst.subfamilyNameID)
         if inst.postscriptNameID != 0xFFFF:
             used_name_ids.add(inst.postscriptNameID)
+        actual_fvar_coords.append(
+            (
+                round(float(inst.coordinates.get("wght", -1.0)), 4),
+                round(float(inst.coordinates.get("wdth", -1.0)), 4),
+            )
+        )
+
+    expected_fvar_coords = [
+        (float(w), float(d))
+        for d in reversed(VF_NAMED_WIDTHS)
+        for w in VF_NAMED_WEIGHTS
+    ]
+    if actual_fvar_coords != expected_fvar_coords:
+        errors.append(
+            f"[{family_ps}] fvar named instances mismatch: got {len(actual_fvar_coords)} "
+            f"({actual_fvar_coords[:5]}), expected {len(expected_fvar_coords)} "
+            f"(VF_NAMED_WIDTHS={VF_NAMED_WIDTHS} x VF_NAMED_WEIGHTS={VF_NAMED_WEIGHTS})"
+        )
+        if bail:
+            return False
+    else:
+        print(
+            f"  [OK] fvar contains {len(actual_fvar_coords)} named instances "
+            f"({len(VF_NAMED_WIDTHS)} widths x {len(VF_NAMED_WEIGHTS)} weights)"
+        )
 
     stat_tbl = o_font["STAT"].table
     axis_tags = [ax.AxisTag for ax in stat_tbl.DesignAxisRecord.Axis]
     wght_axis_idx = axis_tags.index("wght") if "wght" in axis_tags else -1
+    wdth_axis_idx = axis_tags.index("wdth") if "wdth" in axis_tags else -1
     wght_400_av = None
     wght_700_av = None
+    wdth_100_av = None
+    stat_wght_vals: list[float] = []
+    stat_wdth_vals: list[float] = []
     for ax in stat_tbl.DesignAxisRecord.Axis:
         used_name_ids.add(ax.AxisNameID)
-    for av in stat_tbl.AxisValueArray.AxisValue:
+    av_list = (
+        stat_tbl.AxisValueArray.AxisValue if stat_tbl.AxisValueArray is not None else []
+    )
+    for av in av_list:
         used_name_ids.add(av.ValueNameID)
-        if getattr(av, "AxisIndex", None) == wght_axis_idx:
-            val = float(getattr(av, "Value", -1.0))
+        ax_idx = getattr(av, "AxisIndex", None)
+        val = round(float(getattr(av, "Value", -1.0)), 4)
+        if ax_idx == wght_axis_idx:
+            stat_wght_vals.append(val)
             if abs(val - 400.0) < 1e-4:
                 wght_400_av = av
             elif abs(val - 700.0) < 1e-4:
                 wght_700_av = av
+        elif ax_idx == wdth_axis_idx:
+            stat_wdth_vals.append(val)
+            if abs(val - 100.0) < 1e-4:
+                wdth_100_av = av
     used_name_ids.add(stat_tbl.ElidedFallbackNameID)
 
     stat_start = len(errors)
+    expected_stat_wght = [float(w) for w in VF_NAMED_WEIGHTS]
+    if stat_wght_vals != expected_stat_wght:
+        errors.append(
+            f"[{family_ps}] STAT wght AxisValues must match VF_NAMED_WEIGHTS {expected_stat_wght}, got {stat_wght_vals}"
+        )
+        if bail:
+            return False
+    expected_stat_wdth = [float(d) for d in VF_NAMED_WIDTHS]
+    if stat_wdth_vals != expected_stat_wdth:
+        errors.append(
+            f"[{family_ps}] STAT wdth AxisValues must match VF_NAMED_WIDTHS {expected_stat_wdth}, got {stat_wdth_vals}"
+        )
+        if bail:
+            return False
+    if wdth_100_av is None or (wdth_100_av.Flags & 0x2) == 0:
+        errors.append(
+            f"[{family_ps}] STAT wdth=100 must have Flags=0x2, got {wdth_100_av}"
+        )
+        if bail:
+            return False
     if (
         wght_400_av is None
         or wght_400_av.Format != 3
@@ -170,7 +230,7 @@ def _check_opentype_table_invariants(
             return False
     if len(errors) == stat_start:
         print(
-            "  [OK] STAT wght=400 Format 3 (linkedValue=700.0, flags=0x2) & wght=700 Format 1 verified"
+            "  [OK] STAT AxisValues, wght=400 Format 3 (linkedValue=700.0, flags=0x2) & wght=700 Format 1 verified"
         )
 
     unreferenced = sorted(
@@ -415,6 +475,7 @@ def _check_kanji_sidebearings(
         f"  [INFO] CJK Unified Ideographs ({len(kanji_glyphs)} glyphs) lsb+rsb summary:"
     )
     loc_idx = 0
+    sums_at_100: dict[int, np.ndarray] = {}
     for wdth in reversed(VF_NAMED_WIDTHS):
         parts: list[str] = []
         for wght in (400, 700, 900):
@@ -427,14 +488,26 @@ def _check_kanji_sidebearings(
                 if bail:
                     return False
             arr = np.array(sums, dtype=np.float64)
+            if wdth == 100:
+                sums_at_100[wght] = arr
             neg_count = int(np.sum(arr < 0))
             min_val = float(np.min(arr)) if len(arr) > 0 else 0.0
-            if wdth < 100 and neg_count > 0:
-                errors.append(
-                    f"[{family_ps}] wdth={wdth} wght={wght}: {neg_count} CJK glyphs have negative lsb+rsb (min={min_val:.1f})"
-                )
-                if bail:
-                    return False
+            if wdth < 100:
+                if wght in sums_at_100:
+                    t_cond = (100.0 - float(wdth)) / 30.0
+                    floor_arr = np.minimum(
+                        0.0,
+                        (1.0 - t_cond) * sums_at_100[wght] + t_cond * min_sb_floor,
+                    )
+                    bad_neg = int(np.sum(arr < floor_arr))
+                else:
+                    bad_neg = neg_count
+                if bad_neg > 0:
+                    errors.append(
+                        f"[{family_ps}] wdth={wdth} wght={wght}: {bad_neg} CJK glyphs have negative lsb+rsb below interpolation floor (min={min_val:.1f})"
+                    )
+                    if bail:
+                        return False
             if wdth == 70 and min_val < min_sb_floor:
                 errors.append(
                     f"[{family_ps}] wdth=70 wght={wght}: CJK min(lsb+rsb)={min_val:.2f} UPM < floor {min_sb_floor:.1f} UPM"
