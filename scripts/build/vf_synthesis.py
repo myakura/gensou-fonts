@@ -379,10 +379,17 @@ def transform_condensed_glyph(
     params = style.condensation
     pts_250, pts_400, pts_900 = pts_by_w[250.0], pts_by_w[400.0], pts_by_w[900.0]
     skel_pts = pts_250 - style.gamma_skel * (pts_900 - pts_250)
-    xmax_400 = float(np.max(pts_400[oncurve_indices, 0]))
+    curve_quads = extract_curve_quads(ops_250)
+    zero_r = np.zeros(len(pts_250), dtype=np.float64)
+    xmax_400 = (
+        cubic_x_bounds_and_skel(
+            pts_400[:, 0], zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+        )[1]
+        if cls.is_zero_adv
+        else 0.0
+    )
 
     new_adv = round(cls.adv_w * params.target_wdth_ratio)
-    curve_quads: CurveQuads | None = None
     if not cls.is_proportional and not cls.is_zero_adv and cls.yakumono_kind is None:
         v_stems = fast_count_vertical_stems(ops_250, ys_scan)
         density = float(
@@ -400,8 +407,6 @@ def transform_condensed_glyph(
                 if cls.adv_w >= params.fullwidth_adv_threshold
                 else params.skel_scale_narrow
             )
-            if cls.adv_w >= params.fullwidth_adv_threshold:
-                curve_quads = extract_curve_quads(ops_250)
         skel_cond = np.copy(skel_pts)
         skel_cond[:, 0] = new_adv * 0.5 + s_skel * (skel_pts[:, 0] - cls.adv_w * 0.5)
     else:
@@ -433,8 +438,9 @@ def transform_condensed_glyph(
             cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
             new_adv_w = 0
         elif cls.is_proportional:
-            xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
-            xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
+            xmin_w, xmax_w, _, _ = cubic_x_bounds_and_skel(
+                pts_w[:, 0], zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+            )
             lsb_w, rsb_w = xmin_w, aw - xmax_w
             ink_c = 0.5 * (xmin_w + xmax_w)
             alpha_prop = style.alpha_prop_base - params.prop_weight_decay * w_norm
@@ -443,8 +449,9 @@ def transform_condensed_glyph(
                 + params.skel_scale_proportional * (skel_pts[:, 0] - ink_c)
                 + alpha_prop * r_vec[:, 0]
             )
-            c_xmin = float(np.min(cond_x[oncurve_indices]))
-            c_xmax = float(np.max(cond_x[oncurve_indices]))
+            c_xmin, c_xmax, _, _ = cubic_x_bounds_and_skel(
+                cond_x, zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+            )
             c_width = c_xmax - c_xmin
             if cls.ch in TABULAR_DIGITS:
                 new_adv_w = round(aw * params.tabular_digit_adv_ratio)
@@ -457,8 +464,9 @@ def transform_condensed_glyph(
             cond_pts[:, 0] = np.round(cond_x + (target_xmin - c_xmin), 2)
             cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
         elif cls.yakumono_kind is not None:
-            xmin_w = float(np.min(pts_w[oncurve_indices, 0]))
-            xmax_w = float(np.max(pts_w[oncurve_indices, 0]))
+            xmin_w, xmax_w, _, _ = cubic_x_bounds_and_skel(
+                pts_w[:, 0], zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+            )
             lsb_w, rsb_w = xmin_w, aw - xmax_w
             ink_c = 0.5 * (xmin_w + xmax_w)
             cond_x = (
@@ -466,8 +474,9 @@ def transform_condensed_glyph(
                 + params.skel_scale_yakumono * (skel_pts[:, 0] - ink_c)
                 + params.stroke_scale_yakumono * r_vec[:, 0]
             )
-            c_xmin = float(np.min(cond_x[oncurve_indices]))
-            c_xmax = float(np.max(cond_x[oncurve_indices]))
+            c_xmin, c_xmax, _, _ = cubic_x_bounds_and_skel(
+                cond_x, zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+            )
             c_width = c_xmax - c_xmin
             if cls.yakumono_kind == "opening":
                 new_lsb = round(params.yakumono_open_lsb_scale * lsb_w)
@@ -548,10 +557,13 @@ def transform_condensed_glyph(
                 cond_x = skel_cond[:, 0] + dx_r
 
             if cls.touches_left or cls.touches_right:
-                lsb_w = float(np.min(pts_w[oncurve_indices, 0]))
-                rsb_w = float(aw - np.max(pts_w[oncurve_indices, 0]))
-                c_xmin = float(np.min(cond_x[oncurve_indices]))
-                c_xmax = float(np.max(cond_x[oncurve_indices]))
+                xmin_w, xmax_w, _, _ = cubic_x_bounds_and_skel(
+                    pts_w[:, 0], zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+                )
+                lsb_w, rsb_w = xmin_w, float(aw) - xmax_w
+                c_xmin, c_xmax, _, _ = cubic_x_bounds_and_skel(
+                    cond_x, zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+                )
                 r_target = params.target_wdth_ratio
                 if cls.touches_left and cls.touches_right:
                     target_xmin = r_target * lsb_w
