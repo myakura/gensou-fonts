@@ -37,8 +37,10 @@ from fontTools.varLib import load_designspace, models
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.vf_synthesis import (
     classify_glyph,
+    cubic_x_bounds_and_skel,
     draw_masters_to_multi_pen,
     eval_avar_wght,
+    extract_curve_quads,
     extract_recording,
     flatten_ops_points,
     transform_condensed_glyph,
@@ -260,8 +262,11 @@ def _synthesize_glyph_chunk(
                 idx_pt - 1
                 for idx_pt in np.cumsum([len(args) for _, args in ops_250 if args])
             ]
-            xmin_400 = float(np.min(pts_400[oncurve_indices, 0]))
-            xmax_400 = float(np.max(pts_400[oncurve_indices, 0]))
+            curve_quads = extract_curve_quads(ops_250)
+            zero_r = np.zeros(len(pts_250), dtype=np.float64)
+            xmin_400, xmax_400, _, _ = cubic_x_bounds_and_skel(
+                pts_400[:, 0], zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+            )
             cls = classify_glyph(
                 ch_glyph,
                 adv_250,
@@ -286,13 +291,20 @@ def _synthesize_glyph_chunk(
             for idx, w in enumerate(weights):
                 hmtx_g[(w, 100.0)] = (adv_by_w[w], 0)
                 hmtx_g[(w, 70.0)] = (adv_70_by_w[w], 0)
-                p100 = pts_100_lists[idx]
-                p70 = pts_70_lists[idx]
-                lsb100 = float(min(p100[i][0] for i in oncurve_indices))
-                rsb100 = float(adv_by_w[w] - max(p100[i][0] for i in oncurve_indices))
-                lsb70 = float(min(p70[i][0] for i in oncurve_indices))
-                rsb70 = float(adv_70_by_w[w] - max(p70[i][0] for i in oncurve_indices))
-                sb_g[w] = (lsb100, rsb100, lsb70, rsb70)
+                x100 = np.array([pt[0] for pt in pts_100_lists[idx]], dtype=np.float64)
+                x70 = np.array([pt[0] for pt in pts_70_lists[idx]], dtype=np.float64)
+                xmin100, xmax100, _, _ = cubic_x_bounds_and_skel(
+                    x100, zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+                )
+                xmin70, xmax70, _, _ = cubic_x_bounds_and_skel(
+                    x70, zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+                )
+                sb_g[w] = (
+                    xmin100,
+                    float(adv_by_w[w]) - xmax100,
+                    xmin70,
+                    float(adv_70_by_w[w]) - xmax70,
+                )
 
             draw_masters_to_multi_pen(
                 ops_250,

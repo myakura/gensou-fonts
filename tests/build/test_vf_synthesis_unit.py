@@ -464,6 +464,124 @@ class TransformCondensedGlyphTest(unittest.TestCase):
         self.assertAlmostEqual(float(np.min(edge_x)), 0.0)
         self.assertAlmostEqual(float(np.max(edge_x)), 700.0)
 
+    def _bulging_cubic_ops_and_pts(
+        self,
+        x_on_l: float,
+        x_ctrl_l: float,
+        x_on_r: float,
+        x_ctrl_r: float,
+    ) -> tuple[RecordingOps, dict[float, np.ndarray], list[int]]:
+        # Symmetric cubic bulges: at t=0.5, x(0.5) = 0.25 * x_on + 0.75 * x_ctrl.
+        ops: RecordingOps = [
+            ("moveTo", ((x_on_l, 100.0),)),
+            ("curveTo", ((x_ctrl_l, 300.0), (x_ctrl_l, 500.0), (x_on_l, 700.0))),
+            ("lineTo", ((x_on_r, 700.0),)),
+            ("curveTo", ((x_ctrl_r, 500.0), (x_ctrl_r, 300.0), (x_on_r, 100.0))),
+            ("closePath", ()),
+        ]
+        pts = flatten_ops_points(ops)
+        pts_by_w = {w: np.copy(pts) for w in self.weights}
+        oncurve = [0, 3, 4, 7]
+        return ops, pts_by_w, oncurve
+
+    def test_non_cjk_and_edge_touch_branches_use_cubic_bezier_extrema(self) -> None:
+        # Per .agents/docs/glyph-synthesis-and-metrics.md and scripts/config.py (CondensationParams),
+        # horizontal bounding boxes and sidebearings must use analytical cubic Bezier extrema.
+
+        # 1. Zero-advance mark: on-curve x=-50 <= 0, but right cubic apex at t=0.5 is
+        # 0.25*(-50) + 0.75*30 = +10.0 > 0, selecting combining_mark_pos_scale (0.80) over target_wdth_ratio (0.70).
+        ops_z, pts_z, on_z = self._bulging_cubic_ops_and_pts(-50.0, -50.0, -50.0, 30.0)
+        cls_z = classify_glyph("\u0300", 0, 0, 0, -50.0, -10.0, self.params)
+        _, pts_70_z, _ = transform_condensed_glyph(
+            ops_z,
+            pts_z,
+            {w: 0 for w in self.weights},
+            self.avar_t,
+            self.weights,
+            on_z,
+            cls_z,
+            self.style,
+            self.ys_scan,
+        )
+        self.assertAlmostEqual(
+            pts_70_z[1][0][0], round(-50.0 * self.params.combining_mark_pos_scale, 2)
+        )
+
+        # 2. Proportional glyph ('O', adv=600): cubic xmin=125.0 (0.25*200+0.75*100),
+        # cubic xmax=475.0 (0.25*400+0.75*500), width=350.0.
+        # c_width = 0.78 * 350 = 273.0; new_lsb = new_rsb = round(0.76 * 125) = 95 -> new_adv = 463.
+        ops_p, pts_p, on_p = self._bulging_cubic_ops_and_pts(200.0, 100.0, 400.0, 500.0)
+        quads_p = extract_curve_quads(ops_p)
+        cls_p = classify_glyph("O", 600, 600, 600, 125.0, 125.0, self.params)
+        _, pts_70_p, adv_70_p = transform_condensed_glyph(
+            ops_p,
+            pts_p,
+            {w: 600 for w in self.weights},
+            self.avar_t,
+            self.weights,
+            on_p,
+            cls_p,
+            self.style,
+            self.ys_scan,
+        )
+        self.assertEqual(adv_70_p[400.0], 463)
+        x70_p = np.array(pts_70_p[1])[:, 0]
+        c_xmin_p, c_xmax_p, _, _ = cubic_x_bounds_and_skel(
+            x70_p, np.zeros_like(x70_p), 0.0, 1.0, on_p, quads_p
+        )
+        self.assertAlmostEqual(c_xmin_p, 95.0, places=2)
+        self.assertAlmostEqual(c_xmax_p, 368.0, places=2)
+
+        # 3. Opening yakumono ('（', adv=1000): cubic xmin=625.0 (0.25*700+0.75*600),
+        # cubic xmax=930.0 (0.25*900+0.75*940), width=305.0.
+        # c_width = 0.85 * 305 = 259.25 (round=259), new_lsb = round(0.28*625) = 175,
+        # new_rsb = round(0.75*70) = 52 -> new_adv = 175 + 259 + 52 = 486.
+        ops_y, pts_y, on_y = self._bulging_cubic_ops_and_pts(700.0, 600.0, 900.0, 940.0)
+        quads_y = extract_curve_quads(ops_y)
+        cls_y = classify_glyph("（", 1000, 1000, 1000, 625.0, 70.0, self.params)
+        _, pts_70_y, adv_70_y = transform_condensed_glyph(
+            ops_y,
+            pts_y,
+            {w: 1000 for w in self.weights},
+            self.avar_t,
+            self.weights,
+            on_y,
+            cls_y,
+            self.style,
+            self.ys_scan,
+        )
+        self.assertEqual(adv_70_y[400.0], 486)
+        x70_y = np.array(pts_70_y[1])[:, 0]
+        c_xmin_y, _, _, _ = cubic_x_bounds_and_skel(
+            x70_y, np.zeros_like(x70_y), 0.0, 1.0, on_y, quads_y
+        )
+        self.assertAlmostEqual(c_xmin_y, 175.0, places=1)
+
+        # 4. Cell-edge touching glyph (adv=1000): cubic xmin = 0.25*60 + 0.75*(-20) = 0.0,
+        # cubic xmax = 0.25*940 + 0.75*1020 = 1000.0 -> condensed cubic bounds land on [0.0, 700.0].
+        ops_e, pts_e, on_e = self._bulging_cubic_ops_and_pts(60.0, -20.0, 940.0, 1020.0)
+        quads_e = extract_curve_quads(ops_e)
+        cls_e = classify_glyph("漢", 1000, 1000, 1000, 0.0, 0.0, self.params)
+        self.assertTrue(cls_e.touches_left and cls_e.touches_right)
+        _, pts_70_e, adv_70_e = transform_condensed_glyph(
+            ops_e,
+            pts_e,
+            {w: 1000 for w in self.weights},
+            self.avar_t,
+            self.weights,
+            on_e,
+            cls_e,
+            self.style,
+            self.ys_scan,
+        )
+        self.assertEqual(adv_70_e[400.0], 700)
+        x70_e = np.array(pts_70_e[1])[:, 0]
+        c_xmin_e, c_xmax_e, _, _ = cubic_x_bounds_and_skel(
+            x70_e, np.zeros_like(x70_e), 0.0, 1.0, on_e, quads_e
+        )
+        self.assertAlmostEqual(c_xmin_e, 0.0, places=1)
+        self.assertAlmostEqual(c_xmax_e, 700.0, places=1)
+
 
 if __name__ == "__main__":
     unittest.main()
