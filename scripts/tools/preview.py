@@ -343,9 +343,7 @@ def apply_gpos_layout(
         if getattr(gdef, "VarStore", None) is not None and "fvar" in font:
             vsi = VarStoreInstancer(gdef.VarStore, font["fvar"].axes, gs.location)
 
-    for i, g in enumerate(gnames):
-        if gdef_classes.get(g) == 3:
-            x_adv[i] = 0.0
+    attached_marks: dict[int, tuple[int, float, float]] = {}
 
     def eval_val(obj: object, val_attr: str, dev_attr: str) -> float:
         if obj is None:
@@ -369,6 +367,7 @@ def apply_gpos_layout(
 
     for li in sorted(lookup_indices):
         lkp = gpos.LookupList.Lookup[li]
+        matched_marks_in_lookup: set[int] = set()
         for st_raw in lkp.SubTable:
             st = getattr(st_raw, "ExtSubTable", st_raw)
             ltype = st.LookupType if lkp.LookupType == 9 else lkp.LookupType
@@ -376,7 +375,7 @@ def apply_gpos_layout(
                 cov = st.Coverage.glyphs
                 cov_map = {g: i for i, g in enumerate(cov)}
                 for i, g in enumerate(gnames):
-                    if g in cov_map:
+                    if g in cov_map and i not in attached_marks:
                         vr = st.Value[cov_map[g]] if st.Format == 2 else st.Value
                         x_pla[i] += eval_val(vr, "XPlacement", "XPlaDevice")
                         x_adv[i] += eval_val(vr, "XAdvance", "XAdvDevice")
@@ -384,24 +383,34 @@ def apply_gpos_layout(
                 m_cov = {g: i for i, g in enumerate(st.MarkCoverage.glyphs)}
                 b_cov = {g: i for i, g in enumerate(st.BaseCoverage.glyphs)}
                 for i in range(1, n):
+                    if i in matched_marks_in_lookup:
+                        continue
                     gm = gnames[i]
                     if gm not in m_cov:
                         continue
                     b_idx = i - 1
-                    while b_idx >= 0 and gdef_classes.get(gnames[b_idx]) == 3:
+                    while b_idx >= 0 and (
+                        gdef_classes.get(gnames[b_idx]) == 3 or b_idx in attached_marks
+                    ):
                         b_idx -= 1
                     if b_idx >= 0 and gnames[b_idx] in b_cov:
                         gb = gnames[b_idx]
                         mr = st.MarkArray.MarkRecord[m_cov[gm]]
                         br = st.BaseArray.BaseRecord[b_cov[gb]]
                         m_anc = mr.MarkAnchor
-                        b_anc = br.BaseAnchor[mr.Class]
-                        mx = eval_val(m_anc, "XCoordinate", "XDeviceTable")
-                        my = eval_val(m_anc, "YCoordinate", "YDeviceTable")
-                        bx = eval_val(b_anc, "XCoordinate", "XDeviceTable")
-                        by = eval_val(b_anc, "YCoordinate", "YDeviceTable")
-                        x_pla[i] = x_pla[b_idx] - sum(x_adv[b_idx:i]) + (bx - mx)
-                        y_pla[i] = y_pla[b_idx] + (by - my)
+                        b_anc = (
+                            br.BaseAnchor[mr.Class]
+                            if 0 <= mr.Class < len(br.BaseAnchor)
+                            else None
+                        )
+                        if m_anc is not None and b_anc is not None:
+                            mx = eval_val(m_anc, "XCoordinate", "XDeviceTable")
+                            my = eval_val(m_anc, "YCoordinate", "YDeviceTable")
+                            bx = eval_val(b_anc, "XCoordinate", "XDeviceTable")
+                            by = eval_val(b_anc, "YCoordinate", "YDeviceTable")
+                            x_adv[i] = 0.0
+                            attached_marks[i] = (b_idx, bx - mx, by - my)
+                            matched_marks_in_lookup.add(i)
         if any(
             (
                 getattr(s, "ExtSubTable", s).LookupType
@@ -436,6 +445,10 @@ def apply_gpos_layout(
                             vr1 = st.Class1Record[c1].Class2Record[c2].Value1
                             x_adv[i] += eval_val(vr1, "XAdvance", "XAdvDevice")
                             break
+
+    for i, (b_idx, dx, dy) in attached_marks.items():
+        x_pla[i] = x_pla[b_idx] - sum(x_adv[b_idx:i]) + dx
+        y_pla[i] = y_pla[b_idx] + dy
 
     return x_pla, y_pla, x_adv
 

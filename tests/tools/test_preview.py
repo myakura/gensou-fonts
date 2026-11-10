@@ -78,6 +78,129 @@ class PreviewValidationTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unsupported GPOS feature"):
                     apply_gpos_layout(vf, gs, ["a"], features=("unknown",))
 
+    def test_apply_gpos_layout_preserves_unattached_mark_advance_and_zeroes_attached_marks(
+        self,
+    ) -> None:
+        from fontTools.ttLib import TTFont, newTable
+        from fontTools.ttLib.tables import otTables
+        from fontTools.ttLib.tables.otBase import ValueRecord
+
+        mock_font = TTFont()
+        mock_font.setGlyphOrder([".notdef", "base_glyph", "mark_glyph", "other_glyph"])
+
+        gdef_tbl = newTable("GDEF")
+        gdef_tbl.table = otTables.GDEF()
+        gdef_tbl.table.GlyphClassDef = otTables.GlyphClassDef()
+        gdef_tbl.table.GlyphClassDef.classDefs = {
+            "base_glyph": 1,
+            "mark_glyph": 3,
+            "other_glyph": 1,
+        }
+        mock_font["GDEF"] = gdef_tbl
+
+        lkp_mark = otTables.Lookup()
+        lkp_mark.LookupType = 4
+        lkp_mark.LookupFlag = 0
+        mbp = otTables.MarkBasePos()
+        mbp.Format = 1
+        mbp.ClassCount = 1
+        mbp.MarkCoverage = otTables.Coverage()
+        mbp.MarkCoverage.glyphs = ["mark_glyph"]
+        mr = otTables.MarkRecord()
+        mr.Class = 0
+        m_anc = otTables.Anchor()
+        m_anc.Format = 1
+        m_anc.XCoordinate = 150
+        m_anc.YCoordinate = 700
+        mr.MarkAnchor = m_anc
+        mbp.MarkArray = otTables.MarkArray()
+        mbp.MarkArray.MarkRecord = [mr]
+        mbp.BaseCoverage = otTables.Coverage()
+        mbp.BaseCoverage.glyphs = ["base_glyph"]
+        br = otTables.BaseRecord()
+        b_anc = otTables.Anchor()
+        b_anc.Format = 1
+        b_anc.XCoordinate = 500
+        b_anc.YCoordinate = 820
+        br.BaseAnchor = [b_anc]
+        mbp.BaseArray = otTables.BaseArray()
+        mbp.BaseArray.BaseRecord = [br]
+        lkp_mark.SubTable = [mbp]
+
+        lkp_palt = otTables.Lookup()
+        lkp_palt.LookupType = 1
+        lkp_palt.LookupFlag = 0
+        sp = otTables.SinglePos()
+        sp.Format = 1
+        sp.Coverage = otTables.Coverage()
+        sp.Coverage.glyphs = ["base_glyph"]
+        vr = ValueRecord(5)
+        vr.XPlacement = -40
+        vr.XAdvance = -80
+        sp.Value = vr
+        lkp_palt.SubTable = [sp]
+
+        gpos_tbl = newTable("GPOS")
+        gpos_tbl.table = otTables.GPOS()
+        gpos_tbl.table.LookupList = otTables.LookupList()
+        gpos_tbl.table.LookupList.Lookup = [lkp_mark, lkp_palt]
+        fr_mark = otTables.FeatureRecord()
+        fr_mark.FeatureTag = "mark"
+        fr_mark.Feature = otTables.Feature()
+        fr_mark.Feature.LookupListIndex = [0]
+        fr_palt = otTables.FeatureRecord()
+        fr_palt.FeatureTag = "palt"
+        fr_palt.Feature = otTables.Feature()
+        fr_palt.Feature.LookupListIndex = [1]
+        gpos_tbl.table.FeatureList = otTables.FeatureList()
+        gpos_tbl.table.FeatureList.FeatureRecord = [fr_mark, fr_palt]
+        mock_font["GPOS"] = gpos_tbl
+
+        class _Glyph:
+            def __init__(self, width: int) -> None:
+                self.width = width
+
+        class _GS(dict):
+            def __init__(self, *args, **kwargs) -> None:
+                super().__init__(*args, **kwargs)
+                self.location: dict[str, float] = {}
+
+        gs = _GS(
+            {
+                "base_glyph": _Glyph(1000),
+                "mark_glyph": _Glyph(500),
+                "other_glyph": _Glyph(800),
+            }
+        )
+
+        # Without "mark", GDEF class-3 mark keeps its hmtx advance width (500.0).
+        x_pla, y_pla, x_adv = apply_gpos_layout(
+            mock_font, gs, ["mark_glyph"], features=("palt",)
+        )
+        self.assertEqual((x_pla, y_pla, x_adv), ([0.0], [0.0], [500.0]))
+
+        # Unattached mark (preceded by a glyph outside BaseCoverage) keeps its advance width.
+        _, _, x_adv_unattached = apply_gpos_layout(
+            mock_font, gs, ["other_glyph", "mark_glyph"], features=("mark",)
+        )
+        self.assertEqual(x_adv_unattached, [800.0, 500.0])
+
+        # Attached mark zeroes x_adv and aligns mark anchor (150, 700) to base anchor (500, 820).
+        x_pla_m, y_pla_m, x_adv_m = apply_gpos_layout(
+            mock_font, gs, ["base_glyph", "mark_glyph"], features=("mark",)
+        )
+        self.assertEqual(x_adv_m, [1000.0, 0.0])
+        self.assertEqual(x_pla_m, [0.0, -650.0])
+        self.assertEqual(y_pla_m, [0.0, 120.0])
+
+        # With ("palt", "mark"), mark placement accounts for palt adjustments on the base glyph.
+        x_pla_pm, y_pla_pm, x_adv_pm = apply_gpos_layout(
+            mock_font, gs, ["base_glyph", "mark_glyph"], features=("palt", "mark")
+        )
+        self.assertEqual(x_adv_pm, [920.0, 0.0])
+        self.assertEqual(x_pla_pm, [-40.0, -610.0])
+        self.assertEqual(y_pla_pm, [0.0, 120.0])
+
     def test_cli_converts_parse_value_errors_into_parser_error(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
         preview_script = str(repo_root / "scripts" / "tools" / "preview.py")
