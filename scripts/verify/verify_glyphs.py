@@ -181,18 +181,6 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
             closing_gap_glyphs.append(o_gname)
 
         vars_g = gvar_vars.get(o_gname, ())
-        orig_coords = None
-        end_pts = None
-        for v in vars_g:
-            if None in v.coordinates:
-                if orig_coords is None:
-                    orig_coords, control = glyf_tbl._getCoordinatesAndControls(  # type: ignore[attr-defined]
-                        o_gname, h_metrics, None
-                    )
-                    end_pts = (
-                        control[1] if control[0] >= 1 else list(range(len(control[1])))
-                    )
-                v.coordinates = iup_delta(v.coordinates, orig_coords, end_pts)
 
         for w in area_weights:
             au = glyph_area(u_gs[w], u_gname)
@@ -250,9 +238,28 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
             if has_on:
                 n_pts = len(xs_base)
                 if vars_g:
+                    orig_coords = None
+                    end_pts = None
+                    var_coords = []
+                    for v in vars_g:
+                        coords = v.coordinates
+                        if None in coords:
+                            if orig_coords is None:
+                                orig_coords, control = (
+                                    glyf_tbl._getCoordinatesAndControls(  # type: ignore[attr-defined]
+                                        o_gname, h_metrics, None
+                                    )
+                                )
+                                end_pts = (
+                                    control[1]
+                                    if control[0] >= 1
+                                    else list(range(len(control[1])))
+                                )
+                            coords = iup_delta(coords, orig_coords, end_pts)
+                        var_coords.append(coords)
                     S = _get_kanji_scalars([v.axes for v in vars_g], kanji_locs)
                     deltas_x = np.array(
-                        [[pt[0] for pt in v.coordinates[:n_pts]] for v in vars_g],
+                        [[pt[0] for pt in coords[:n_pts]] for coords in var_coords],
                         dtype=np.float64,
                     )
                     X = xs_base[None, :] + S @ deltas_x
