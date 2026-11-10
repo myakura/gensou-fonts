@@ -15,9 +15,9 @@ Adobe「源ノ角ゴシック（Source Han Sans）」および「源ノ明朝（
 
 [Releases](../../releases)では書体（Sans・Serif）ごとに2種類のZIPアーカイブを提供しています。
 
-* `*-Variable-*.zip`は、バリアブルフォントの軸設定に対応した環境向けに単一の`.ttf`ファイル（`GenSouSansJP-VF.ttf`または`GenSouSerifJP-VF.ttf`）を収録しています。
-  * `wght`（太さ）軸の範囲は`250`（ExtraLight）から`900`（Black）です。
-  * `wdth`（字幅）軸の範囲は`70`（ExtraCondensed）から`100`（標準）です。
+* `*-Variable-*.zip`は、バリアブルフォントの軸設定に対応した環境向けに単一の`.ttf`ファイル（`GenSouSansJP-VF.ttf`または`GenSouSerifJP-VF.ttf`、6字幅x7ウエイトの42名前付きインスタンス）を収録しています。
+  * `wght`（太さ）軸の範囲は`250`（ExtraLight）から`900`（Black）で、名前付きウエイトは`ExtraLight`（`250`）、`Light`（`300`）、`Regular`（`400`）、`Medium`（`500`）、`SemiBold`（`600`）、`Bold`（`700`）、`Black`（`900`）の7段階です。
+  * `wdth`（字幅）軸の範囲は`70`（ExtraCondensed）から`100`（標準）で、名前付き字幅は`ExtraCondensed`（`70`）、`Condensed`（`75`）、`MediumCondensed`（`80`）、`SemiCondensed`（`88`）、`Narrow`（`94`）、`Normal`（`100`）の6段階です。
 * `*-Static-*.zip`は、バリアブルフォントに対応していないアプリケーション向けに16個の`.ttf`ファイル（4字幅x4ウエイト）を収録しています。
   * 字幅は`ExtraCondensed`（`70`）、`Condensed`（`75`）、`MediumCondensed`（`80`）、`SemiCondensed`（`88`）の4段階です。
   * ウエイトは`Regular`（`400`）、`Medium`（`500`）、`Bold`（`700`）、`Black`（`900`）の4段階です。

@@ -15,9 +15,9 @@ Two-axis (`wght` x `wdth`) variable and condensed static Japanese font families 
 
 Each release on [Releases](../../releases) provides two archives per typeface (Sans and Serif):
 
-* `*-Variable-*.zip` contains a single variable `.ttf` file (`GenSouSansJP-VF.ttf` or `GenSouSerifJP-VF.ttf`) for environments that support OpenType variation axes.
-  * The `wght` (Weight) axis ranges from `250` (ExtraLight) to `900` (Black).
-  * The `wdth` (Width) axis ranges from `70` (ExtraCondensed) to `100` (Normal).
+* `*-Variable-*.zip` contains a single variable `.ttf` file (`GenSouSansJP-VF.ttf` or `GenSouSerifJP-VF.ttf`, with 42 named instances across 6 widths by 7 weights) for environments that support OpenType variation axes.
+  * The `wght` (Weight) axis ranges from `250` (ExtraLight) to `900` (Black), with 7 named weights: `ExtraLight` (`250`), `Light` (`300`), `Regular` (`400`), `Medium` (`500`), `SemiBold` (`600`), `Bold` (`700`), and `Black` (`900`).
+  * The `wdth` (Width) axis ranges from `70` (ExtraCondensed) to `100` (Normal), with 6 named widths: `ExtraCondensed` (`70`), `Condensed` (`75`), `MediumCondensed` (`80`), `SemiCondensed` (`88`), `Narrow` (`94`), and `Normal` (`100`).
 * `*-Static-*.zip` contains 16 pre-instantiated `.ttf` files (4 widths by 4 weights) for applications that do not support variable fonts.
   * The 4 widths are `ExtraCondensed` (`70`), `Condensed` (`75`), `MediumCondensed` (`80`), and `SemiCondensed` (`88`).
   * The 4 weights are `Regular` (`400`), `Medium` (`500`), `Bold` (`700`), and `Black` (`900`).
