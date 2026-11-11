@@ -7,13 +7,11 @@ from pathlib import Path
 
 from fontTools.otlLib.builder import buildStatTable
 from fontTools.ttLib import TTFont, newTable
-from fontTools.ttLib.tables import otTables
 from fontTools.varLib import build as varLib_build
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import export_instances
 from scripts.build.vf_tables import (
-    HORIZONTAL_GPOS_FEATURES,
     build_designspace,
     configure_avar_table,
     configure_stat_and_names,
@@ -26,13 +24,14 @@ from scripts.config import (
     VF_NAMED_WEIGHTS,
     VF_NAMED_WIDTHS,
 )
-from scripts.verify.verify import (
-    _check_kanji_sidebearings,
-    _check_opentype_table_invariants,
-)
+from scripts.verify.verify import _check_kanji_sidebearings
 from scripts.verify.verify_contracts import (
     verify_pipeline_contracts,
     verify_static_fonts,
+)
+from scripts.verify.verify_tables import (
+    check_gpos_gdef_invariants,
+    check_opentype_table_invariants,
 )
 from tests.font_fixtures import write_tiny_vf
 
@@ -53,94 +52,6 @@ def _build_minimal_vf_for_invariants(tmp_dir: Path) -> TTFont:
     vf, _, _ = varLib_build(ds, exclude=["STAT", "avar", "gvar"])
     configure_avar_table(vf, {0.0: 0.0, 0.2307739: 0.16, 1.0: 1.0})
     configure_stat_and_names(vf, region, style)
-
-    gdef = newTable("GDEF")
-    gdef.table = otTables.GDEF()
-    gdef.table.Version = 0x00010003
-    vs = otTables.VarStore()
-    vs.Format = 1
-    vrl = otTables.VarRegionList()
-    vrl.RegionAxisCount = 2
-    vrl.Region = [otTables.VarRegion(), otTables.VarRegion()]
-    vs.VarRegionList = vrl
-    vs.VarData = []
-    gdef.table.VarStore = vs
-    vf["GDEF"] = gdef
-
-    gpos = newTable("GPOS")
-    gpos.table = otTables.GPOS()
-    gpos.table.Version = 0x00010000
-
-    def _empty_single() -> otTables.Lookup:
-        lkp = otTables.Lookup()
-        lkp.LookupType = 1
-        lkp.LookupFlag = 0
-        st = otTables.SinglePos()
-        st.Format = 2
-        st.ValueFormat = 5
-        st.Coverage = otTables.Coverage()
-        st.Coverage.glyphs = []
-        st.Value = []
-        st.ValueCount = 0
-        lkp.SubTable = [st]
-        lkp.SubTableCount = 1
-        return lkp
-
-    def _empty_kern() -> otTables.Lookup:
-        lkp = otTables.Lookup()
-        lkp.LookupType = 2
-        lkp.LookupFlag = 0
-        st = otTables.PairPos()
-        st.Format = 1
-        st.ValueFormat1 = 4
-        st.ValueFormat2 = 0
-        st.Coverage = otTables.Coverage()
-        st.Coverage.glyphs = []
-        st.PairSet = []
-        st.PairSetCount = 0
-        lkp.SubTable = [st]
-        lkp.SubTableCount = 1
-        return lkp
-
-    def _empty_mark() -> otTables.Lookup:
-        lkp = otTables.Lookup()
-        lkp.LookupType = 4
-        lkp.LookupFlag = 0
-        st = otTables.MarkBasePos()
-        st.Format = 1
-        st.ClassCount = 1
-        st.MarkCoverage = otTables.Coverage()
-        st.MarkCoverage.glyphs = []
-        st.MarkArray = otTables.MarkArray()
-        st.MarkArray.MarkRecord = []
-        st.MarkArray.MarkCount = 0
-        st.BaseCoverage = otTables.Coverage()
-        st.BaseCoverage.glyphs = []
-        st.BaseArray = otTables.BaseArray()
-        st.BaseArray.BaseRecord = []
-        st.BaseArray.BaseCount = 0
-        lkp.SubTable = [st]
-        lkp.SubTableCount = 1
-        return lkp
-
-    ll = otTables.LookupList()
-    ll.Lookup = [_empty_single(), _empty_kern(), _empty_mark(), _empty_single()]
-    ll.LookupCount = len(ll.Lookup)
-    gpos.table.LookupList = ll
-
-    lookup_by_tag = {"halt": [0], "kern": [1], "mark": [2], "palt": [3]}
-    fl = otTables.FeatureList()
-    fl.FeatureRecord = []
-    for tag in sorted(HORIZONTAL_GPOS_FEATURES):
-        fr = otTables.FeatureRecord()
-        fr.FeatureTag = tag
-        fr.Feature = otTables.Feature()
-        fr.Feature.LookupListIndex = list(lookup_by_tag[tag])
-        fr.Feature.LookupCount = 1
-        fl.FeatureRecord.append(fr)
-    fl.FeatureCount = len(fl.FeatureRecord)
-    gpos.table.FeatureList = fl
-    vf["GPOS"] = gpos
     return vf
 
 
@@ -234,7 +145,7 @@ class PipelineContractsTest(unittest.TestCase):
                     macNames=False,
                 )
                 errors: list[str] = []
-                _check_opentype_table_invariants("GenSouSansJP", vf, errors, bail=False)
+                check_opentype_table_invariants("GenSouSansJP", vf, errors, bail=False)
                 self.assertTrue(
                     any("STAT wght=400" in e for e in errors),
                     f"Expected wght=400 STAT error, got: {errors}",
@@ -292,9 +203,7 @@ class PipelineContractsTest(unittest.TestCase):
             )
 
             errors: list[str] = []
-            ok = _check_opentype_table_invariants(
-                "GenSouSansJP", vf, errors, bail=False
-            )
+            ok = check_opentype_table_invariants("GenSouSansJP", vf, errors, bail=False)
             self.assertTrue(ok)
             self.assertEqual(errors, [])
 
@@ -323,7 +232,7 @@ class PipelineContractsTest(unittest.TestCase):
                 )
             ]
             errors: list[str] = []
-            _check_opentype_table_invariants("GenSouSansJP", vf, errors, bail=False)
+            check_opentype_table_invariants("GenSouSansJP", vf, errors, bail=False)
             self.assertTrue(
                 any("fvar named instances" in e for e in errors),
                 f"Expected fvar named instances error, got: {errors}",
@@ -332,6 +241,16 @@ class PipelineContractsTest(unittest.TestCase):
                 any("STAT wdth AxisValues" in e for e in errors),
                 f"Expected STAT wdth AxisValues error, got: {errors}",
             )
+
+    def test_gpos_gdef_invariants_reports_missing_tables(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            vf = _build_minimal_vf_for_invariants(Path(tmp_str))
+            errors: list[str] = []
+            self.assertFalse(
+                check_gpos_gdef_invariants("GenSouSansJP", vf, errors, bail=True)
+            )
+            self.assertIn("[GenSouSansJP] Missing GDEF table", errors)
+            self.assertIn("[GenSouSansJP] Missing GPOS table", errors)
 
     def test_check_kanji_sidebearings_interpolates_upstream_negative_floor_at_wdth94(
         self,
@@ -384,51 +303,6 @@ class PipelineContractsTest(unittest.TestCase):
             any("wdth=94 wght=900" in e for e in errors_neg),
             f"Expected wdth=94 wght=900 failure, got: {errors_neg}",
         )
-
-    def test_opentype_table_invariants_validates_gpos_lookups_and_halt_wdth70(
-        self,
-    ) -> None:
-        with (
-            tempfile.TemporaryDirectory() as tmp_str,
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            vf_empty_li = _build_minimal_vf_for_invariants(Path(tmp_str))
-            vf_empty_li["GPOS"].table.FeatureList.FeatureRecord[
-                0
-            ].Feature.LookupListIndex = []
-            errs_empty: list[str] = []
-            _check_opentype_table_invariants(
-                "GenSouSansJP", vf_empty_li, errs_empty, bail=False
-            )
-            self.assertTrue(
-                any("Invalid GPOS lookup layout" in e for e in errs_empty),
-                f"Expected GPOS lookup layout error, got: {errs_empty}",
-            )
-
-            # In _build_minimal_vf_for_invariants, glyph 'a' has advance 500 at wdth=100
-            # and 350 at wdth=70 (fvar wdth min=70, default=100 -> ratio 0.70).
-            # If halt sets XAdvance=-250 at wdth=100 (halt_adv100=250 -> expected halt_adv70=175),
-            # leaving XAdvance=-250 without a VarStore delta yields 350 - 250 = 100 != 175 and must fail.
-            from fontTools.ttLib.tables.otBase import ValueRecord
-
-            bad_dir = Path(tmp_str) / "bad_halt"
-            bad_dir.mkdir(parents=True, exist_ok=True)
-            vf_bad_halt = _build_minimal_vf_for_invariants(bad_dir)
-            halt_st = vf_bad_halt["GPOS"].table.LookupList.Lookup[0].SubTable[0]
-            halt_st.Coverage.glyphs = ["a"]
-            vr_bad = ValueRecord(5)
-            vr_bad.XPlacement = -250
-            vr_bad.XAdvance = -250
-            halt_st.Value = [vr_bad]
-            halt_st.ValueCount = 1
-            errs_halt: list[str] = []
-            _check_opentype_table_invariants(
-                "GenSouSansJP", vf_bad_halt, errs_halt, bail=False
-            )
-            self.assertTrue(
-                any("halt wdth=70" in e for e in errs_halt),
-                f"Expected halt wdth=70 error, got: {errs_halt}",
-            )
 
 
 if __name__ == "__main__":

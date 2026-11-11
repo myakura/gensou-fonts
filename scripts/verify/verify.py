@@ -3,7 +3,7 @@ Verification and regression test suite for GenSou Fonts Variable and Static buil
 
 Checks performed:
 1. Codepoint & glyph coverage parity against upstream Source Han OTF (`cmap` + glyph order)
-2. OpenType table invariants (`fvar`, `avar` -1/0/1 segments, `STAT` Format 3/1 flags, `name` references)
+2. OpenType variation & layout invariants (`fvar`, `avar`, `STAT`, `name`, 2-axis `GDEF`/`GPOS`, `halt`)
 3. Static font GDI naming invariants across the full `WIDTH_META x WEIGHT_META` matrix and built static TTFs
 4. Normal-width (`wdth=100`) advance width parity across weights (250..900)
 5. Zero lost outlines and TrueType clockwise contour direction (`glyf` winding)
@@ -18,25 +18,16 @@ from pathlib import Path
 
 import numpy as np
 from fontTools.ttLib import TTFont
-from fontTools.varLib.varStore import VarStoreInstancer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.build.export_static import format_gdi_legacy_family
 from scripts.build.vf_synthesis import is_fullwidth_kana
-from scripts.build.vf_tables import (
-    HORIZONTAL_GPOS_FEATURES,
-    patch_unmapped_uvs_base_chars,
-    resolve_horizontal_feature_lookups,
-)
+from scripts.build.vf_tables import patch_unmapped_uvs_base_chars
 from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
     DEFAULT_STATIC_WIDTHS,
     REGIONS,
     STYLES,
-    VF_NAMED_WEIGHTS,
     VF_NAMED_WIDTHS,
-    WEIGHT_META,
-    WIDTH_META,
     RegionConfig,
     StyleConfig,
     default_worker_count,
@@ -55,6 +46,11 @@ from scripts.verify.verify_glyphs import (
     glyph_area,
     glyph_bounds,
     run_glyph_verification_pool,
+)
+from scripts.verify.verify_tables import (
+    check_gdi_naming_matrix,
+    check_gpos_gdef_invariants,
+    check_opentype_table_invariants,
 )
 
 
@@ -95,301 +91,6 @@ def _check_cmap_and_glyph_order(
     glyph_pairs = [(u_g, u_to_o_gname[u_g]) for u_g in u_order]
     g2c = {g: cp for cp, g in sorted(o_cmap.items(), reverse=True)}
     return o_cmap, glyph_pairs, g2c
-
-
-def _check_opentype_table_invariants(
-    family_ps: str,
-    o_font: TTFont,
-    errors: list[str],
-    bail: bool,
-) -> bool:
-    if "avar" not in o_font:
-        errors.append(f"[{family_ps}] Missing avar table")
-        if bail:
-            return False
-    else:
-        avar_start = len(errors)
-        for tag, seg in o_font["avar"].segments.items():
-            if seg.get(-1.0) != -1.0 or seg.get(0.0) != 0.0 or seg.get(1.0) != 1.0:
-                errors.append(
-                    f"[{family_ps}] avar axis '{tag}' missing required -1/0/1 mapping: {seg}"
-                )
-                if bail:
-                    return False
-        if len(errors) == avar_start:
-            print("  [OK] avar table contains required -1.0 / 0.0 / 1.0 mappings")
-
-    for req_tbl in ("fvar", "STAT"):
-        if req_tbl not in o_font:
-            errors.append(f"[{family_ps}] Missing {req_tbl} table")
-            return not bail
-
-    used_name_ids: set[int] = set()
-    for ax in o_font["fvar"].axes:
-        used_name_ids.add(ax.axisNameID)
-    actual_fvar_coords: list[tuple[float, float]] = []
-    for inst in o_font["fvar"].instances:
-        used_name_ids.add(inst.subfamilyNameID)
-        if inst.postscriptNameID != 0xFFFF:
-            used_name_ids.add(inst.postscriptNameID)
-        actual_fvar_coords.append(
-            (
-                round(float(inst.coordinates.get("wght", -1.0)), 4),
-                round(float(inst.coordinates.get("wdth", -1.0)), 4),
-            )
-        )
-
-    expected_fvar_coords = [
-        (float(w), float(d))
-        for d in reversed(VF_NAMED_WIDTHS)
-        for w in VF_NAMED_WEIGHTS
-    ]
-    if actual_fvar_coords != expected_fvar_coords:
-        errors.append(
-            f"[{family_ps}] fvar named instances mismatch: got {len(actual_fvar_coords)} "
-            f"({actual_fvar_coords[:5]}), expected {len(expected_fvar_coords)} "
-            f"(VF_NAMED_WIDTHS={VF_NAMED_WIDTHS} x VF_NAMED_WEIGHTS={VF_NAMED_WEIGHTS})"
-        )
-        if bail:
-            return False
-    else:
-        print(
-            f"  [OK] fvar contains {len(actual_fvar_coords)} named instances "
-            f"({len(VF_NAMED_WIDTHS)} widths x {len(VF_NAMED_WEIGHTS)} weights)"
-        )
-
-    stat_tbl = o_font["STAT"].table
-    axis_tags = [ax.AxisTag for ax in stat_tbl.DesignAxisRecord.Axis]
-    wght_axis_idx = axis_tags.index("wght") if "wght" in axis_tags else -1
-    wdth_axis_idx = axis_tags.index("wdth") if "wdth" in axis_tags else -1
-    wght_400_av = None
-    wght_700_av = None
-    wdth_100_av = None
-    stat_wght_vals: list[float] = []
-    stat_wdth_vals: list[float] = []
-    for ax in stat_tbl.DesignAxisRecord.Axis:
-        used_name_ids.add(ax.AxisNameID)
-    av_list = (
-        stat_tbl.AxisValueArray.AxisValue if stat_tbl.AxisValueArray is not None else []
-    )
-    for av in av_list:
-        used_name_ids.add(av.ValueNameID)
-        ax_idx = getattr(av, "AxisIndex", None)
-        val = round(float(getattr(av, "Value", -1.0)), 4)
-        if ax_idx == wght_axis_idx:
-            stat_wght_vals.append(val)
-            if abs(val - 400.0) < 1e-4:
-                wght_400_av = av
-            elif abs(val - 700.0) < 1e-4:
-                wght_700_av = av
-        elif ax_idx == wdth_axis_idx:
-            stat_wdth_vals.append(val)
-            if abs(val - 100.0) < 1e-4:
-                wdth_100_av = av
-    used_name_ids.add(stat_tbl.ElidedFallbackNameID)
-
-    stat_start = len(errors)
-    expected_stat_wght = [float(w) for w in VF_NAMED_WEIGHTS]
-    if stat_wght_vals != expected_stat_wght:
-        errors.append(
-            f"[{family_ps}] STAT wght AxisValues must match VF_NAMED_WEIGHTS {expected_stat_wght}, got {stat_wght_vals}"
-        )
-        if bail:
-            return False
-    expected_stat_wdth = [float(d) for d in VF_NAMED_WIDTHS]
-    if stat_wdth_vals != expected_stat_wdth:
-        errors.append(
-            f"[{family_ps}] STAT wdth AxisValues must match VF_NAMED_WIDTHS {expected_stat_wdth}, got {stat_wdth_vals}"
-        )
-        if bail:
-            return False
-    if wdth_100_av is None or (wdth_100_av.Flags & 0x2) == 0:
-        errors.append(
-            f"[{family_ps}] STAT wdth=100 must have Flags=0x2, got {wdth_100_av}"
-        )
-        if bail:
-            return False
-    if (
-        wght_400_av is None
-        or wght_400_av.Format != 3
-        or abs(float(getattr(wght_400_av, "LinkedValue", -1.0)) - 700.0) > 1e-4
-        or (wght_400_av.Flags & 0x2) == 0
-    ):
-        errors.append(
-            f"[{family_ps}] STAT wght=400 must be Format 3 with LinkedValue=700.0 and Flags=0x2, got {wght_400_av}"
-        )
-        if bail:
-            return False
-    if (
-        wght_700_av is None
-        or wght_700_av.Format != 1
-        or hasattr(wght_700_av, "LinkedValue")
-    ):
-        errors.append(
-            f"[{family_ps}] STAT wght=700 must be Format 1 without LinkedValue, got {wght_700_av}"
-        )
-        if bail:
-            return False
-    if len(errors) == stat_start:
-        print(
-            "  [OK] STAT AxisValues, wght=400 Format 3 (linkedValue=700.0, flags=0x2) & wght=700 Format 1 verified"
-        )
-
-    unreferenced = sorted(
-        {
-            n.nameID
-            for n in o_font["name"].names
-            if n.nameID >= 256 and n.nameID not in used_name_ids
-        }
-    )
-    if unreferenced:
-        errors.append(f"[{family_ps}] Unreferenced nameIDs >= 256: {unreferenced}")
-        if bail:
-            return False
-    else:
-        print("  [OK] All nameIDs >= 256 are referenced by fvar or STAT")
-
-    missing_otl = [t for t in ("GDEF", "GPOS") if t not in o_font]
-    if missing_otl:
-        for req_otl in missing_otl:
-            errors.append(f"[{family_ps}] Missing {req_otl} table")
-        return not bail
-
-    gdef_tbl = o_font["GDEF"].table
-    var_store = getattr(gdef_tbl, "VarStore", None)
-    var_regions = getattr(var_store, "VarRegionList", None)
-    axis_count = getattr(var_regions, "RegionAxisCount", 0)
-    region_list = getattr(var_regions, "Region", None) or []
-    gdef_ok = (
-        gdef_tbl.Version == 0x00010003
-        and var_store is not None
-        and axis_count == 2
-        and len(region_list) >= 2
-    )
-    if not gdef_ok:
-        errors.append(
-            f"[{family_ps}] GDEF must be Version 0x00010003 with 2-axis VarStore, "
-            f"got version={hex(gdef_tbl.Version)}, axes={axis_count}, regions={len(region_list)}"
-        )
-        if bail:
-            return False
-
-    gpos_tbl = o_font["GPOS"].table
-    feat_tags = {fr.FeatureTag for fr in gpos_tbl.FeatureList.FeatureRecord}
-    if feat_tags != HORIZONTAL_GPOS_FEATURES:
-        errors.append(
-            f"[{family_ps}] Unexpected GPOS features: got {sorted(feat_tags)}, expected {sorted(HORIZONTAL_GPOS_FEATURES)}"
-        )
-        if bail:
-            return False
-
-    try:
-        feature_lookups = resolve_horizontal_feature_lookups(gpos_tbl)
-    except ValueError as exc:
-        errors.append(f"[{family_ps}] Invalid GPOS lookup layout: {exc}")
-        return not bail
-
-    halt_ok = True
-    if gdef_ok and "hmtx" in o_font and "fvar" in o_font and feature_lookups["halt"]:
-        wdth_axes = [a for a in o_font["fvar"].axes if a.axisTag == "wdth"]
-        if wdth_axes:
-            min_wdth = float(wdth_axes[0].minValue)
-            def_wdth = float(wdth_axes[0].defaultValue)
-            wdth_ratio = min_wdth / def_wdth
-            gs100 = o_font.getGlyphSet(
-                location={"wght": 400.0, "wdth": def_wdth}, normalized=False
-            )
-            gs70 = o_font.getGlyphSet(
-                location={"wght": 400.0, "wdth": min_wdth}, normalized=False
-            )
-            vsi70 = VarStoreInstancer(var_store, o_font["fvar"].axes, gs70.location)
-            bad_halt: list[str] = []
-            for li in feature_lookups["halt"]:
-                for st_raw in gpos_tbl.LookupList.Lookup[li].SubTable:
-                    st = getattr(st_raw, "ExtSubTable", st_raw)
-                    pairs = (
-                        zip(st.Coverage.glyphs, st.Value, strict=True)
-                        if st.Format == 2
-                        else ((g, st.Value) for g in st.Coverage.glyphs)
-                    )
-                    for g, vr in pairs:
-                        if g not in gs100 or g not in gs70:
-                            bad_halt.append(f"{g} (missing from hmtx)")
-                            continue
-                        xa100 = int(getattr(vr, "XAdvance", 0) or 0)
-                        dev = getattr(vr, "XAdvDevice", None)
-                        xa70 = xa100
-                        if dev is not None and getattr(dev, "DeltaFormat", 0) == 0x8000:
-                            var_idx = (dev.StartSize << 16) + dev.EndSize
-                            xa70 += round(vsi70[var_idx])
-                        exp_adv70 = round((round(gs100[g].width) + xa100) * wdth_ratio)
-                        got_adv70 = round(gs70[g].width) + xa70
-                        if abs(got_adv70 - exp_adv70) > 1:
-                            bad_halt.append(
-                                f"{g} (got {got_adv70}, expected {exp_adv70})"
-                            )
-            if bad_halt:
-                halt_ok = False
-                errors.append(
-                    f"[{family_ps}] GPOS halt wdth={min_wdth:g} advance mismatch on "
-                    f"{len(bad_halt)} glyphs: {format_capped_glyph_items(bad_halt)}"
-                )
-                if bail:
-                    return False
-
-    if gdef_ok and halt_ok:
-        print(
-            f"  [OK] 2-axis GDEF.VarStore ({len(region_list)} regions) & GPOS ({sorted(feat_tags)}) verified"
-        )
-    return True
-
-
-def _check_gdi_naming_matrix(
-    region: RegionConfig,
-    style: StyleConfig,
-    family_ps: str,
-    errors: list[str],
-    bail: bool,
-) -> bool:
-    base_family_en, _, _ = style.family_names(region)
-    matrix_long: list[tuple[int, int, str, int]] = []
-    matrix_trunc: dict[tuple[str, str], list[tuple[int, int]]] = {}
-    matrix_prefixes: dict[int, set[str]] = {}
-    for d_val, (w_en, w_short, _) in WIDTH_META.items():
-        for w_val, (wt_en, _, _, is_bold_ribbi) in WEIGHT_META.items():
-            is_ribbi = is_bold_ribbi or wt_en == "Regular"
-            n1 = format_gdi_legacy_family(
-                base_family_en, w_en, w_short, wt_en, is_ribbi
-            )
-            n2 = wt_en if is_ribbi else "Regular"
-            if len(n1) > 31:
-                matrix_long.append((d_val, w_val, n1, len(n1)))
-            matrix_trunc.setdefault((n1[:31].rstrip(), n2), []).append((d_val, w_val))
-            if not is_ribbi:
-                matrix_prefixes.setdefault(d_val, set()).add(n1.rsplit(" ", 1)[0])
-    matrix_collisions = [(k, v) for k, v in matrix_trunc.items() if len(v) > 1]
-    matrix_inconsistent = {
-        d: sorted(v) for d, v in matrix_prefixes.items() if len(v) > 1
-    }
-    if matrix_long:
-        errors.append(
-            f"[{family_ps}] WIDTH_META x WEIGHT_META has {len(matrix_long)} GDI nameID 1 > 31 chars: {matrix_long[:5]}"
-        )
-        if bail:
-            return False
-    if matrix_collisions:
-        errors.append(
-            f"[{family_ps}] WIDTH_META x WEIGHT_META GDI 31-char truncation collisions: {matrix_collisions[:5]}"
-        )
-        if bail:
-            return False
-    if matrix_inconsistent:
-        errors.append(
-            f"[{family_ps}] WIDTH_META x WEIGHT_META inconsistent non-RIBBI prefixes: {matrix_inconsistent}"
-        )
-        if bail:
-            return False
-    return True
 
 
 def _check_wdth100_advance_widths(
@@ -699,9 +400,11 @@ def verify_style(
         return errors
     o_cmap, glyph_pairs, g2c = cmap_res
 
-    if not _check_opentype_table_invariants(family_ps, o_font, errors, bail):
+    if not check_opentype_table_invariants(family_ps, o_font, errors, bail):
         return errors
-    if not _check_gdi_naming_matrix(region, style, family_ps, errors, bail):
+    if not check_gpos_gdef_invariants(family_ps, o_font, errors, bail):
+        return errors
+    if not check_gdi_naming_matrix(region, style, family_ps, errors, bail):
         return errors
 
     if check_static:

@@ -28,7 +28,7 @@ from fontTools.varLib.varStore import VarStoreInstancer
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import itertools
 
-from scripts.build.vf_tables import HORIZONTAL_GPOS_FEATURES
+from scripts.build.vf_gpos import HORIZONTAL_GPOS_FEATURES
 from scripts.config import (
     REGIONS,
     STYLES,
