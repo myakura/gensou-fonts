@@ -1,31 +1,163 @@
+import contextlib
 import copy
+import io
 import sys
 import types
 import unittest
 from pathlib import Path
 
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables import otTables as ot
+from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 from fontTools.ttLib.tables.otBase import ValueRecord
+from fontTools.varLib import build as varLib_build
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.build.vf_gpos import build_master_gpos_gdef
 from scripts.build.vf_synthesis import eval_avar_wght
 from scripts.build.vf_tables import (
     assemble_master_ttfonts,
-    build_master_gpos_gdef,
+    build_designspace,
     validate_upstream_vf_structure,
 )
-from scripts.config import STYLES, VF_MASTER_WEIGHTS, VF_MASTER_WIDTHS, MasterKey
+from scripts.config import (
+    REGIONS,
+    STYLES,
+    VF_MASTER_WEIGHTS,
+    VF_MASTER_WIDTHS,
+    MasterKey,
+)
+from scripts.verify.verify_tables import check_gpos_gdef_invariants
+
+
+def _set_cmap(font: TTFont, cmap: dict[int, str]) -> None:
+    cmap_tbl = newTable("cmap")
+    cmap_sub = CmapSubtable.newSubtable(4)
+    cmap_sub.platformID = 3
+    cmap_sub.platEncID = 1
+    cmap_sub.language = 0
+    cmap_sub.cmap = dict(cmap)
+    cmap_tbl.tableVersion = 0
+    cmap_tbl.tables = [cmap_sub]
+    font["cmap"] = cmap_tbl
+
+
+def _make_single_pos_fmt2(specs: list[tuple[str, int, int]]) -> ot.SinglePos:
+    st = ot.SinglePos()
+    st.Format = 2
+    st.ValueFormat = 5
+    st.Coverage = ot.Coverage()
+    st.Coverage.glyphs = [g for g, _, _ in specs]
+    st.Value = []
+    for _, xp, xa in specs:
+        vr = ValueRecord(5)
+        vr.XPlacement = xp
+        vr.XAdvance = xa
+        st.Value.append(vr)
+    st.ValueCount = len(st.Value)
+    return st
+
+
+def _make_ext_pair_pos_fmt1(pairs: list[tuple[str, str, int]]) -> ot.ExtensionPos:
+    ext = ot.ExtensionPos()
+    ext.Format = 1
+    ext.ExtensionLookupType = 2
+    st = ot.PairPos()
+    st.Format = 1
+    st.ValueFormat1 = 4
+    st.ValueFormat2 = 0
+    st.Coverage = ot.Coverage()
+    st.Coverage.glyphs = [g1 for g1, _, _ in pairs]
+    st.PairSet = []
+    for _, g2, xa in pairs:
+        ps = ot.PairSet()
+        pvr = ot.PairValueRecord()
+        pvr.SecondGlyph = g2
+        pvr.Value1 = ValueRecord(4)
+        pvr.Value1.XAdvance = xa
+        pvr.Value2 = None
+        ps.PairValueRecord = [pvr]
+        ps.PairValueCount = 1
+        st.PairSet.append(ps)
+    st.PairSetCount = len(st.PairSet)
+    ext.ExtSubTable = st
+    return ext
+
+
+def _make_ext_pair_pos_fmt2(
+    cov_glyphs: list[str],
+    cdef1: dict[str, int],
+    cdef2: dict[str, int],
+    c1_cnt: int,
+    c2_cnt: int,
+    xa: int,
+) -> ot.ExtensionPos:
+    ext = ot.ExtensionPos()
+    ext.Format = 1
+    ext.ExtensionLookupType = 2
+    st = ot.PairPos()
+    st.Format = 2
+    st.ValueFormat1 = 4
+    st.ValueFormat2 = 0
+    st.Coverage = ot.Coverage()
+    st.Coverage.glyphs = list(cov_glyphs)
+    st.ClassDef1 = ot.ClassDef()
+    st.ClassDef1.classDefs = dict(cdef1)
+    st.ClassDef2 = ot.ClassDef()
+    st.ClassDef2.classDefs = dict(cdef2)
+    st.Class1Count = c1_cnt
+    st.Class2Count = c2_cnt
+    st.Class1Record = []
+    for _ in range(c1_cnt):
+        c1r = ot.Class1Record()
+        c1r.Class2Record = []
+        for _ in range(c2_cnt):
+            c2r = ot.Class2Record()
+            c2r.Value1 = ValueRecord(4)
+            c2r.Value1.XAdvance = xa
+            c2r.Value2 = None
+            c1r.Class2Record.append(c2r)
+        st.Class1Record.append(c1r)
+    ext.ExtSubTable = st
+    return ext
+
+
+def _set_feature_records(
+    gpos_ot: ot.GPOS, feat_specs: list[tuple[str, list[int]]]
+) -> None:
+    gpos_ot.FeatureList = ot.FeatureList()
+    gpos_ot.FeatureList.FeatureRecord = []
+    for tag, indices in feat_specs:
+        fr = ot.FeatureRecord()
+        fr.FeatureTag = tag
+        fr.Feature = ot.Feature()
+        fr.Feature.FeatureParams = None
+        fr.Feature.LookupListIndex = list(indices)
+        fr.Feature.LookupCount = len(indices)
+        gpos_ot.FeatureList.FeatureRecord.append(fr)
+    gpos_ot.FeatureList.FeatureCount = len(feat_specs)
 
 
 def _make_synthetic_upstream_font() -> TTFont:
-    font = TTFont()
+    fb = FontBuilder(unitsPerEm=1000, isTTF=True)
+    fb.setupGlyphOrder([".notdef", "a"])
+    fb.setupCharacterMap({0x61: "a"})
+    fb.setupGlyf({".notdef": TTGlyphPen(None).glyph(), "a": TTGlyphPen(None).glyph()})
+    fb.setupHorizontalMetrics({".notdef": (500, 0), "a": (1000, 0)})
+    fb.setupHorizontalHeader(ascent=880, descent=-120)
+    fb.setupNameTable({"familyName": "Tiny", "styleName": "Regular"})
+    fb.setupOS2()
+    fb.setupPost()
+    font = fb.font
 
     fvar = newTable("fvar")
-    ax = types.SimpleNamespace(
-        axisTag="wght", minValue=250.0, defaultValue=250.0, maxValue=900.0
-    )
-    fvar.axes = [ax]
+    fvar.axes = [
+        types.SimpleNamespace(
+            axisTag="wght", minValue=250.0, defaultValue=250.0, maxValue=900.0
+        )
+    ]
     font["fvar"] = fvar
 
     avar = newTable("avar")
@@ -128,32 +260,12 @@ def _make_synthetic_upstream_font() -> TTFont:
         lkp = ot.Lookup()
         lkp.LookupType = 9
         lkp.LookupFlag = 0
-        ext = ot.ExtensionPos()
-        ext.Format = 1
-        ext.ExtensionLookupType = 2
-        st = ot.PairPos()
-        st.Format = 1
-        st.ValueFormat1 = 4
-        st.ValueFormat2 = 0
-        st.Coverage = ot.Coverage()
-        st.Coverage.glyphs = ["a"]
-        ps = ot.PairSet()
-        pvr = ot.PairValueRecord()
-        pvr.SecondGlyph = "a"
-        vr1 = ValueRecord(4)
-        vr1.XAdvance = -20
+        ext = _make_ext_pair_pos_fmt1([("a", "a", -20)])
         dev = ot.Device()
         dev.DeltaFormat = 0x8000
         dev.StartSize = 0
         dev.EndSize = 0
-        vr1.XAdvDevice = dev
-        pvr.Value1 = vr1
-        pvr.Value2 = None
-        ps.PairValueRecord = [pvr]
-        ps.PairValueCount = 1
-        st.PairSet = [ps]
-        st.PairSetCount = 1
-        ext.ExtSubTable = st
+        ext.ExtSubTable.PairSet[0].PairValueRecord[0].Value1.XAdvDevice = dev
         lkp.SubTable = [ext]
         lkp.SubTableCount = 1
         return lkp
@@ -176,28 +288,18 @@ def _make_synthetic_upstream_font() -> TTFont:
         _make_single_lookup(),  # 6: palt
     ]
     gpos_ot.LookupList.LookupCount = len(gpos_ot.LookupList.Lookup)
-
-    feat_specs = [
-        ("halt", [4]),
-        ("kern", [5]),
-        ("mark", [0, 1]),
-        ("palt", [6]),
-        ("vert", [2, 3]),
-    ]
-    gpos_ot.FeatureList = ot.FeatureList()
-    gpos_ot.FeatureList.FeatureRecord = []
-    for tag, indices in feat_specs:
-        fr = ot.FeatureRecord()
-        fr.FeatureTag = tag
-        fr.Feature = ot.Feature()
-        fr.Feature.FeatureParams = None
-        fr.Feature.LookupListIndex = list(indices)
-        fr.Feature.LookupCount = len(indices)
-        gpos_ot.FeatureList.FeatureRecord.append(fr)
-    gpos_ot.FeatureList.FeatureCount = len(gpos_ot.FeatureList.FeatureRecord)
+    _set_feature_records(
+        gpos_ot,
+        [
+            ("halt", [4]),
+            ("kern", [5]),
+            ("mark", [0, 1]),
+            ("palt", [6]),
+            ("vert", [2, 3]),
+        ],
+    )
     gpos_tbl.table = gpos_ot
     font["GPOS"] = gpos_tbl
-
     return font
 
 
@@ -221,9 +323,8 @@ class UpstreamGposValidationTest(unittest.TestCase):
             for w, d in self.master_keys
         }
 
-    def test_valid_upstream_font_passes_validation_and_build(self) -> None:
-        validate_upstream_vf_structure(self.font)
-        res = build_master_gpos_gdef(
+    def _build_default(self) -> dict[MasterKey, tuple[object, object]]:
+        return build_master_gpos_gdef(
             self.font,
             [".notdef", "a"],
             {0x61: "a"},
@@ -233,7 +334,10 @@ class UpstreamGposValidationTest(unittest.TestCase):
             self.sidebearings,
             self.hmtx_per_master,
         )
-        self.assertEqual(len(res), len(self.master_keys))
+
+    def test_valid_upstream_font_passes_validation_and_build(self) -> None:
+        validate_upstream_vf_structure(self.font)
+        self.assertEqual(len(self._build_default()), len(self.master_keys))
 
     def test_moved_kern_lookup_raises_error_with_feature_tag(self) -> None:
         for fr in self.font["GPOS"].table.FeatureList.FeatureRecord:
@@ -242,16 +346,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "kern"):
             validate_upstream_vf_structure(self.font)
         with self.assertRaisesRegex(ValueError, "kern"):
-            build_master_gpos_gdef(
-                self.font,
-                [".notdef", "a"],
-                {0x61: "a"},
-                self.master_keys,
-                self.avar_t,
-                self.style,
-                self.sidebearings,
-                self.hmtx_per_master,
-            )
+            self._build_default()
 
     def test_second_mark_subtable_raises_error_with_feature_tag(self) -> None:
         mark_lookup = self.font["GPOS"].table.LookupList.Lookup[0]
@@ -260,32 +355,14 @@ class UpstreamGposValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mark"):
             validate_upstream_vf_structure(self.font)
         with self.assertRaisesRegex(ValueError, "mark"):
-            build_master_gpos_gdef(
-                self.font,
-                [".notdef", "a"],
-                {0x61: "a"},
-                self.master_keys,
-                self.avar_t,
-                self.style,
-                self.sidebearings,
-                self.hmtx_per_master,
-            )
+            self._build_default()
 
     def test_nonzero_lookup_flag_raises_error_with_lookup_flag(self) -> None:
         self.font["GPOS"].table.LookupList.Lookup[5].LookupFlag = 8
         with self.assertRaisesRegex(ValueError, "LookupFlag"):
             validate_upstream_vf_structure(self.font)
         with self.assertRaisesRegex(ValueError, "LookupFlag"):
-            build_master_gpos_gdef(
-                self.font,
-                [".notdef", "a"],
-                {0x61: "a"},
-                self.master_keys,
-                self.avar_t,
-                self.style,
-                self.sidebearings,
-                self.hmtx_per_master,
-            )
+            self._build_default()
 
     def test_extra_gdef_varstore_region_raises_error(self) -> None:
         vs = self.font["GDEF"].table.VarStore
@@ -315,31 +392,13 @@ class UpstreamGposValidationTest(unittest.TestCase):
         st = self.font["GPOS"].table.LookupList.Lookup[0].SubTable[0]
         st.MarkCoverage.glyphs.append("extra_glyph")
         with self.assertRaises(ValueError):
-            build_master_gpos_gdef(
-                self.font,
-                [".notdef", "a"],
-                {0x61: "a"},
-                self.master_keys,
-                self.avar_t,
-                self.style,
-                self.sidebearings,
-                self.hmtx_per_master,
-            )
+            self._build_default()
 
     def test_multi_item_varstore_delta_raises_error_in_eval_vr(self) -> None:
         vs = self.font["GDEF"].table.VarStore
         vs.VarData[0].Item[0].append(10)
         with self.assertRaisesRegex(ValueError, "VarStore"):
-            build_master_gpos_gdef(
-                self.font,
-                [".notdef", "a"],
-                {0x61: "a"},
-                self.master_keys,
-                self.avar_t,
-                self.style,
-                self.sidebearings,
-                self.hmtx_per_master,
-            )
+            self._build_default()
 
     def test_kern_condensation_scale_uses_is_fullwidth_kana_across_formats_1_and_2(
         self,
@@ -367,72 +426,21 @@ class UpstreamGposValidationTest(unittest.TestCase):
             g: {w: (50.0, 50.0, 35.0, 35.0) for w in VF_MASTER_WEIGHTS}
             for g in glyph_order
         }
-
-        ext1 = ot.ExtensionPos()
-        ext1.Format = 1
-        ext1.ExtensionLookupType = 2
-        st1 = ot.PairPos()
-        st1.Format = 1
-        st1.ValueFormat1 = 4
-        st1.ValueFormat2 = 0
-        st1.Coverage = ot.Coverage()
-        st1.Coverage.glyphs = ["ff", "a_small_hira", "prolonged"]
-        ps_ff = ot.PairSet()
-        pvr_ff = ot.PairValueRecord()
-        pvr_ff.SecondGlyph = "adieresis"
-        pvr_ff.Value1 = ValueRecord(4)
-        pvr_ff.Value1.XAdvance = -100
-        pvr_ff.Value2 = None
-        ps_ff.PairValueRecord = [pvr_ff]
-        ps_ff.PairValueCount = 1
-        ps_kana = ot.PairSet()
-        pvr_kana = ot.PairValueRecord()
-        pvr_kana.SecondGlyph = "a_hira"
-        pvr_kana.Value1 = ValueRecord(4)
-        pvr_kana.Value1.XAdvance = -100
-        pvr_kana.Value2 = None
-        ps_kana.PairValueRecord = [pvr_kana]
-        ps_kana.PairValueCount = 1
-        ps_prolonged = ot.PairSet()
-        pvr_prolonged = ot.PairValueRecord()
-        pvr_prolonged.SecondGlyph = "comma_jp"
-        pvr_prolonged.Value1 = ValueRecord(4)
-        pvr_prolonged.Value1.XAdvance = -100
-        pvr_prolonged.Value2 = None
-        ps_prolonged.PairValueRecord = [pvr_prolonged]
-        ps_prolonged.PairValueCount = 1
-        st1.PairSet = [ps_ff, ps_kana, ps_prolonged]
-        st1.PairSetCount = 3
-        ext1.ExtSubTable = st1
-
-        ext2 = ot.ExtensionPos()
-        ext2.Format = 1
-        ext2.ExtensionLookupType = 2
-        st2 = ot.PairPos()
-        st2.Format = 2
-        st2.ValueFormat1 = 4
-        st2.ValueFormat2 = 0
-        st2.Coverage = ot.Coverage()
-        st2.Coverage.glyphs = ["a_hira", "prolonged"]
-        st2.ClassDef1 = ot.ClassDef()
-        st2.ClassDef1.classDefs = {"a_hira": 1, "prolonged": 2}
-        st2.ClassDef2 = ot.ClassDef()
-        st2.ClassDef2.classDefs = {"a_small_hira": 1, "comma_jp": 2}
-        st2.Class1Count = 3
-        st2.Class2Count = 3
-        st2.Class1Record = []
-        for _ in range(3):
-            c1r = ot.Class1Record()
-            c1r.Class2Record = []
-            for _ in range(3):
-                c2r = ot.Class2Record()
-                c2r.Value1 = ValueRecord(4)
-                c2r.Value1.XAdvance = -100
-                c2r.Value2 = None
-                c1r.Class2Record.append(c2r)
-            st2.Class1Record.append(c1r)
-        ext2.ExtSubTable = st2
-
+        ext1 = _make_ext_pair_pos_fmt1(
+            [
+                ("ff", "adieresis", -100),
+                ("a_small_hira", "a_hira", -100),
+                ("prolonged", "comma_jp", -100),
+            ]
+        )
+        ext2 = _make_ext_pair_pos_fmt2(
+            ["a_hira", "prolonged"],
+            {"a_hira": 1, "prolonged": 2},
+            {"a_small_hira": 1, "comma_jp": 2},
+            3,
+            3,
+            -100,
+        )
         kern_lkp = self.font["GPOS"].table.LookupList.Lookup[5]
         kern_lkp.SubTable = [ext1, ext2]
         kern_lkp.SubTableCount = 2
@@ -452,10 +460,9 @@ class UpstreamGposValidationTest(unittest.TestCase):
             hmtx_per_master,
         )
         _, gpos_70 = res[(400.0, 70.0)]
-        out_kern_subtables = [
+        out_st1, out_st2 = [
             ext.ExtSubTable for ext in gpos_70.table.LookupList.Lookup[3].SubTable
         ]
-        out_st1, out_st2 = out_kern_subtables
 
         fmt1_by_first = {
             g1: {pvr.SecondGlyph: pvr.Value1.XAdvance for pvr in ps.PairValueRecord}
@@ -467,31 +474,22 @@ class UpstreamGposValidationTest(unittest.TestCase):
             self.assertEqual(fmt1_by_first["a_small_hira"]["a_hira"], -35)
         with self.subTest("Format 1 prolonged + comma"):
             self.assertEqual(fmt1_by_first["prolonged"]["comma_jp"], -76)
-
         with self.subTest("Format 2 both classes contain kana"):
             self.assertEqual(
-                out_st2.Class1Record[1].Class2Record[1].Value1.XAdvance,
-                -35,
+                out_st2.Class1Record[1].Class2Record[1].Value1.XAdvance, -35
             )
         with self.subTest("Format 2 one class contains kana"):
             self.assertEqual(
-                out_st2.Class1Record[1].Class2Record[2].Value1.XAdvance,
-                -35,
+                out_st2.Class1Record[1].Class2Record[2].Value1.XAdvance, -35
             )
         with self.subTest("Format 2 neither class contains kana (prolonged + comma)"):
             self.assertEqual(
-                out_st2.Class1Record[2].Class2Record[2].Value1.XAdvance,
-                -76,
+                out_st2.Class1Record[2].Class2Record[2].Value1.XAdvance, -76
             )
 
-    def test_halt_wdth70_reaches_half_cell_target_without_double_attenuation(
+    def test_halt_wdth70_reaches_half_cell_target_and_passes_gpos_gdef_invariants(
         self,
     ) -> None:
-        # Metrics and upstream halt/palt records taken from issue #43 and docs/limitations.md:
-        # SourceHanSansJP-VF.otf maps full-width yakumono (adv100=1000) to 0.5 em (500 UPM,
-        # XAdvance=-500) at wdth=100, with XPlacement=-500 (opening), 0 (closing), or -250
-        # (centered). At wdth=70 (target_wdth_ratio=0.70 -> 350 UPM half-cell target),
-        # transform_condensed_glyph has already trimmed base hmtx advances to 455/543/566/479.
         glyph_order = [
             ".notdef",
             "a",
@@ -530,15 +528,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
             "uni2027": 566,
             "uni300C": 479,
         }
-        adv_100_map = {
-            ".notdef": 500,
-            "a": 1000,
-            "uniFF08": 1000,
-            "uniFF09": 1000,
-            "uniFF1A": 1000,
-            "uni2027": 1000,
-            "uni300C": 1000,
-        }
+        adv_100_map = {g: (500 if g == ".notdef" else 1000) for g in glyph_order}
         hmtx_per_master = {
             (w, d): {
                 g: (adv_100_map[g] if d == 100.0 else adv_70_map[g], 0)
@@ -547,57 +537,23 @@ class UpstreamGposValidationTest(unittest.TestCase):
             for w, d in self.master_keys
         }
 
-        halt_specs = [
-            ("uniFF08", -500, -500),
-            ("uniFF09", 0, -500),
-            ("uniFF1A", -250, -500),
-            ("uni2027", -250, -500),
-            ("uni300C", -500, -500),
+        self.font["GPOS"].table.LookupList.Lookup[4].SubTable = [
+            _make_single_pos_fmt2(
+                [
+                    ("uniFF08", -500, -500),
+                    ("uniFF09", 0, -500),
+                    ("uniFF1A", -250, -500),
+                    ("uni2027", -250, -500),
+                    ("uni300C", -500, -500),
+                ]
+            )
         ]
-        st_halt = ot.SinglePos()
-        st_halt.Format = 2
-        st_halt.ValueFormat = 5
-        st_halt.Coverage = ot.Coverage()
-        st_halt.Coverage.glyphs = [g for g, _, _ in halt_specs]
-        st_halt.Value = []
-        for _, xp, xa in halt_specs:
-            vr = ValueRecord(5)
-            vr.XPlacement = xp
-            vr.XAdvance = xa
-            st_halt.Value.append(vr)
-        st_halt.ValueCount = len(st_halt.Value)
-        self.font["GPOS"].table.LookupList.Lookup[4].SubTable = [st_halt]
-
-        # Also configure palt on uniFF08 (-649, -649) to confirm palt still scales by rl/rr
-        # per docs/limitations.md: round(-649 * (195.0 / 695.0)) == -182.
-        st_palt = ot.SinglePos()
-        st_palt.Format = 2
-        st_palt.ValueFormat = 5
-        st_palt.Coverage = ot.Coverage()
-        st_palt.Coverage.glyphs = ["uniFF08"]
-        vr_palt = ValueRecord(5)
-        vr_palt.XPlacement = -649
-        vr_palt.XAdvance = -649
-        st_palt.Value = [vr_palt]
-        st_palt.ValueCount = 1
-        self.font["GPOS"].table.LookupList.Lookup[6].SubTable = [st_palt]
+        self.font["GPOS"].table.LookupList.Lookup[6].SubTable = [
+            _make_single_pos_fmt2([("uniFF08", -649, -649)])
+        ]
 
         template = copy.deepcopy(self.font)
-        cmap_tbl = newTable("cmap")
-        cmap_sub = ot.cmap_format_4(4) if hasattr(ot, "cmap_format_4") else None
-        from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
-
-        cmap_sub = CmapSubtable.newSubtable(4)
-        cmap_sub.platformID = 3
-        cmap_sub.platEncID = 1
-        cmap_sub.language = 0
-        cmap_sub.cmap = dict(cmap)
-        cmap_tbl.tableVersion = 0
-        cmap_tbl.tables = [cmap_sub]
-        template["cmap"] = cmap_tbl
-        template["name"] = newTable("name")
-        template["name"].names = []
-        template["post"] = newTable("post")
+        _set_cmap(template, cmap)
 
         masters = assemble_master_ttfonts(
             template,
@@ -607,8 +563,11 @@ class UpstreamGposValidationTest(unittest.TestCase):
             style=self.style,
             sidebearings_by_glyph=sidebearings,
         )
-        m70 = masters[(400.0, 70.0)]
-        gpos70 = m70["GPOS"].table
+        empty_glyph = TTGlyphPen(None).glyph()
+        for mf in masters.values():
+            mf["glyf"].glyphs = dict.fromkeys(glyph_order, empty_glyph)
+
+        gpos70 = masters[(400.0, 70.0)]["GPOS"].table
         halt_li = next(
             fr.Feature.LookupListIndex[0]
             for fr in gpos70.FeatureList.FeatureRecord
@@ -634,105 +593,81 @@ class UpstreamGposValidationTest(unittest.TestCase):
         for g, (exp_xp, exp_xa) in expected_halt_70.items():
             with self.subTest(glyph=g):
                 xp_got, xa_got = halt_by_glyph[g]
-                self.assertEqual(
-                    adv_70_map[g] + xa_got,
-                    350,
-                    f"{g}: expected 350 UPM halt advance at wdth=70, got {adv_70_map[g] + xa_got}",
-                )
+                self.assertEqual(adv_70_map[g] + xa_got, 350)
                 self.assertEqual((xp_got, xa_got), (exp_xp, exp_xa))
 
-        palt_st = gpos70.LookupList.Lookup[palt_li].SubTable[0]
-        palt_vr = palt_st.Value[0]
+        palt_vr = gpos70.LookupList.Lookup[palt_li].SubTable[0].Value[0]
         self.assertEqual((palt_vr.XPlacement, palt_vr.XAdvance), (-182, -182))
+
+        # Verify the real varLib-merged 2-axis GDEF.VarStore + GPOS through check_gpos_gdef_invariants.
+        ds = build_designspace(self.master_keys, masters, REGIONS["jp"], self.style)
+        vf, _, _ = varLib_build(ds, exclude=["STAT", "avar", "gvar"])
+        errs_ok: list[str] = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(
+                check_gpos_gdef_invariants("GenSouSansJP", vf, errs_ok, bail=False)
+            )
+        self.assertEqual(errs_ok, [])
+
+        vf_bad_halt = copy.deepcopy(vf)
+        vf_bad_halt["GPOS"].table.LookupList.Lookup[halt_li].SubTable[0].Value[
+            0
+        ].XAdvDevice = None
+        errs_halt: list[str] = []
+        check_gpos_gdef_invariants("GenSouSansJP", vf_bad_halt, errs_halt, bail=False)
+        self.assertTrue(any("halt wdth=70" in e for e in errs_halt), errs_halt)
+
+        vf_bad_li = copy.deepcopy(vf)
+        vf_bad_li["GPOS"].table.FeatureList.FeatureRecord[
+            0
+        ].Feature.LookupListIndex = []
+        errs_li: list[str] = []
+        check_gpos_gdef_invariants("GenSouSansJP", vf_bad_li, errs_li, bail=False)
+        self.assertTrue(
+            any("Invalid GPOS lookup layout" in e for e in errs_li), errs_li
+        )
 
     def test_non_jp_horizontal_lookup_indices_succeed_and_reject_invalid_layouts(
         self,
     ) -> None:
-        # Reorder LookupList to non-JP indices (including 2 kern lookups and vertical
-        # lookups interspersed) so FeatureList drives lookup resolution dynamically:
-        #   0: palt (SinglePos), 1: vpal (SinglePos, vertical), 2: halt (SinglePos),
-        #   3: kern #1 (PairPos), 4: vkrn (PairPos, vertical), 5: kern #2 (PairPos),
-        #   6: mark #1 (MarkBasePos), 7: mark #2 (MarkBasePos)
-        orig_lookups = self.font["GPOS"].table.LookupList.Lookup
-        lkp_mark0 = copy.deepcopy(orig_lookups[0])
-        lkp_mark1 = copy.deepcopy(orig_lookups[1])
-        lkp_halt = copy.deepcopy(orig_lookups[4])
-        lkp_kern0 = copy.deepcopy(orig_lookups[5])
-        lkp_kern1 = copy.deepcopy(orig_lookups[5])
-        lkp_palt = copy.deepcopy(orig_lookups[6])
-        lkp_vpal = copy.deepcopy(orig_lookups[2])
-        lkp_vkrn = copy.deepcopy(orig_lookups[5])
-
+        orig = self.font["GPOS"].table.LookupList.Lookup
         gpos_ot = self.font["GPOS"].table
         gpos_ot.LookupList.Lookup = [
-            lkp_palt,  # 0
-            lkp_vpal,  # 1
-            lkp_halt,  # 2
-            lkp_kern0,  # 3
-            lkp_vkrn,  # 4
-            lkp_kern1,  # 5
-            lkp_mark0,  # 6
-            lkp_mark1,  # 7
+            copy.deepcopy(orig[6]),  # 0: palt
+            copy.deepcopy(orig[2]),  # 1: vpal
+            copy.deepcopy(orig[4]),  # 2: halt
+            copy.deepcopy(orig[5]),  # 3: kern #1
+            copy.deepcopy(orig[5]),  # 4: vkrn
+            copy.deepcopy(orig[5]),  # 5: kern #2
+            copy.deepcopy(orig[0]),  # 6: mark #1
+            copy.deepcopy(orig[1]),  # 7: mark #2
         ]
         gpos_ot.LookupList.LookupCount = 8
-
-        feat_specs = [
-            ("palt", [0]),
-            ("palt", [0]),  # duplicate FeatureRecord for a second Script/LangSys
-            ("halt", [2]),
-            ("kern", [3, 5]),
-            ("mark", [6, 7]),
-            ("vpal", [1]),
-            ("vkrn", [4]),
-        ]
-        gpos_ot.FeatureList.FeatureRecord = []
-        for tag, indices in feat_specs:
-            fr = ot.FeatureRecord()
-            fr.FeatureTag = tag
-            fr.Feature = ot.Feature()
-            fr.Feature.FeatureParams = None
-            fr.Feature.LookupListIndex = list(indices)
-            fr.Feature.LookupCount = len(indices)
-            gpos_ot.FeatureList.FeatureRecord.append(fr)
-        gpos_ot.FeatureList.FeatureCount = len(feat_specs)
+        _set_feature_records(
+            gpos_ot,
+            [
+                ("palt", [0]),
+                ("palt", [0]),
+                ("halt", [2]),
+                ("kern", [3, 5]),
+                ("mark", [6, 7]),
+                ("vpal", [1]),
+                ("vkrn", [4]),
+            ],
+        )
 
         validate_upstream_vf_structure(self.font)
-
-        template = copy.deepcopy(self.font)
-        from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
-
-        cmap_tbl = newTable("cmap")
-        cmap_sub = CmapSubtable.newSubtable(4)
-        cmap_sub.platformID = 3
-        cmap_sub.platEncID = 1
-        cmap_sub.language = 0
-        cmap_sub.cmap = {0x61: "a"}
-        cmap_tbl.tableVersion = 0
-        cmap_tbl.tables = [cmap_sub]
-        template["cmap"] = cmap_tbl
-        template["name"] = newTable("name")
-        template["name"].names = []
-        template["post"] = newTable("post")
-        hmtx_per_master = {
-            (w, d): {
-                ".notdef": (500 if d == 100.0 else 350, 0),
-                "a": (1000 if d == 100.0 else 700, 0),
-            }
-            for w, d in self.master_keys
-        }
         masters = assemble_master_ttfonts(
-            template,
+            copy.deepcopy(self.font),
             [".notdef", "a"],
             self.master_keys,
-            hmtx_per_master,
+            self.hmtx_per_master,
             style=self.style,
             sidebearings_by_glyph=self.sidebearings,
         )
         out_gpos = masters[(400.0, 100.0)]["GPOS"].table
-        # Upstream LookupList order [0 (palt), 2 (halt), 3 (kern), 5 (kern), 6 (mark), 7 (mark)]
-        # maps 1:1 to synthesized LookupList indices [0, 1, 2, 3, 4, 5].
         self.assertEqual(len(out_gpos.LookupList.Lookup), 6)
-        by_tag = {}
+        by_tag: dict[str, list[list[int]]] = {}
         for fr in out_gpos.FeatureList.FeatureRecord:
             by_tag.setdefault(fr.FeatureTag, []).append(
                 list(fr.Feature.LookupListIndex)
@@ -744,7 +679,6 @@ class UpstreamGposValidationTest(unittest.TestCase):
         self.assertNotIn("vpal", by_tag)
         self.assertNotIn("vkrn", by_tag)
 
-        # Empty LookupListIndex on a horizontal feature must be rejected.
         bad_empty = copy.deepcopy(self.font)
         bad_empty["GPOS"].table.FeatureList.FeatureRecord[
             2
@@ -752,7 +686,6 @@ class UpstreamGposValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "halt"):
             validate_upstream_vf_structure(bad_empty)
 
-        # Sharing a lookup index between halt and palt must be rejected.
         bad_shared = copy.deepcopy(self.font)
         bad_shared["GPOS"].table.FeatureList.FeatureRecord[
             2

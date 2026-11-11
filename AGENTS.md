@@ -27,7 +27,7 @@ GenSou Fonts (`gensou-fonts`) is a Python build and verification pipeline that s
 ## Domain guides
 
 * Read [.agents/docs/glyph-synthesis-and-metrics.md](.agents/docs/glyph-synthesis-and-metrics.md) when modifying outline condensation, cubic-to-quadratic conversion, or sidebearing checks in `scripts/build/vf_synthesis.py` or `scripts/verify/verify_glyphs.py`.
-* Read [.agents/docs/opentype-tables-and-naming.md](.agents/docs/opentype-tables-and-naming.md) when modifying variation tables (`avar`, `STAT`, `fvar`), `name` records, or static instantiation in `scripts/build/vf_tables.py` or `scripts/build/export_static.py`.
-* Read [.agents/docs/verification-and-release.md](.agents/docs/verification-and-release.md) when modifying verification checks or release packaging in `scripts/verify/verify.py`, `scripts/verify/verify_contracts.py`, or `scripts/tools/package_release.py`.
+* Read [.agents/docs/opentype-tables-and-naming.md](.agents/docs/opentype-tables-and-naming.md) when modifying variation or layout tables (`avar`, `STAT`, `fvar`, `GPOS`, `GDEF`), `name` records, or static instantiation in `scripts/build/vf_tables.py`, `scripts/build/vf_gpos.py`, `scripts/build/export_static.py`, or `scripts/verify/verify_tables.py`.
+* Read [.agents/docs/verification-and-release.md](.agents/docs/verification-and-release.md) when modifying verification checks or release packaging in `scripts/verify/verify.py`, `scripts/verify/verify_tables.py`, `scripts/verify/verify_contracts.py`, or `scripts/tools/package_release.py`.
 * Read [sources/README.md](sources/README.md) when checking upstream Source Han OTF specifications, glyph counts, or SHA-256 pins.
 * Read [docs/limitations.md](docs/limitations.md) when checking which OpenType tables are omitted from `v0.100`.

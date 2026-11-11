@@ -394,7 +394,9 @@ FONT_VERSION = "0.100"
 # Fixed release epoch (2026-01-01T00:00:00Z); update together with FONT_VERSION.
 FONT_SOURCE_DATE_EPOCH = 1767225600
 
-# Width metadata: wdth -> (en_full, ps_short, os2_usWidthClass)
+# Width metadata: wdth -> (en_full, ps_short, os2_usWidthClass).
+# Includes extra widths (such as 94 Narrow) for on-demand `export_static.py --wdth` exports;
+# `DEFAULT_STATIC_WIDTHS` and `VF_NAMED_WIDTHS` use only the 4 `-Condensed` presets (`70, 75, 80, 88`).
 WIDTH_META: dict[int, WidthInfo] = {
     70: ("ExtraCondensed", "ExtraCond", 2),
     75: ("Condensed", "Cond", 3),
@@ -426,7 +428,7 @@ WEIGHT_META: dict[int, WeightInfo] = {
 DEFAULT_STATIC_WIDTHS = [70, 75, 80, 88]
 DEFAULT_STATIC_WEIGHTS = [400, 500, 700, 900]
 
-VF_NAMED_WIDTHS = [70, 75, 80, 88, 94, 100]
+VF_NAMED_WIDTHS = [70, 75, 80, 88, 100]
 VF_NAMED_WEIGHTS = [250, 300, 400, 500, 600, 700, 900]
 VF_MASTER_WEIGHTS = [250.0, 400.0, 900.0]
 VF_MASTER_WIDTHS = [100.0, 70.0]
