@@ -233,7 +233,6 @@ def _check_kanji_sidebearings(
         f"  [INFO] CJK Unified Ideographs ({len(kanji_glyphs)} glyphs) lsb+rsb summary:"
     )
     loc_idx = 0
-    sums_at_100: dict[int, np.ndarray] = {}
     for wdth in reversed(VF_NAMED_WIDTHS):
         parts: list[str] = []
         for wght in (400, 700, 900):
@@ -246,26 +245,14 @@ def _check_kanji_sidebearings(
                 if bail:
                     return False
             arr = np.array(sums, dtype=np.float64)
-            if wdth == 100:
-                sums_at_100[wght] = arr
             neg_count = int(np.sum(arr < 0))
             min_val = float(np.min(arr)) if len(arr) > 0 else 0.0
-            if wdth < 100:
-                if wght in sums_at_100:
-                    t_cond = (100.0 - float(wdth)) / 30.0
-                    floor_arr = np.minimum(
-                        0.0,
-                        (1.0 - t_cond) * sums_at_100[wght] + t_cond * min_sb_floor,
-                    )
-                    bad_neg = int(np.sum(arr < floor_arr))
-                else:
-                    bad_neg = neg_count
-                if bad_neg > 0:
-                    errors.append(
-                        f"[{family_ps}] wdth={wdth} wght={wght}: {bad_neg} CJK glyphs have negative lsb+rsb below interpolation floor (min={min_val:.1f})"
-                    )
-                    if bail:
-                        return False
+            if wdth < 100 and neg_count > 0:
+                errors.append(
+                    f"[{family_ps}] wdth={wdth} wght={wght}: {neg_count} CJK glyphs have negative lsb+rsb (min={min_val:.1f})"
+                )
+                if bail:
+                    return False
             if wdth == 70 and min_val < min_sb_floor:
                 errors.append(
                     f"[{family_ps}] wdth=70 wght={wght}: CJK min(lsb+rsb)={min_val:.2f} UPM < floor {min_sb_floor:.1f} UPM"

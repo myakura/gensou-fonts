@@ -155,28 +155,30 @@ class PipelineContractsTest(unittest.TestCase):
                     f"Expected wght=700 STAT error, got: {errors}",
                 )
 
-    def test_vf_named_widths_includes_narrow_94_in_stat_and_fvar(self) -> None:
-        self.assertEqual(VF_NAMED_WIDTHS, [70, 75, 80, 88, 94, 100])
-        self.assertEqual(len(VF_NAMED_WIDTHS) * len(VF_NAMED_WEIGHTS), 42)
+    def test_vf_named_widths_matches_35_condensed_instances_in_stat_and_fvar(
+        self,
+    ) -> None:
+        self.assertEqual(VF_NAMED_WIDTHS, [70, 75, 80, 88, 100])
+        self.assertEqual(len(VF_NAMED_WIDTHS) * len(VF_NAMED_WEIGHTS), 35)
         with (
             tempfile.TemporaryDirectory() as tmp_str,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             vf = _build_minimal_vf_for_invariants(Path(tmp_str))
-            self.assertEqual(len(vf["fvar"].instances), 42)
-            narrow_instances = [
+            self.assertEqual(len(vf["fvar"].instances), 35)
+            semicond_instances = [
                 inst
                 for inst in vf["fvar"].instances
-                if round(float(inst.coordinates["wdth"]), 1) == 94.0
+                if round(float(inst.coordinates["wdth"]), 1) == 88.0
             ]
-            self.assertEqual(len(narrow_instances), 7)
+            self.assertEqual(len(semicond_instances), 7)
             self.assertEqual(
-                vf["name"].getDebugName(narrow_instances[2].subfamilyNameID),
-                "Narrow Regular",
+                vf["name"].getDebugName(semicond_instances[2].subfamilyNameID),
+                "SemiCondensed Regular",
             )
             self.assertEqual(
-                vf["name"].getDebugName(narrow_instances[2].postscriptNameID),
-                "GenSouSansJPNarrow-Regular",
+                vf["name"].getDebugName(semicond_instances[2].postscriptNameID),
+                "GenSouSansJPSemiCond-Regular",
             )
 
             stat_tbl = vf["STAT"].table
@@ -197,7 +199,6 @@ class PipelineContractsTest(unittest.TestCase):
                     (75.0, "Condensed"),
                     (80.0, "MediumCondensed"),
                     (88.0, "SemiCondensed"),
-                    (94.0, "Narrow"),
                     (100.0, "Normal"),
                 ],
             )
@@ -207,7 +208,7 @@ class PipelineContractsTest(unittest.TestCase):
             self.assertTrue(ok)
             self.assertEqual(errors, [])
 
-    def test_opentype_table_invariants_reports_missing_narrow_in_stat_and_fvar(
+    def test_opentype_table_invariants_reports_missing_width_in_stat_and_fvar(
         self,
     ) -> None:
         with (
@@ -218,7 +219,7 @@ class PipelineContractsTest(unittest.TestCase):
             vf["fvar"].instances = [
                 inst
                 for inst in vf["fvar"].instances
-                if round(float(inst.coordinates["wdth"]), 1) != 94.0
+                if round(float(inst.coordinates["wdth"]), 1) != 88.0
             ]
             stat_tbl = vf["STAT"].table
             axis_tags = [ax.AxisTag for ax in stat_tbl.DesignAxisRecord.Axis]
@@ -228,7 +229,7 @@ class PipelineContractsTest(unittest.TestCase):
                 for av in stat_tbl.AxisValueArray.AxisValue
                 if not (
                     getattr(av, "AxisIndex", None) == wdth_idx
-                    and round(float(av.Value), 1) == 94.0
+                    and round(float(av.Value), 1) == 88.0
                 )
             ]
             errors: list[str] = []
@@ -252,7 +253,7 @@ class PipelineContractsTest(unittest.TestCase):
             self.assertIn("[GenSouSansJP] Missing GDEF table", errors)
             self.assertIn("[GenSouSansJP] Missing GPOS table", errors)
 
-    def test_check_kanji_sidebearings_interpolates_upstream_negative_floor_at_wdth94(
+    def test_check_kanji_sidebearings_allows_upstream_negative_at_100_and_rejects_condensed_negative(
         self,
     ) -> None:
         style = STYLES["serif"]
@@ -275,7 +276,7 @@ class PipelineContractsTest(unittest.TestCase):
             return out
 
         # U+9FA2 has -6.0 UPM at wdth=100, wght=900 in SourceHanSerifJP-VF.otf
-        # and condenses to +12.0 UPM at wdth=70 (-2.4 UPM at wdth=94).
+        # and reaches +1.2 UPM at wdth=88 and +12.0 UPM at wdth=70.
         valid_sums = _make_sums((35.0, -6.0), (12.0, 12.0))
         errors: list[str] = []
         with contextlib.redirect_stdout(io.StringIO()):
@@ -285,23 +286,17 @@ class PipelineContractsTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(errors, [])
 
-        # A glyph that starts non-negative (+4.0) at wdth=100 and turns negative (-0.5) at wdth=94 must fail.
-        bad_newly_neg = _make_sums((35.0, 4.0), (12.0, 12.0))
-        idx_94_w900 = list(reversed(VF_NAMED_WIDTHS)).index(94) * 3 + 2
-        bad_newly_neg[idx_94_w900][1] = -0.5
+        idx_88_w900 = list(reversed(VF_NAMED_WIDTHS)).index(88) * 3 + 2
+        bad_sums = _make_sums((35.0, -6.0), (12.0, 12.0))
+        bad_sums[idx_88_w900][1] = -0.5
         errors_neg: list[str] = []
         with contextlib.redirect_stdout(io.StringIO()):
             _check_kanji_sidebearings(
-                style,
-                "GenSouSerifJP",
-                kanji_glyphs,
-                bad_newly_neg,
-                errors_neg,
-                bail=False,
+                style, "GenSouSerifJP", kanji_glyphs, bad_sums, errors_neg, bail=False
             )
         self.assertTrue(
-            any("wdth=94 wght=900" in e for e in errors_neg),
-            f"Expected wdth=94 wght=900 failure, got: {errors_neg}",
+            any("wdth=88 wght=900" in e for e in errors_neg),
+            f"Expected wdth=88 wght=900 failure, got: {errors_neg}",
         )
 
 
