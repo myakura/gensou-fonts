@@ -196,29 +196,6 @@ MAX_SPECIMEN_ROW_HEIGHT_PX = 4096
 MAX_SPECIMEN_PRESETS = 32
 
 
-def validate_presets(presets: Sequence[tuple[float, float]]) -> None:
-    if not presets:
-        raise ValueError("At least one 'wdth:wght' preset is required")
-    if len(presets) > MAX_SPECIMEN_PRESETS:
-        raise ValueError(
-            f"Too many presets ({len(presets)}): maximum is {MAX_SPECIMEN_PRESETS}"
-        )
-    for wdth, wght in presets:
-        validate_axes(wdth, wght)
-
-
-def validate_features(features: Iterable[str]) -> tuple[str, ...]:
-    validated: list[str] = []
-    for tag in features:
-        if tag not in HORIZONTAL_GPOS_FEATURES:
-            raise ValueError(
-                f"Unsupported GPOS feature '{tag}': choose from {sorted(HORIZONTAL_GPOS_FEATURES)}"
-            )
-        if tag not in validated:
-            validated.append(tag)
-    return tuple(validated)
-
-
 def parse_presets(spec: str) -> list[tuple[float, float]]:
     """Parse comma-separated `wdth:wght` pairs such as `100:900,75:900,70:900,70:700`."""
     presets: list[tuple[float, float]] = []
@@ -233,7 +210,14 @@ def parse_presets(spec: str) -> list[tuple[float, float]]:
                 )
             wdth_s, wght_s = part.split(":", 1)
             presets.append((float(wdth_s), float(wght_s)))
-    validate_presets(presets)
+    if not presets:
+        raise ValueError("At least one 'wdth:wght' preset is required")
+    if len(presets) > MAX_SPECIMEN_PRESETS:
+        raise ValueError(
+            f"Too many presets ({len(presets)}): maximum is {MAX_SPECIMEN_PRESETS}"
+        )
+    for wdth, wght in presets:
+        validate_axes(wdth, wght)
     return presets
 
 
@@ -241,13 +225,18 @@ def parse_features(spec: str) -> tuple[str, ...]:
     """Parse comma-separated horizontal GPOS feature tags (e.g. `'palt,kern'`)."""
     if not spec.strip():
         return ()
-    tags: list[str] = []
+    validated: list[str] = []
     for item in spec.split(","):
         tag = item.strip()
         if not tag:
             raise ValueError(f"Empty feature entry in '{spec}'")
-        tags.append(tag)
-    return validate_features(tags)
+        if tag not in HORIZONTAL_GPOS_FEATURES:
+            raise ValueError(
+                f"Unsupported GPOS feature '{tag}': choose from {sorted(HORIZONTAL_GPOS_FEATURES)}"
+            )
+        if tag not in validated:
+            validated.append(tag)
+    return tuple(validated)
 
 
 def render_glyph_diff(
@@ -326,7 +315,7 @@ def render_glyph_diff(
 
 
 def apply_gpos_layout(
-    font_source: bytes | Path,
+    font_bytes: bytes,
     location: Mapping[str, float],
     text: str,
     features: Iterable[str] = (),
@@ -337,10 +326,7 @@ def apply_gpos_layout(
 
     Returns `(gids, x_placements, y_placements, x_advances)` in font design units.
     """
-    enabled = set(validate_features(features))
-    font_bytes = (
-        font_source.read_bytes() if isinstance(font_source, Path) else font_source
-    )
+    enabled = set(features)
     blob = hb.Blob(font_bytes)
     face = hb.Face(blob)
     hb_font = hb.Font(face)
@@ -373,8 +359,6 @@ def render_line_specimen(
 ) -> None:
     if not text:
         raise ValueError("Specimen text must not be empty")
-    validate_presets(presets)
-    validated_features = validate_features(features)
     if scale <= 0.0:
         raise ValueError(f"Scale must be > 0, got {scale}")
 
@@ -410,7 +394,7 @@ def render_line_specimen(
             location = {"wght": float(wght), "wdth": float(wdth)}
             gs = o_font.getGlyphSet(location=location, normalized=False)
             gids, x_pla, y_pla, x_adv = apply_gpos_layout(
-                font_bytes, location, text, validated_features
+                font_bytes, location, text, features
             )
             x_cursor = 0.0
             line_contours: list[list[tuple[float, float]]] = []

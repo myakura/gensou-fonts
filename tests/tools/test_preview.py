@@ -60,62 +60,12 @@ class PreviewValidationTest(unittest.TestCase):
                     tmp_root,
                 )
 
-    def test_render_line_specimen_rejects_invalid_presets_and_features(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_str:
-            tmp_root = Path(tmp_str)
-            with self.assertRaisesRegex(ValueError, "At least one"):
-                render_line_specimen(
-                    "jp", "sans", "a", [], 0.1, tmp_root / "line.png", tmp_root
-                )
-            with self.assertRaisesRegex(ValueError, "Too many presets"):
-                render_line_specimen(
-                    "jp",
-                    "sans",
-                    "a",
-                    [(100.0, 400.0)] * (MAX_SPECIMEN_PRESETS + 1),
-                    0.1,
-                    tmp_root / "line.png",
-                    tmp_root,
-                )
-            with self.assertRaisesRegex(ValueError, "wdth=50.0"):
-                render_line_specimen(
-                    "jp",
-                    "sans",
-                    "a",
-                    [(50.0, 400.0)],
-                    0.1,
-                    tmp_root / "line.png",
-                    tmp_root,
-                )
-            with self.assertRaisesRegex(ValueError, "Unsupported GPOS feature"):
-                render_line_specimen(
-                    "jp",
-                    "sans",
-                    "a",
-                    [(100.0, 400.0)],
-                    0.1,
-                    tmp_root / "line.png",
-                    tmp_root,
-                    features=("unknown",),
-                )
-
     def test_parse_features_rejects_empty_and_unknown_tags(self) -> None:
         self.assertEqual(parse_features(""), ())
         self.assertEqual(parse_features("palt, kern"), ("palt", "kern"))
         for bad in ("palt,", ",kern", "palt,,kern", "unknown", "palt,vert"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 parse_features(bad)
-
-    def test_apply_gpos_layout_rejects_unknown_feature_tag(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_str:
-            vf_path = write_tiny_vf(Path(tmp_str) / "Tiny-VF.ttf")
-            with self.assertRaisesRegex(ValueError, "Unsupported GPOS feature"):
-                apply_gpos_layout(
-                    vf_path,
-                    {"wght": 400.0, "wdth": 100.0},
-                    "a",
-                    features=("unknown",),
-                )
 
     def test_apply_gpos_layout_shapes_positions_and_advances_with_uharfbuzz(
         self,
@@ -138,9 +88,6 @@ class PreviewValidationTest(unittest.TestCase):
 
             # Default-on HarfBuzz features such as `kern` remain disabled when not requested.
             expected_base = ([1, 1], [0.0, 0.0], [0.0, 0.0], [500.0, 500.0])
-            self.assertEqual(
-                apply_gpos_layout(vf_path, loc, "aa", features=()), expected_base
-            )
             self.assertEqual(
                 apply_gpos_layout(font_bytes, loc, "aa", features=()), expected_base
             )
