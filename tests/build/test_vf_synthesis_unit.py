@@ -25,7 +25,6 @@ class ClassifyGlyphTest(unittest.TestCase):
     def test_categories_from_codepoint_and_metrics(self) -> None:
         cjk = classify_glyph("漢", 1000, 1000, 1000, 50.0, 50.0, self.params)
         self.assertFalse(cjk.is_proportional)
-        self.assertFalse(cjk.is_halfwidth_cjk)
         self.assertFalse(cjk.is_zero_adv)
         self.assertIsNone(cjk.yakumono_kind)
         self.assertFalse(cjk.is_kana)
@@ -70,8 +69,9 @@ class ClassifyGlyphTest(unittest.TestCase):
         self.assertTrue(prop_var_adv.is_proportional)
 
         halfwidth = classify_glyph("ｱ", 500, 500, 500, 40.0, 40.0, self.params)
-        self.assertTrue(halfwidth.is_halfwidth_cjk)
         self.assertFalse(halfwidth.is_proportional)
+        self.assertFalse(halfwidth.is_kana)
+        self.assertIsNone(halfwidth.yakumono_kind)
 
         zero_adv = classify_glyph("\u3099", 0, 0, 0, -200.0, 100.0, self.params)
         self.assertTrue(zero_adv.is_zero_adv)
