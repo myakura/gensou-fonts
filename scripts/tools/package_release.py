@@ -61,12 +61,6 @@ def format_size_mb(size_bytes: int) -> str:
     return f"{size_bytes / (1024 * 1024):.1f} MB"
 
 
-def get_reproducible_zip_datetime() -> tuple[int, int, int, int, int, int]:
-    epoch = ensure_source_date_epoch()
-    dt = datetime.datetime.fromtimestamp(epoch, tz=datetime.UTC)
-    return (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
-
-
 def create_zip_archive(
     zip_path: Path,
     root_folder: str,
@@ -74,7 +68,8 @@ def create_zip_archive(
     inline_texts: list[tuple[str, str]] | None = None,
 ) -> tuple[int, str]:
     zip_path.parent.mkdir(parents=True, exist_ok=True)
-    zip_dt = get_reproducible_zip_datetime()
+    dt = datetime.datetime.fromtimestamp(ensure_source_date_epoch(), tz=datetime.UTC)
+    zip_dt = (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
     with zipfile.ZipFile(
         zip_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
     ) as zf:
@@ -121,15 +116,6 @@ def collect_doc_files(repo_root: Path) -> list[tuple[Path, str]]:
     return docs
 
 
-def count_static_dimensions(
-    manifest: list[dict[str, str | int]],
-) -> tuple[int, int]:
-    return (
-        len({int(m["wdth"]) for m in manifest}),
-        len({int(m["wght"]) for m in manifest}),
-    )
-
-
 def load_static_manifest(
     static_dir: Path,
     style: StyleConfig,
@@ -166,11 +152,10 @@ def package_style(
     static_manifest: list[dict[str, str | int]] | None = None,
     include_static: bool = True,
 ) -> list[dict[str, str | int]]:
-    version_tag = validate_version_tag(version_tag)
     doc_files = collect_doc_files(repo_root)
     ofl_inline = [("OFL.txt", render_style_ofl_text(repo_root, style))]
     assets: list[dict[str, str | int]] = []
-    family_en, family_ps, family_local = style.family_names(region)
+    _, family_ps, _ = style.family_names(region)
 
     f_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
     if not f_path.exists():
@@ -204,9 +189,6 @@ def package_style(
                 "filename": zip_path.name,
                 "kind": kind,
                 "description": desc,
-                "style": style.key,
-                "family_local": family_local,
-                "family_en": family_en,
                 "size_mb": format_size_mb(size_b),
                 "sha256": sha,
             }
@@ -219,7 +201,8 @@ def package_style(
     )
     if include_static:
         assert static_manifest is not None
-        n_widths, n_weights = count_static_dimensions(static_manifest)
+        n_widths = len({int(m["wdth"]) for m in static_manifest})
+        n_weights = len({int(m["wght"]) for m in static_manifest})
         _pack_bundle(
             "Static",
             f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
@@ -238,8 +221,7 @@ def generate_release_notes(
     family_en, _, family_local = style.family_names(region)
     src_file = style.source_filename(region)
     file_lines = "\n".join(
-        f"- `{a['filename']}` ({a['size_mb']}) — {a.get('description', a['kind'])}"
-        for a in assets
+        f"- `{a['filename']}` ({a['size_mb']}) — {a['description']}" for a in assets
     )
     checksum_lines = "\n".join(f"{a['sha256']}  {a['filename']}" for a in assets)
 
