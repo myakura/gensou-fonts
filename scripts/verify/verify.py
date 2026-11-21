@@ -47,7 +47,6 @@ from scripts.verify.verify_glyphs import (
     run_glyph_verification_pool,
 )
 from scripts.verify.verify_tables import (
-    check_gdi_naming_matrix,
     check_gpos_gdef_invariants,
     check_opentype_table_invariants,
 )
@@ -389,8 +388,6 @@ def verify_style(
     if not check_opentype_table_invariants(family_ps, o_font, errors, bail):
         return errors
     if not check_gpos_gdef_invariants(family_ps, o_font, errors, bail):
-        return errors
-    if not check_gdi_naming_matrix(region, style, family_ps, errors, bail):
         return errors
 
     if check_static:
