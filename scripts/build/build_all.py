@@ -129,7 +129,7 @@ def main() -> None:
                     style=style,
                     wdth_list=wdth_list,
                     wght_list=wght_list,
-                    out_dir=args.out_dir / region.key / "static",
+                    out_dir=args.out_dir / region.key / "static" / style.key,
                 )
 
             if not args.skip_verify:

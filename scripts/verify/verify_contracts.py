@@ -37,7 +37,7 @@ def verify_static_fonts(
 ) -> list[str]:
     errors: list[str] = []
     _, family_ps, _ = style.family_names(region)
-    static_dir = dist_dir / region.key / "static"
+    static_dir = dist_dir / region.key / "static" / style.key
     if not static_dir.exists():
         return [f"[{family_ps}] Missing static font directory: {static_dir}"]
 

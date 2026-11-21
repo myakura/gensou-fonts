@@ -86,7 +86,7 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
         ):
             dist_dir = Path(tmp_str) / "dist"
             var_dir = dist_dir / "jp" / "variable"
-            stat_dir = dist_dir / "jp" / "static"
+            stat_dir = dist_dir / "jp" / "static" / "sans"
             rel_dir = dist_dir / "releases"
             var_dir.mkdir(parents=True, exist_ok=True)
             stat_dir.mkdir(parents=True, exist_ok=True)
@@ -111,7 +111,7 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
         ):
             dist_dir = Path(tmp_str) / "dist"
             var_dir = dist_dir / "jp" / "variable"
-            stat_dir = dist_dir / "jp" / "static"
+            stat_dir = dist_dir / "jp" / "static" / "sans"
             rel_dir = dist_dir / "releases"
             var_dir.mkdir(parents=True, exist_ok=True)
             vf_path = write_tiny_vf(var_dir / "GenSouSansJP-VF.ttf")
@@ -160,7 +160,7 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
         ):
             dist_dir = Path(tmp_str) / "dist"
             var_dir = dist_dir / "jp" / "variable"
-            stat_dir = dist_dir / "jp" / "static"
+            stat_dir = dist_dir / "jp" / "static" / "sans"
             rel_dir = dist_dir / "releases"
             var_dir.mkdir(parents=True, exist_ok=True)
             stat_dir.mkdir(parents=True, exist_ok=True)

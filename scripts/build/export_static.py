@@ -354,8 +354,7 @@ def export_instances(
         validate_axis_values(vf_check, wdth_list, wght_list)
 
     print(f"\nLoading variable font: {vf_path} ...")
-    target_dir = out_dir.resolve() if out_dir.is_symlink() else out_dir
-    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
     _, base_family_ps, _ = style.family_names(region)
 
     spec_pairs = [(wdth, wght) for wdth in wdth_list for wght in wght_list]
@@ -366,7 +365,7 @@ def export_instances(
 
     manifest: list[ManifestEntry] = []
     with tempfile.TemporaryDirectory(
-        prefix=f".staging-{base_family_ps}-", dir=target_dir.parent
+        prefix=f".staging-{base_family_ps}-", dir=out_dir.parent
     ) as tmp_str:
         stage_dir = Path(tmp_str)
         tasks = [(wdth, wght, stage_dir) for wdth, wght in spec_pairs]
@@ -412,50 +411,22 @@ def export_instances(
             encoding="utf-8",
         )
 
-        backup_dir = target_dir.parent / f".{target_dir.name}.old-{os.getpid()}"
-        if not target_dir.exists():
-            stale_backups = sorted(
-                target_dir.parent.glob(f".{target_dir.name}.old-*"),
-                key=lambda p: p.stat().st_mtime_ns,
-                reverse=True,
-            )
-            if stale_backups:
-                stale_backups[0].replace(target_dir)
-
-        if target_dir.exists():
-            shutil.copymode(target_dir, stage_dir)
-            for existing in target_dir.iterdir():
-                if existing.name == manifest_path.name or (
-                    existing.name.startswith(base_family_ps)
-                    and existing.suffix == ".ttf"
-                ):
-                    continue
-                dest = stage_dir / existing.name
-                if existing.is_symlink():
-                    dest.symlink_to(existing.readlink())
-                elif existing.is_dir():
-                    shutil.copytree(existing, dest, symlinks=True)
-                else:
-                    shutil.copy2(existing, dest)
-        else:
-            current_umask = os.umask(0)
-            os.umask(current_umask)
-            stage_dir.chmod(0o777 & ~current_umask)
-
+        backup_dir = out_dir.parent / f".{out_dir.name}.old-{os.getpid()}"
         if backup_dir.exists():
             shutil.rmtree(backup_dir)
-        had_existing = target_dir.exists()
+        had_existing = out_dir.exists()
         if had_existing:
-            target_dir.replace(backup_dir)
+            out_dir.replace(backup_dir)
         try:
-            stage_dir.replace(target_dir)
+            stage_dir.replace(out_dir)
             stage_dir.mkdir(parents=True, exist_ok=True)
         except Exception:
-            if had_existing and backup_dir.exists() and not target_dir.exists():
-                backup_dir.replace(target_dir)
+            if had_existing and backup_dir.exists() and not out_dir.exists():
+                backup_dir.replace(out_dir)
             raise
-        for old_backup in target_dir.parent.glob(f".{target_dir.name}.old-*"):
-            shutil.rmtree(old_backup)
+        finally:
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir)
 
     return manifest
 
@@ -510,7 +481,7 @@ def main() -> None:
             style = STYLES[s_key]
             _, family_ps, _ = style.family_names(region)
             vf_path = args.dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
-            static_out_dir = args.dist_dir / region.key / "static"
+            static_out_dir = args.dist_dir / region.key / "static" / style.key
             total += len(
                 export_instances(
                     vf_path, region, style, wdth_list, wght_list, static_out_dir
