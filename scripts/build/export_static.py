@@ -77,19 +77,13 @@ def get_weight_info(wght: int) -> tuple[str, str, int, bool]:
 
 GDI_WIDTH_SHORT: dict[str, str] = {
     "ExtraCond": "ExCond",
-    "MedCond82": "MdCnd82",
     "SemiCond": "SmCond",
-    "SemiCond85": "SmCnd85",
-    "SemiCond90": "SmCnd90",
-    "SlightNarrow": "SlNrw",
 }
 
 GDI_WEIGHT_SHORT: dict[str, str] = {
     "ExtraLight": "ExLight",
-    "DemiLight": "DmLight",
     "Medium": "Med",
     "SemiBold": "SmBold",
-    "ExtraBold": "ExBold",
 }
 
 MAX_GDI_NON_RIBBI_WEIGHT_LEN: int = max(
@@ -348,7 +342,7 @@ def export_instances(
     ensure_source_date_epoch()
     if not vf_path.exists():
         raise FileNotFoundError(
-            f"Variable font not found: {vf_path}. Run `python scripts/build/build_vf.py --region {region.key}` first."
+            f"Variable font not found: {vf_path}. Run `python scripts/build/build_all.py --region {region.key} --skip-static --skip-verify` first."
         )
     with TTFont(vf_path, lazy=True) as vf_check:
         validate_axis_values(vf_check, wdth_list, wght_list)

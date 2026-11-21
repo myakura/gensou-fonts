@@ -400,14 +400,9 @@ FONT_SOURCE_DATE_EPOCH = 1767225600
 WIDTH_META: dict[int, WidthInfo] = {
     70: ("ExtraCondensed", "ExtraCond", 2),
     75: ("Condensed", "Cond", 3),
-    78: ("Condensed78", "Cond78", 3),
     80: ("MediumCondensed", "MedCond", 4),
-    82: ("MediumCondensed82", "MedCond82", 4),
-    85: ("SemiCondensed85", "SemiCond85", 4),
     88: ("SemiCondensed", "SemiCond", 4),
-    90: ("SemiCondensed90", "SemiCond90", 4),
     94: ("Narrow", "Narrow", 4),
-    95: ("SlightlyNarrow", "SlightNarrow", 5),
     100: ("Normal", "Normal", 5),
 }
 
@@ -415,13 +410,10 @@ WIDTH_META: dict[int, WidthInfo] = {
 WEIGHT_META: dict[int, WeightInfo] = {
     250: ("ExtraLight", "ExtraLight", 250, False),
     300: ("Light", "Light", 300, False),
-    350: ("DemiLight", "DemiLight", 350, False),
     400: ("Regular", "Regular", 400, False),
     500: ("Medium", "Medium", 500, False),
     600: ("SemiBold", "SemiBold", 600, False),
     700: ("Bold", "Bold", 700, True),
-    800: ("ExtraBold", "ExtraBold", 800, False),
-    850: ("Heavy", "Heavy", 850, False),
     900: ("Black", "Black", 900, False),
 }
 
