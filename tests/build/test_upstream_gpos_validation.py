@@ -1,10 +1,8 @@
 import contextlib
 import copy
 import io
-import sys
 import types
 import unittest
-from pathlib import Path
 
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -14,7 +12,6 @@ from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 from fontTools.ttLib.tables.otBase import ValueRecord
 from fontTools.varLib import build as varLib_build
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.vf_gpos import build_master_gpos_gdef
 from scripts.build.vf_synthesis import eval_avar_wght
 from scripts.build.vf_tables import (

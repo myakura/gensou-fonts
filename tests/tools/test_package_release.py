@@ -1,13 +1,11 @@
 import contextlib
 import io
 import json
-import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import export_instances
 from scripts.config import REGIONS, STYLES
 from scripts.tools.package_release import (

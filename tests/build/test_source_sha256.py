@@ -1,11 +1,9 @@
 import dataclasses
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.config import REGIONS, STYLES, verify_source_sha256
 
 

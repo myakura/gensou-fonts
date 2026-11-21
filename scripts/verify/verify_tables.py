@@ -6,13 +6,9 @@ Provides:
 - `check_gpos_gdef_invariants`: 2-axis `GDEF.VarStore`, horizontal `GPOS` lookup layout, and condensed `halt` half-cell advances
 """
 
-import sys
-from pathlib import Path
-
 from fontTools.ttLib import TTFont
 from fontTools.varLib.varStore import VarStoreInstancer
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.vf_gpos import (
     HORIZONTAL_GPOS_FEATURES,
     resolve_horizontal_feature_lookups,

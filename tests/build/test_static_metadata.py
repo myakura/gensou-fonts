@@ -1,11 +1,9 @@
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import (
     MAX_GDI_NON_RIBBI_WEIGHT_LEN,
     format_gdi_legacy_family,

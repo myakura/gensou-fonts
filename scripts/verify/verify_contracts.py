@@ -3,12 +3,10 @@ Static font verification and failure output formatters.
 """
 
 import struct
-import sys
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import (
     get_weight_info,
     get_width_info,

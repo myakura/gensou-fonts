@@ -9,14 +9,11 @@ Provides:
 """
 
 import copy
-import sys
-from pathlib import Path
 
 from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables import otTables as ot
 from fontTools.ttLib.tables.otBase import ValueRecord
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.vf_synthesis import is_fullwidth_kana
 from scripts.config import CondensationParams, MasterKey, StyleConfig
 

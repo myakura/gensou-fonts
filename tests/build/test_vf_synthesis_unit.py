@@ -1,13 +1,10 @@
-import sys
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 from fontTools.pens.cu2quPen import Cu2QuMultiPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.vf_synthesis import (
     Point2D,
     RecordingOps,

@@ -1,6 +1,5 @@
 import contextlib
 import io
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +8,6 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables._g_v_a_r import TupleVariation
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.config import STYLES
 from scripts.verify.verify import _check_condensed_kana_and_latin_spacing
 from scripts.verify.verify_glyphs import (

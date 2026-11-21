@@ -3,13 +3,11 @@ import io
 import json
 import os
 import stat
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import export_instances, static_manifest_path
 from scripts.config import REGIONS, STYLES
 from tests.font_fixtures import write_tiny_vf

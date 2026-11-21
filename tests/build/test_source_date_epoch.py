@@ -1,7 +1,6 @@
 import contextlib
 import io
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,7 +11,6 @@ from fontTools.misc.timeTools import epoch_diff
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.ttLib import TTFont, newTable
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts import config
 from scripts.build.build_vf import build_variable_font
 from scripts.config import REGIONS, STYLES, ensure_source_date_epoch

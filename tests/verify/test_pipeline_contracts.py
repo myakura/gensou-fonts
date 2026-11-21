@@ -1,6 +1,5 @@
 import contextlib
 import io
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +8,6 @@ from fontTools.otlLib.builder import buildStatTable
 from fontTools.ttLib import TTFont, newTable
 from fontTools.varLib import build as varLib_build
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import export_instances
 from scripts.build.vf_tables import (
     build_designspace,

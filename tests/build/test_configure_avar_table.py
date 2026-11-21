@@ -1,4 +1,3 @@
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,7 +5,6 @@ from pathlib import Path
 from fontTools.misc.fixedTools import floatToFixedToFloat
 from fontTools.ttLib import TTFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.vf_tables import configure_avar_table
 from tests.font_fixtures import write_tiny_vf
 

@@ -10,7 +10,6 @@ Provides:
 """
 
 import copy
-import sys
 import time
 from pathlib import Path
 
@@ -25,7 +24,6 @@ from fontTools.misc.fixedTools import floatToFixedToFloat
 from fontTools.otlLib.builder import buildStatTable
 from fontTools.ttLib import TTFont, newTable
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.vf_gpos import (
     build_master_gpos_gdef,
     validate_upstream_gpos_gdef_structure,
