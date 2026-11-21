@@ -19,9 +19,7 @@ Algorithm overview:
    and synthesize two-axis `GPOS`/`GDEF` tables (`vf_gpos.py`).
 """
 
-import argparse
 import multiprocessing as mp
-import sys
 import time
 from functools import partial
 from pathlib import Path
@@ -35,7 +33,6 @@ from fontTools.ttLib.tables._g_v_a_r import TupleVariation
 from fontTools.varLib import build as varLib_build
 from fontTools.varLib import load_designspace, models
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.vf_synthesis import (
     classify_glyph,
     cubic_x_bounds_and_skel,
@@ -52,12 +49,9 @@ from scripts.build.vf_tables import (
     configure_avar_table,
     configure_stat_and_names,
     get_upstream_wght_avar_segments,
-    prepare_working_font,
     validate_upstream_vf_structure,
 )
 from scripts.config import (
-    REGIONS,
-    STYLES,
     VF_MASTER_WEIGHTS,
     VF_MASTER_WIDTHS,
     CondensationParams,
@@ -67,8 +61,6 @@ from scripts.config import (
     default_worker_count,
     ensure_source_date_epoch,
     ensure_supported_region,
-    parse_region_tokens,
-    verify_source_sha256,
 )
 
 _VF_WORKER_STATE: dict[str, object] = {}
@@ -465,59 +457,3 @@ def build_variable_font(
         f"{out_ttf} ({ttf_kb} KB) in {time.time() - t1:.2f}s"
     )
     return vf
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Build 2-axis (wght x wdth) Variable Fonts for GenSou Sans and GenSou Serif.",
-        suggest_on_error=True,
-    )
-    parser.add_argument(
-        "--region",
-        default="jp",
-        help="Target supported region(s), comma-separated or 'all' (default: jp)",
-    )
-    parser.add_argument(
-        "--style",
-        choices=[*STYLES.keys(), "all"],
-        default="all",
-        help="Target style(s) (default: all)",
-    )
-    parser.add_argument(
-        "--sources-dir",
-        type=Path,
-        default=Path("sources"),
-        help="Upstream OTF directory (default: sources)",
-    )
-    parser.add_argument(
-        "--out-dir",
-        type=Path,
-        default=Path("dist"),
-        help="Output base directory (default: dist)",
-    )
-    args = parser.parse_args()
-    ensure_source_date_epoch()
-
-    try:
-        region_keys = parse_region_tokens(args.region)
-    except ValueError as exc:
-        parser.error(str(exc))
-    style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]
-
-    for r_key in region_keys:
-        region = REGIONS[r_key]
-        for s_key in style_keys:
-            style = STYLES[s_key]
-            src_path = style.source_path(args.sources_dir, region)
-            if not src_path.exists():
-                raise FileNotFoundError(
-                    f"Missing source font: {src_path}. Run `python scripts/build/fetch_sources.py --region {region.key}` first."
-                )
-            verify_source_sha256(src_path, style, region)
-            _, family_ps, _ = style.family_names(region)
-            out_ttf = args.out_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
-            build_variable_font(prepare_working_font(src_path), region, style, out_ttf)
-
-
-if __name__ == "__main__":
-    main()

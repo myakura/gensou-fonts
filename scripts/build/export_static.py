@@ -342,7 +342,7 @@ def export_instances(
     ensure_source_date_epoch()
     if not vf_path.exists():
         raise FileNotFoundError(
-            f"Variable font not found: {vf_path}. Run `python scripts/build/build_vf.py --region {region.key}` first."
+            f"Variable font not found: {vf_path}. Run `python scripts/build/build_all.py --region {region.key} --skip-static --skip-verify` first."
         )
     with TTFont(vf_path, lazy=True) as vf_check:
         validate_axis_values(vf_check, wdth_list, wght_list)
