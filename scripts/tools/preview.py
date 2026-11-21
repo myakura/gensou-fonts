@@ -361,6 +361,7 @@ def render_line_specimen(
         raise ValueError("Specimen text must not be empty")
     if scale <= 0.0:
         raise ValueError(f"Scale must be > 0, got {scale}")
+    feature_tags = tuple(features)
 
     row_height = max(1, round(1100.0 * scale))
     width_px = max(16, round(len(text) * 1000.0 * scale) + 10)
@@ -394,7 +395,7 @@ def render_line_specimen(
             location = {"wght": float(wght), "wdth": float(wdth)}
             gs = o_font.getGlyphSet(location=location, normalized=False)
             gids, x_pla, y_pla, x_adv = apply_gpos_layout(
-                font_bytes, location, text, features
+                font_bytes, location, text, feature_tags
             )
             x_cursor = 0.0
             line_contours: list[list[tuple[float, float]]] = []
