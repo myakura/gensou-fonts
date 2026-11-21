@@ -34,16 +34,12 @@ def fetch_source(
     ensure_supported_region(region)
     url = style.source_url(region)
     dest_path = style.source_path(sources_dir, region)
-    expected_sha = style.expected_sha256(region)
     spec_info = f"{style.upstream_variant}, release {style.upstream_release_tag} (v{style.upstream_version})"
 
     if dest_path.exists() and not force:
         verify_source_sha256(dest_path, style, region)
         size_mb = dest_path.stat().st_size / (1024 * 1024)
-        print(
-            f"[OK]   {dest_path} ({size_mb:.1f} MB) — {spec_info}"
-            + (" [SHA-256 verified]" if expected_sha else "")
-        )
+        print(f"[OK]   {dest_path} ({size_mb:.1f} MB) — {spec_info} [SHA-256 verified]")
         return
 
     dest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -61,10 +57,7 @@ def fetch_source(
         tmp_path.unlink(missing_ok=True)
         raise
     size_mb = dest_path.stat().st_size / (1024 * 1024)
-    print(
-        f"[DONE] Saved {dest_path} ({size_mb:.1f} MB)"
-        + (" [SHA-256 verified]" if expected_sha else "")
-    )
+    print(f"[DONE] Saved {dest_path} ({size_mb:.1f} MB) [SHA-256 verified]")
 
 
 def main() -> None:

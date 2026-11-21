@@ -1,6 +1,6 @@
 """
 Configuration and multi-region / multi-style metadata for GenSou Fonts.
-Supports JP, SC, TC, HK, and KR subsets of Adobe Source Han Sans & Source Han Serif.
+Currently enables only the JP subset of Adobe Source Han Sans & Source Han Serif (SC, TC, HK, and KR entries are defined but not yet supported).
 """
 
 import hashlib

@@ -46,7 +46,6 @@ CELL_TILING_CODEPOINTS = frozenset(
 @dataclass(frozen=True, slots=True)
 class GlyphClassification:
     ch: str
-    cp: int
     adv_w: int
     is_halfwidth_cjk: bool
     is_zero_adv: bool
@@ -262,7 +261,6 @@ def classify_glyph(
     )
     return GlyphClassification(
         ch=ch_glyph,
-        cp=cp,
         adv_w=adv_400,
         is_halfwidth_cjk=is_halfwidth_cjk,
         is_zero_adv=is_zero_adv,

@@ -25,7 +25,6 @@ from scripts.config import (
     REGIONS,
     STYLES,
     ensure_source_date_epoch,
-    ensure_supported_region,
     parse_int_tokens,
     parse_region_tokens,
     verify_source_sha256,
@@ -106,7 +105,6 @@ def main() -> None:
     all_errors: list[str] = []
     for r_key in region_keys:
         region = REGIONS[r_key]
-        ensure_supported_region(region)
         static_manifests: dict[str, list[dict[str, str | int]]] = {}
         for s_key in style_keys:
             style = STYLES[s_key]

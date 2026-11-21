@@ -10,6 +10,7 @@ Checks performed:
 6. Perimeter-normalized outline area fidelity (`|A_orig - A_out| / P_orig <= 0.50 UPM`) at `wdth=100`
 7. Cell-edge contact preservation at `wdth=70` for box-drawing, block elements, and tiling symbols
 8. Kanji (`U+4E00..U+9FFF`) total sidebearing (`lsb + rsb`) distribution across widths and weights
+9. Condensed (`wdth=70`) full-width kana and proportional Latin spacing invariants
 """
 
 import argparse
