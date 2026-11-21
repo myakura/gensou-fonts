@@ -240,18 +240,12 @@ def assemble_master_ttfonts(
     glyph_order: list[str],
     master_keys: list[MasterKey],
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]],
-    style: StyleConfig | None = None,
-    sidebearings_by_glyph: (
-        dict[str, dict[float, tuple[float, float, float, float]]] | None
-    ) = None,
+    style: StyleConfig,
+    sidebearings_by_glyph: dict[str, dict[float, tuple[float, float, float, float]]],
 ) -> dict[MasterKey, TTFont]:
     """Assemble the 6 TrueType master TTFont objects from synthesized hmtx dictionaries."""
     gpos_gdef_per_master: dict[MasterKey, tuple[object, object]] | None = None
-    if style is not None and "GPOS" in template_f and "GDEF" in template_f:
-        if sidebearings_by_glyph is None:
-            raise ValueError(
-                "sidebearings_by_glyph is required when synthesizing GPOS/GDEF masters."
-            )
+    if "GPOS" in template_f and "GDEF" in template_f:
         wght_segs = get_upstream_wght_avar_segments(template_f)
         avar_t = {w: eval_avar_wght(wght_segs, w) for w in VF_MASTER_WEIGHTS}
         gpos_gdef_per_master = build_master_gpos_gdef(
