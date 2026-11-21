@@ -92,8 +92,10 @@ class PipelineContractsTest(unittest.TestCase):
                     self.assertTrue(
                         verify_static_fonts(region, style, empty_dist, quiet=True)
                     )
-            (empty_dist / region.key / "static").mkdir(parents=True, exist_ok=True)
             for style in STYLES.values():
+                (empty_dist / region.key / "static" / style.key).mkdir(
+                    parents=True, exist_ok=True
+                )
                 with self.subTest(style=style.key, case="empty"):
                     self.assertTrue(
                         verify_static_fonts(region, style, empty_dist, quiet=True)
@@ -108,7 +110,7 @@ class PipelineContractsTest(unittest.TestCase):
                 _, family_ps, _ = style.family_names(region)
                 pkg_dist = tmp_root / f"pkg_dist_{style.key}"
                 var_dir = pkg_dist / region.key / "variable"
-                stat_dir = pkg_dist / region.key / "static"
+                stat_dir = pkg_dist / region.key / "static" / style.key
                 rel_dir = pkg_dist / "releases"
                 var_dir.mkdir(parents=True, exist_ok=True)
                 stat_dir.mkdir(parents=True, exist_ok=True)
@@ -195,7 +197,7 @@ class PipelineContractsTest(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
         ):
             dist_dir = Path(tmp_str) / "dist"
-            static_dir = dist_dir / "jp" / "static"
+            static_dir = dist_dir / "jp" / "static" / style.key
             vf_path = write_tiny_vf(Path(tmp_str) / "Tiny-VF.ttf")
             manifest = export_instances(
                 vf_path=vf_path,

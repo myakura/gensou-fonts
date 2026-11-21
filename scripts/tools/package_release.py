@@ -165,7 +165,7 @@ def package_style(
     if include_static:
         if static_manifest is None:
             static_manifest = load_static_manifest(
-                dist_dir / region.key / "static", style
+                dist_dir / region.key / "static" / style.key, style
             )
         if not static_manifest:
             raise FileNotFoundError(f"Static manifest for '{style.key}' is empty.")
