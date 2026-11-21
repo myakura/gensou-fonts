@@ -1,7 +1,7 @@
 """
 Visual preview and upstream diff PNG generator for GenSou Fonts.
 
-Provides two subcommands using only `fontTools`, `numpy`, and standard library `zlib`:
+Provides two subcommands using `fontTools`, `uharfbuzz`, `numpy`, and standard library `zlib`:
 1. `glyph`: Render a 3-panel comparison PNG (left: upstream Source Han VF at `wght`,
    middle: built GenSou VF at `wght` x `wdth`, right: pixel diff overlay with red =
    upstream-only and blue = output-only).
@@ -14,19 +14,21 @@ Usage:
 """
 
 import argparse
+import io
+import itertools
 import struct
 import sys
 import tempfile
 import zlib
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
+import uharfbuzz as hb
 from fontTools.pens.basePen import BasePen
 from fontTools.ttLib import TTFont
-from fontTools.varLib.varStore import VarStoreInstancer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import itertools
 
 from scripts.build.vf_gpos import HORIZONTAL_GPOS_FEATURES
 from scripts.config import (
@@ -194,27 +196,44 @@ MAX_SPECIMEN_ROW_HEIGHT_PX = 4096
 MAX_SPECIMEN_PRESETS = 32
 
 
-def parse_presets(spec: str) -> list[tuple[float, float]]:
-    """Parse comma-separated `wdth:wght` pairs such as `100:900,75:900,70:900,70:700`."""
-    if not spec.strip():
+def validate_presets(presets: Sequence[tuple[float, float]]) -> None:
+    if not presets:
         raise ValueError("At least one 'wdth:wght' preset is required")
-    presets: list[tuple[float, float]] = []
-    for item in spec.split(","):
-        part = item.strip()
-        if not part:
-            raise ValueError(f"Empty preset entry in '{spec}'")
-        if ":" not in part:
-            raise ValueError(
-                f"Invalid preset '{part}': expected 'wdth:wght' (e.g. '70:900')"
-            )
-        wdth_s, wght_s = part.split(":", 1)
-        wdth, wght = float(wdth_s), float(wght_s)
-        validate_axes(wdth, wght)
-        presets.append((wdth, wght))
     if len(presets) > MAX_SPECIMEN_PRESETS:
         raise ValueError(
             f"Too many presets ({len(presets)}): maximum is {MAX_SPECIMEN_PRESETS}"
         )
+    for wdth, wght in presets:
+        validate_axes(wdth, wght)
+
+
+def validate_features(features: Iterable[str]) -> tuple[str, ...]:
+    validated: list[str] = []
+    for tag in features:
+        if tag not in HORIZONTAL_GPOS_FEATURES:
+            raise ValueError(
+                f"Unsupported GPOS feature '{tag}': choose from {sorted(HORIZONTAL_GPOS_FEATURES)}"
+            )
+        if tag not in validated:
+            validated.append(tag)
+    return tuple(validated)
+
+
+def parse_presets(spec: str) -> list[tuple[float, float]]:
+    """Parse comma-separated `wdth:wght` pairs such as `100:900,75:900,70:900,70:700`."""
+    presets: list[tuple[float, float]] = []
+    if spec.strip():
+        for item in spec.split(","):
+            part = item.strip()
+            if not part:
+                raise ValueError(f"Empty preset entry in '{spec}'")
+            if ":" not in part:
+                raise ValueError(
+                    f"Invalid preset '{part}': expected 'wdth:wght' (e.g. '70:900')"
+                )
+            wdth_s, wght_s = part.split(":", 1)
+            presets.append((float(wdth_s), float(wght_s)))
+    validate_presets(presets)
     return presets
 
 
@@ -222,18 +241,13 @@ def parse_features(spec: str) -> tuple[str, ...]:
     """Parse comma-separated horizontal GPOS feature tags (e.g. `'palt,kern'`)."""
     if not spec.strip():
         return ()
-    features: list[str] = []
+    tags: list[str] = []
     for item in spec.split(","):
         tag = item.strip()
         if not tag:
             raise ValueError(f"Empty feature entry in '{spec}'")
-        if tag not in HORIZONTAL_GPOS_FEATURES:
-            raise ValueError(
-                f"Unsupported GPOS feature '{tag}': choose from {sorted(HORIZONTAL_GPOS_FEATURES)}"
-            )
-        if tag not in features:
-            features.append(tag)
-    return tuple(features)
+        tags.append(tag)
+    return validate_features(tags)
 
 
 def render_glyph_diff(
@@ -312,177 +326,55 @@ def render_glyph_diff(
 
 
 def apply_gpos_layout(
-    font: TTFont,
-    gs,
-    gnames: list[str],
-    features: tuple[str, ...] = (),
-) -> tuple[list[float], list[float], list[float]]:
+    font_source: bytes | Path,
+    location: Mapping[str, float],
+    text: str,
+    features: Iterable[str] = (),
+) -> tuple[list[int], list[float], list[float], list[float]]:
     """
-    Evaluate horizontal GPOS features (`halt`, `kern`, `mark`, `palt`) for `gnames`
-    at `gs.location`, returning `(x_placements, y_placements, x_advances)`.
+    Shape `text` with HarfBuzz (`uharfbuzz`) at variation `location` using the requested
+    horizontal GPOS `features` (`halt`, `kern`, `mark`, `palt`).
 
-    Glyphs start with their `hmtx` advance widths (`gs[g].width`) and zero placement
-    offsets. Per OpenType GPOS LookupType 4 (`MarkBasePos`), only mark glyphs matched
-    to a preceding covered base glyph by an active `MarkBasePos` subtable have `x_adv`
-    zeroed and their anchor offset (`bx - mx`, `by - my`) propagated from the matched
-    base glyph after all active lookups settle; unattached marks retain their `hmtx`
-    advance widths, and subsequent `SinglePos`/`PairPos` adjustments on either base or
-    mark glyphs are preserved.
+    Returns `(gids, x_placements, y_placements, x_advances)` in font design units.
     """
-    n = len(gnames)
-    x_pla = [0.0] * n
-    y_pla = [0.0] * n
-    x_adv = [float(gs[g].width) for g in gnames]
-    for tag in features:
-        if tag not in HORIZONTAL_GPOS_FEATURES:
-            raise ValueError(
-                f"Unsupported GPOS feature '{tag}': choose from {sorted(HORIZONTAL_GPOS_FEATURES)}"
-            )
-    if not features or "GPOS" not in font:
-        return x_pla, y_pla, x_adv
+    enabled = set(validate_features(features))
+    font_bytes = (
+        font_source.read_bytes() if isinstance(font_source, Path) else font_source
+    )
+    blob = hb.Blob(font_bytes)
+    face = hb.Face(blob)
+    hb_font = hb.Font(face)
+    if location:
+        hb_font.set_variations({axis: float(val) for axis, val in location.items()})
 
-    gpos = font["GPOS"].table
-    gdef_classes: dict[str, int] = {}
-    vsi: VarStoreInstancer | None = None
-    if "GDEF" in font:
-        gdef = font["GDEF"].table
-        if getattr(gdef, "GlyphClassDef", None) is not None:
-            gdef_classes = gdef.GlyphClassDef.classDefs
-        if getattr(gdef, "VarStore", None) is not None and "fvar" in font:
-            vsi = VarStoreInstancer(gdef.VarStore, font["fvar"].axes, gs.location)
+    buf = hb.Buffer()
+    buf.add_str(text)
+    buf.direction = "ltr"
+    buf.guess_segment_properties()
+    feature_flags = {tag: (tag in enabled) for tag in HORIZONTAL_GPOS_FEATURES}
+    hb.shape(hb_font, buf, feature_flags)
 
-    attached_marks: dict[int, int] = {}
-
-    def eval_val(obj: object, val_attr: str, dev_attr: str) -> float:
-        if obj is None:
-            return 0.0
-        val = float(getattr(obj, val_attr, 0) or 0)
-        dev = getattr(obj, dev_attr, None)
-        if (
-            dev is not None
-            and getattr(dev, "DeltaFormat", 0) == 0x8000
-            and vsi is not None
-        ):
-            var_idx = (dev.StartSize << 16) + dev.EndSize
-            val += float(round(vsi[var_idx]))
-        return val
-
-    feat_set = set(features)
-    lookup_indices: set[int] = set()
-    for fr in gpos.FeatureList.FeatureRecord:
-        if fr.FeatureTag in feat_set:
-            lookup_indices.update(fr.Feature.LookupListIndex)
-
-    for li in sorted(lookup_indices):
-        lkp = gpos.LookupList.Lookup[li]
-        matched_marks_in_lookup: set[int] = set()
-        for st_raw in lkp.SubTable:
-            st = getattr(st_raw, "ExtSubTable", st_raw)
-            ltype = st.LookupType if lkp.LookupType == 9 else lkp.LookupType
-            if ltype == 1:
-                cov = st.Coverage.glyphs
-                cov_map = {g: i for i, g in enumerate(cov)}
-                for i, g in enumerate(gnames):
-                    if g in cov_map:
-                        vr = st.Value[cov_map[g]] if st.Format == 2 else st.Value
-                        x_pla[i] += eval_val(vr, "XPlacement", "XPlaDevice")
-                        y_pla[i] += eval_val(vr, "YPlacement", "YPlaDevice")
-                        x_adv[i] += eval_val(vr, "XAdvance", "XAdvDevice")
-            elif ltype == 4:
-                m_cov = {g: i for i, g in enumerate(st.MarkCoverage.glyphs)}
-                b_cov = {g: i for i, g in enumerate(st.BaseCoverage.glyphs)}
-                for i in range(1, n):
-                    if i in matched_marks_in_lookup:
-                        continue
-                    gm = gnames[i]
-                    if gm not in m_cov:
-                        continue
-                    b_idx = i - 1
-                    while b_idx >= 0 and (
-                        gdef_classes.get(gnames[b_idx]) == 3 or b_idx in attached_marks
-                    ):
-                        b_idx -= 1
-                    if b_idx >= 0 and gnames[b_idx] in b_cov:
-                        gb = gnames[b_idx]
-                        mr = st.MarkArray.MarkRecord[m_cov[gm]]
-                        br = st.BaseArray.BaseRecord[b_cov[gb]]
-                        m_anc = mr.MarkAnchor
-                        b_anc = (
-                            br.BaseAnchor[mr.Class]
-                            if 0 <= mr.Class < len(br.BaseAnchor)
-                            else None
-                        )
-                        if m_anc is not None and b_anc is not None:
-                            mx = eval_val(m_anc, "XCoordinate", "XDeviceTable")
-                            my = eval_val(m_anc, "YCoordinate", "YDeviceTable")
-                            bx = eval_val(b_anc, "XCoordinate", "XDeviceTable")
-                            by = eval_val(b_anc, "YCoordinate", "YDeviceTable")
-                            x_pla[i] = bx - mx
-                            y_pla[i] = by - my
-                            x_adv[i] = 0.0
-                            attached_marks[i] = b_idx
-                            matched_marks_in_lookup.add(i)
-        if any(
-            (
-                getattr(s, "ExtSubTable", s).LookupType
-                if lkp.LookupType == 9
-                else lkp.LookupType
-            )
-            == 2
-            for s in lkp.SubTable
-        ):
-            for i in range(n - 1):
-                g1, g2 = gnames[i], gnames[i + 1]
-                for st_raw in lkp.SubTable:
-                    st = getattr(st_raw, "ExtSubTable", st_raw)
-                    if g1 not in st.Coverage.glyphs:
-                        continue
-                    if st.Format == 1:
-                        pset = st.PairSet[st.Coverage.glyphs.index(g1)]
-                        matched = False
-                        for pvr in pset.PairValueRecord:
-                            if pvr.SecondGlyph == g2:
-                                x_adv[i] += eval_val(
-                                    pvr.Value1, "XAdvance", "XAdvDevice"
-                                )
-                                matched = True
-                                break
-                        if matched:
-                            break
-                    elif st.Format == 2:
-                        c1 = st.ClassDef1.classDefs.get(g1, 0)
-                        c2 = st.ClassDef2.classDefs.get(g2, 0)
-                        if 0 <= c1 < st.Class1Count and 0 <= c2 < st.Class2Count:
-                            vr1 = st.Class1Record[c1].Class2Record[c2].Value1
-                            x_adv[i] += eval_val(vr1, "XAdvance", "XAdvDevice")
-                            break
-
-    for i in sorted(attached_marks):
-        b_idx = attached_marks[i]
-        x_pla[i] += x_pla[b_idx] - sum(x_adv[b_idx:i])
-        y_pla[i] += y_pla[b_idx]
-
-    return x_pla, y_pla, x_adv
+    gids = [info.codepoint for info in buf.glyph_infos]
+    x_pla = [float(pos.x_offset) for pos in buf.glyph_positions]
+    y_pla = [float(pos.y_offset) for pos in buf.glyph_positions]
+    x_adv = [float(pos.x_advance) for pos in buf.glyph_positions]
+    return gids, x_pla, y_pla, x_adv
 
 
 def render_line_specimen(
     region_key: str,
     style_key: str,
     text: str,
-    presets: list[tuple[float, float]],
+    presets: Sequence[tuple[float, float]],
     scale: float,
     out_path: Path,
     dist_dir: Path,
-    features: tuple[str, ...] = (),
+    features: Iterable[str] = (),
 ) -> None:
     if not text:
         raise ValueError("Specimen text must not be empty")
-    if not presets:
-        raise ValueError("At least one 'wdth:wght' preset is required")
-    if len(presets) > MAX_SPECIMEN_PRESETS:
-        raise ValueError(
-            f"Too many presets ({len(presets)}): maximum is {MAX_SPECIMEN_PRESETS}"
-        )
+    validate_presets(presets)
+    validated_features = validate_features(features)
     if scale <= 0.0:
         raise ValueError(f"Scale must be > 0, got {scale}")
 
@@ -503,27 +395,28 @@ def render_line_specimen(
     if not vf_path.exists():
         raise FileNotFoundError(f"Missing built Variable Font: {vf_path}")
 
+    font_bytes = vf_path.read_bytes()
     rows: list[np.ndarray] = []
 
-    with TTFont(vf_path) as o_font:
+    with TTFont(io.BytesIO(font_bytes)) as o_font:
         cmap = o_font.getBestCmap()
         for ch in text:
             if ord(ch) not in cmap:
                 raise ValueError(
                     f"Character '{ch}' (U+{ord(ch):04X}) is not mapped in {vf_path.name}"
                 )
-        gnames = [cmap[ord(ch)] for ch in text]
 
         for idx, (wdth, wght) in enumerate(presets):
-            gs = o_font.getGlyphSet(
-                location={"wght": float(wght), "wdth": float(wdth)}, normalized=False
+            location = {"wght": float(wght), "wdth": float(wdth)}
+            gs = o_font.getGlyphSet(location=location, normalized=False)
+            gids, x_pla, y_pla, x_adv = apply_gpos_layout(
+                font_bytes, location, text, validated_features
             )
-            x_pla, y_pla, x_adv = apply_gpos_layout(o_font, gs, gnames, features)
             x_cursor = 0.0
             line_contours: list[list[tuple[float, float]]] = []
-            for gname, dx, dy, adv in zip(gnames, x_pla, y_pla, x_adv):
+            for gid, dx, dy, adv in zip(gids, x_pla, y_pla, x_adv, strict=True):
                 pen = FlattenPen(gs)
-                gs[gname].draw(pen)
+                gs[o_font.getGlyphName(gid)].draw(pen)
                 for contour in pen.contours:
                     line_contours.append(
                         [(px + x_cursor + dx, py + dy) for px, py in contour]
