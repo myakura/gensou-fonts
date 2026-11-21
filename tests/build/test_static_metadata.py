@@ -1,17 +1,15 @@
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import (
     MAX_GDI_NON_RIBBI_WEIGHT_LEN,
     format_gdi_legacy_family,
     update_static_metadata,
 )
-from scripts.config import REGIONS, STYLES
+from scripts.config import REGIONS, STYLES, WEIGHT_META, WIDTH_META
 from tests.font_fixtures import write_tiny_vf
 
 
@@ -134,6 +132,50 @@ class UpdateStaticMetadataTest(unittest.TestCase):
                     "GenSou Serif JP ExtraCondensed",
                 )
                 self.assertEqual(font_el["name"].getDebugName(17), "ExtraLight")
+
+
+class GdiNamingMatrixTest(unittest.TestCase):
+    def test_supported_regions_and_styles_satisfy_gdi_31_char_invariants(self) -> None:
+        supported_regions = [r for r in REGIONS.values() if r.supported]
+        self.assertTrue(supported_regions)
+
+        for region in supported_regions:
+            for style in STYLES.values():
+                with self.subTest(region=region.key, style=style.key):
+                    base_family_en, _, _ = style.family_names(region)
+                    matrix_long: list[tuple[int, int, str, int]] = []
+                    matrix_trunc: dict[tuple[str, str], list[tuple[int, int]]] = {}
+                    matrix_prefixes: dict[int, set[str]] = {}
+                    for d_val, (w_en, w_short, _) in WIDTH_META.items():
+                        for w_val, (
+                            wt_en,
+                            _,
+                            _,
+                            is_bold_ribbi,
+                        ) in WEIGHT_META.items():
+                            is_ribbi = is_bold_ribbi or wt_en == "Regular"
+                            n1 = format_gdi_legacy_family(
+                                base_family_en, w_en, w_short, wt_en, is_ribbi
+                            )
+                            n2 = wt_en if is_ribbi else "Regular"
+                            if len(n1) > 31:
+                                matrix_long.append((d_val, w_val, n1, len(n1)))
+                            matrix_trunc.setdefault((n1[:31].rstrip(), n2), []).append(
+                                (d_val, w_val)
+                            )
+                            if not is_ribbi:
+                                matrix_prefixes.setdefault(d_val, set()).add(
+                                    n1.rsplit(" ", 1)[0]
+                                )
+                    matrix_collisions = [
+                        (k, v) for k, v in matrix_trunc.items() if len(v) > 1
+                    ]
+                    matrix_inconsistent = {
+                        d: sorted(v) for d, v in matrix_prefixes.items() if len(v) > 1
+                    }
+                    self.assertEqual(matrix_long, [])
+                    self.assertEqual(matrix_collisions, [])
+                    self.assertEqual(matrix_inconsistent, {})
 
 
 if __name__ == "__main__":

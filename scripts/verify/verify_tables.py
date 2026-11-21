@@ -1,20 +1,14 @@
 """
-OpenType variation metadata, 2-axis GPOS/GDEF layout, and Windows GDI naming invariant checks.
+OpenType variation metadata and 2-axis GPOS/GDEF layout invariant checks.
 
 Provides:
 - `check_opentype_table_invariants`: `avar` -1/0/1 mappings, `fvar` named instances, `STAT` Format 3/1 flags, and `nameID >= 256` references
 - `check_gpos_gdef_invariants`: 2-axis `GDEF.VarStore`, horizontal `GPOS` lookup layout, and condensed `halt` half-cell advances
-- `check_gdi_naming_matrix`: `WIDTH_META x WEIGHT_META` 31-character GDI `nameID=1` length, truncation collisions, and non-RIBBI prefix consistency
 """
-
-import sys
-from pathlib import Path
 
 from fontTools.ttLib import TTFont
 from fontTools.varLib.varStore import VarStoreInstancer
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.build.export_static import format_gdi_legacy_family
 from scripts.build.vf_gpos import (
     HORIZONTAL_GPOS_FEATURES,
     resolve_horizontal_feature_lookups,
@@ -22,10 +16,6 @@ from scripts.build.vf_gpos import (
 from scripts.config import (
     VF_NAMED_WEIGHTS,
     VF_NAMED_WIDTHS,
-    WEIGHT_META,
-    WIDTH_META,
-    RegionConfig,
-    StyleConfig,
 )
 from scripts.verify.verify_contracts import format_capped_glyph_items
 
@@ -283,52 +273,4 @@ def check_gpos_gdef_invariants(
         print(
             f"  [OK] 2-axis GDEF.VarStore ({len(region_list)} regions) & GPOS ({sorted(feat_tags)}) verified"
         )
-    return True
-
-
-def check_gdi_naming_matrix(
-    region: RegionConfig,
-    style: StyleConfig,
-    family_ps: str,
-    errors: list[str],
-    bail: bool,
-) -> bool:
-    base_family_en, _, _ = style.family_names(region)
-    matrix_long: list[tuple[int, int, str, int]] = []
-    matrix_trunc: dict[tuple[str, str], list[tuple[int, int]]] = {}
-    matrix_prefixes: dict[int, set[str]] = {}
-    for d_val, (w_en, w_short, _) in WIDTH_META.items():
-        for w_val, (wt_en, _, _, is_bold_ribbi) in WEIGHT_META.items():
-            is_ribbi = is_bold_ribbi or wt_en == "Regular"
-            n1 = format_gdi_legacy_family(
-                base_family_en, w_en, w_short, wt_en, is_ribbi
-            )
-            n2 = wt_en if is_ribbi else "Regular"
-            if len(n1) > 31:
-                matrix_long.append((d_val, w_val, n1, len(n1)))
-            matrix_trunc.setdefault((n1[:31].rstrip(), n2), []).append((d_val, w_val))
-            if not is_ribbi:
-                matrix_prefixes.setdefault(d_val, set()).add(n1.rsplit(" ", 1)[0])
-    matrix_collisions = [(k, v) for k, v in matrix_trunc.items() if len(v) > 1]
-    matrix_inconsistent = {
-        d: sorted(v) for d, v in matrix_prefixes.items() if len(v) > 1
-    }
-    if matrix_long:
-        errors.append(
-            f"[{family_ps}] WIDTH_META x WEIGHT_META has {len(matrix_long)} GDI nameID 1 > 31 chars: {matrix_long[:5]}"
-        )
-        if bail:
-            return False
-    if matrix_collisions:
-        errors.append(
-            f"[{family_ps}] WIDTH_META x WEIGHT_META GDI 31-char truncation collisions: {matrix_collisions[:5]}"
-        )
-        if bail:
-            return False
-    if matrix_inconsistent:
-        errors.append(
-            f"[{family_ps}] WIDTH_META x WEIGHT_META inconsistent non-RIBBI prefixes: {matrix_inconsistent}"
-        )
-        if bail:
-            return False
     return True

@@ -39,7 +39,6 @@ from scripts.config import (
 )
 from scripts.verify.verify_contracts import (
     format_capped_glyph_items,
-    verify_pipeline_contracts,
     verify_static_fonts,
 )
 from scripts.verify.verify_glyphs import (
@@ -49,7 +48,6 @@ from scripts.verify.verify_glyphs import (
     run_glyph_verification_pool,
 )
 from scripts.verify.verify_tables import (
-    check_gdi_naming_matrix,
     check_gpos_gdef_invariants,
     check_opentype_table_invariants,
 )
@@ -392,8 +390,6 @@ def verify_style(
         return errors
     if not check_gpos_gdef_invariants(family_ps, o_font, errors, bail):
         return errors
-    if not check_gdi_naming_matrix(region, style, family_ps, errors, bail):
-        return errors
 
     if check_static:
         static_errs = verify_static_fonts(
@@ -514,7 +510,6 @@ def verify_style(
     ):
         return errors
 
-    errors.extend(verify_pipeline_contracts(region, style, vf_path))
     return errors
 
 

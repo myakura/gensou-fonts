@@ -1,7 +1,5 @@
-import sys
 import unittest
 from functools import partial
-from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -11,7 +9,6 @@ from fontTools.ttLib import newTable
 from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
 from fontTools.varLib import models
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.build_vf import _synthesize_glyph_chunk
 from scripts.build.vf_synthesis import Point2D, RecordingOps
 from scripts.config import STYLES, VF_MASTER_WEIGHTS, VF_MASTER_WIDTHS, MasterKey

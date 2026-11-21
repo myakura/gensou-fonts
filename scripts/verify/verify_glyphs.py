@@ -3,7 +3,6 @@ Multiprocessing glyph outline and metric verification workers for GenSou Fonts.
 """
 
 import multiprocessing as mp
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,7 +15,6 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib.iup import iup_delta
 from fontTools.varLib.models import supportScalar
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.config import VF_NAMED_WIDTHS
 
 

@@ -1,6 +1,5 @@
 import contextlib
 import io
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +8,6 @@ from fontTools.otlLib.builder import buildStatTable
 from fontTools.ttLib import TTFont, newTable
 from fontTools.varLib import build as varLib_build
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import export_instances
 from scripts.build.vf_tables import (
     build_designspace,
@@ -24,11 +22,9 @@ from scripts.config import (
     VF_NAMED_WEIGHTS,
     VF_NAMED_WIDTHS,
 )
+from scripts.tools.package_release import package_region
 from scripts.verify.verify import _check_kanji_sidebearings
-from scripts.verify.verify_contracts import (
-    verify_pipeline_contracts,
-    verify_static_fonts,
-)
+from scripts.verify.verify_contracts import verify_static_fonts
 from scripts.verify.verify_tables import (
     check_gpos_gdef_invariants,
     check_opentype_table_invariants,
@@ -56,17 +52,138 @@ def _build_minimal_vf_for_invariants(tmp_dir: Path) -> TTFont:
 
 
 class PipelineContractsTest(unittest.TestCase):
-    def test_contracts_hold_for_every_style(self) -> None:
+    def test_export_instances_rejects_out_of_range_axes_without_deleting_files(
+        self,
+    ) -> None:
+        region = REGIONS["jp"]
         with tempfile.TemporaryDirectory() as tmp_str:
-            vf_path = write_tiny_vf(Path(tmp_str) / "Tiny-VF.ttf")
+            tmp_root = Path(tmp_str)
+            vf_path = write_tiny_vf(tmp_root / "Tiny-VF.ttf")
             for style in STYLES.values():
+                _, family_ps, _ = style.family_names(region)
+                sentinel_dir = tmp_root / f"static_sentinel_{style.key}"
+                sentinel_dir.mkdir(parents=True, exist_ok=True)
+                sentinel_file = sentinel_dir / f"{family_ps}Cond-Regular.ttf"
+                sentinel_file.write_bytes(b"sentinel")
+
+                for bad_wdth, bad_wght in (
+                    ([60], [400]),
+                    ([70], [1000]),
+                    ([60], [1000]),
+                ):
+                    with (
+                        self.subTest(
+                            style=style.key, bad_wdth=bad_wdth, bad_wght=bad_wght
+                        ),
+                        contextlib.redirect_stdout(io.StringIO()),
+                    ):
+                        with self.assertRaisesRegex(ValueError, "outside"):
+                            export_instances(
+                                vf_path, region, style, bad_wdth, bad_wght, sentinel_dir
+                            )
+                        self.assertTrue(sentinel_file.exists())
+
+    def test_verify_static_fonts_rejects_missing_and_empty_static_dir(self) -> None:
+        region = REGIONS["jp"]
+        with tempfile.TemporaryDirectory() as tmp_str:
+            empty_dist = Path(tmp_str) / "empty_dist"
+            for style in STYLES.values():
+                with self.subTest(style=style.key, case="missing"):
+                    self.assertTrue(
+                        verify_static_fonts(region, style, empty_dist, quiet=True)
+                    )
+            (empty_dist / region.key / "static").mkdir(parents=True, exist_ok=True)
+            for style in STYLES.values():
+                with self.subTest(style=style.key, case="empty"):
+                    self.assertTrue(
+                        verify_static_fonts(region, style, empty_dist, quiet=True)
+                    )
+
+    def test_package_region_rejects_missing_static_and_cleans_stale_zips(self) -> None:
+        region = REGIONS["jp"]
+        repo_root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp_root = Path(tmp_str)
+            for style in STYLES.values():
+                _, family_ps, _ = style.family_names(region)
+                pkg_dist = tmp_root / f"pkg_dist_{style.key}"
+                var_dir = pkg_dist / region.key / "variable"
+                stat_dir = pkg_dist / region.key / "static"
+                rel_dir = pkg_dist / "releases"
+                var_dir.mkdir(parents=True, exist_ok=True)
+                stat_dir.mkdir(parents=True, exist_ok=True)
+                (var_dir / f"{family_ps}-VF.ttf").write_bytes(b"dummy-vf")
+                existing_stat = stat_dir / f"{family_ps}Cond-Regular.ttf"
+                existing_stat.write_bytes(b"dummy-static")
+                missing_stat = stat_dir / f"{family_ps}ExtraCond-Regular.ttf"
+
                 with (
                     self.subTest(style=style.key),
                     contextlib.redirect_stdout(io.StringIO()),
                 ):
-                    self.assertEqual(
-                        verify_pipeline_contracts(REGIONS["jp"], style, vf_path), []
+                    with self.assertRaisesRegex(
+                        FileNotFoundError, "Missing static font"
+                    ):
+                        package_region(
+                            region,
+                            [style.key],
+                            pkg_dist,
+                            rel_dir,
+                            "v0.100",
+                            repo_root,
+                            static_manifests={
+                                style.key: [
+                                    {
+                                        "wdth": 75,
+                                        "wght": 400,
+                                        "ttf_path": str(existing_stat),
+                                    },
+                                    {
+                                        "wdth": 70,
+                                        "wght": 400,
+                                        "ttf_path": str(missing_stat),
+                                    },
+                                ]
+                            },
+                            include_static=True,
+                        )
+
+                    valid_manifest: list[dict[str, str | int]] = [
+                        {"wdth": 75, "wght": 400, "ttf_path": str(existing_stat)},
+                    ]
+                    res1 = package_region(
+                        region,
+                        [style.key],
+                        pkg_dist,
+                        rel_dir,
+                        "v0.100",
+                        repo_root,
+                        {style.key: valid_manifest},
+                        True,
                     )
+                    res2 = package_region(
+                        region,
+                        [style.key],
+                        pkg_dist,
+                        rel_dir,
+                        "v0.100",
+                        repo_root,
+                        {},
+                        False,
+                    )
+                    bundle_dir = rel_dir / region.key / f"{style.key}-v0.100"
+                    zips_on_disk = sorted(p.name for p in bundle_dir.glob("*.zip"))
+                    zips_in_return = sorted(str(a["filename"]) for a in res2[style.key])
+                    sha_lines = [
+                        line.split()[-1]
+                        for line in (bundle_dir / "SHA256SUMS.txt")
+                        .read_text(encoding="utf-8")
+                        .splitlines()
+                        if line.strip()
+                    ]
+                    self.assertEqual(len(res1[style.key]), 2)
+                    self.assertEqual(zips_on_disk, zips_in_return)
+                    self.assertEqual(zips_on_disk, sorted(sha_lines))
 
     def test_verify_static_fonts_reports_missing_name_records_without_crashing(
         self,

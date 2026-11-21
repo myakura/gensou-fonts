@@ -1,19 +1,13 @@
 """
-Static font verification, pipeline boundary contract self-tests, and failure output formatters.
+Static font verification and failure output formatters.
 """
 
-import contextlib
-import io
 import struct
-import sys
-import tempfile
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.export_static import (
-    export_instances,
     get_weight_info,
     get_width_info,
 )
@@ -23,7 +17,6 @@ from scripts.config import (
     RegionConfig,
     StyleConfig,
 )
-from scripts.tools.package_release import package_region
 
 
 def format_capped_glyph_items(items: list[object], limit: int = 10) -> str:
@@ -185,128 +178,5 @@ def verify_static_fonts(
         print(
             f"  [OK] {len(static_paths)} static fonts: all expected files present, "
             f"nameID 1 <= 31 chars, 0 GDI collisions, consistent width prefixes"
-        )
-    return errors
-
-
-def verify_pipeline_contracts(
-    region: RegionConfig,
-    style: StyleConfig,
-    vf_path: Path,
-) -> list[str]:
-    """Self-test axis boundary rejection, static directory completeness, and atomic release staging."""
-    errors: list[str] = []
-    _, family_ps, _ = style.family_names(region)
-    repo_root = Path(__file__).resolve().parents[2]
-
-    with (
-        tempfile.TemporaryDirectory(prefix="gensou-contract-") as tmp_str,
-        contextlib.redirect_stdout(io.StringIO()),
-    ):
-        tmp_root = Path(tmp_str)
-        sentinel_dir = tmp_root / "static_sentinel"
-        sentinel_dir.mkdir(parents=True, exist_ok=True)
-        sentinel_file = sentinel_dir / f"{family_ps}Cond-Regular.ttf"
-        sentinel_file.write_bytes(b"sentinel")
-
-        for bad_wdth, bad_wght in (([60], [400]), ([70], [1000]), ([60], [1000])):
-            try:
-                export_instances(
-                    vf_path, region, style, bad_wdth, bad_wght, sentinel_dir
-                )
-                errors.append(
-                    f"[{family_ps}] export_instances accepted out-of-range axes {bad_wdth}/{bad_wght}"
-                )
-            except ValueError as exc:
-                if "outside" not in str(exc):
-                    errors.append(f"[{family_ps}] Unexpected ValueError message: {exc}")
-            if not sentinel_file.exists():
-                errors.append(
-                    f"[{family_ps}] export_instances deleted files before validating axes"
-                )
-
-        empty_dist = tmp_root / "empty_dist"
-        if not verify_static_fonts(region, style, empty_dist, quiet=True):
-            errors.append(
-                f"[{family_ps}] verify_static_fonts passed when static dir is missing"
-            )
-        (empty_dist / region.key / "static").mkdir(parents=True, exist_ok=True)
-        if not verify_static_fonts(region, style, empty_dist, quiet=True):
-            errors.append(
-                f"[{family_ps}] verify_static_fonts passed when static dir is empty"
-            )
-
-        pkg_dist = tmp_root / "pkg_dist"
-        var_dir = pkg_dist / region.key / "variable"
-        stat_dir = pkg_dist / region.key / "static"
-        rel_dir = pkg_dist / "releases"
-        var_dir.mkdir(parents=True, exist_ok=True)
-        stat_dir.mkdir(parents=True, exist_ok=True)
-        (var_dir / f"{family_ps}-VF.ttf").write_bytes(b"dummy-vf")
-        existing_stat = stat_dir / f"{family_ps}Cond-Regular.ttf"
-        existing_stat.write_bytes(b"dummy-static")
-        missing_stat = stat_dir / f"{family_ps}ExtraCond-Regular.ttf"
-
-        try:
-            package_region(
-                region,
-                [style.key],
-                pkg_dist,
-                rel_dir,
-                "v0.100",
-                repo_root,
-                static_manifests={
-                    style.key: [
-                        {"wdth": 75, "wght": 400, "ttf_path": str(existing_stat)},
-                        {"wdth": 70, "wght": 400, "ttf_path": str(missing_stat)},
-                    ]
-                },
-                include_static=True,
-            )
-            errors.append(
-                f"[{family_ps}] package_region succeeded despite missing static file"
-            )
-        except FileNotFoundError as exc:
-            if "Missing static font" not in str(exc):
-                errors.append(f"[{family_ps}] Unexpected FileNotFoundError: {exc}")
-
-        valid_manifest: list[dict[str, str | int]] = [
-            {"wdth": 75, "wght": 400, "ttf_path": str(existing_stat)},
-        ]
-        res1 = package_region(
-            region,
-            [style.key],
-            pkg_dist,
-            rel_dir,
-            "v0.100",
-            repo_root,
-            {style.key: valid_manifest},
-            True,
-        )
-        res2 = package_region(
-            region, [style.key], pkg_dist, rel_dir, "v0.100", repo_root, {}, False
-        )
-        bundle_dir = rel_dir / region.key / f"{style.key}-v0.100"
-        zips_on_disk = sorted(p.name for p in bundle_dir.glob("*.zip"))
-        zips_in_return = sorted(str(a["filename"]) for a in res2[style.key])
-        sha_lines = [
-            line.split()[-1]
-            for line in (bundle_dir / "SHA256SUMS.txt")
-            .read_text(encoding="utf-8")
-            .splitlines()
-            if line.strip()
-        ]
-        if (
-            len(res1[style.key]) != 2
-            or zips_on_disk != zips_in_return
-            or zips_on_disk != sorted(sha_lines)
-        ):
-            errors.append(
-                f"[{family_ps}] Stale ZIP or checksum mismatch after re-packaging"
-            )
-
-    if not errors:
-        print(
-            "  [OK] Pipeline boundary contracts (axis bounds, static completeness, release staging) verified"
         )
     return errors
