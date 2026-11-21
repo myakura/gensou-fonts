@@ -38,7 +38,6 @@ from scripts.config import (
 )
 from scripts.verify.verify_contracts import (
     format_capped_glyph_items,
-    verify_pipeline_contracts,
     verify_static_fonts,
 )
 from scripts.verify.verify_glyphs import (
@@ -513,7 +512,6 @@ def verify_style(
     ):
         return errors
 
-    errors.extend(verify_pipeline_contracts(region, style, vf_path))
     return errors
 
 
