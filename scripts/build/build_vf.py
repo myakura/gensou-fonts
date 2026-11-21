@@ -15,7 +15,8 @@ Algorithm overview:
    sidebearing preservation) and full-width CJK punctuation (yakumono) with asymmetric
    blank-side compression.
 6. Convert cubic CFF2 masters to quadratic TrueType (`glyf`/`gvar`) simultaneously via
-   Cu2QuMultiPen and build `fvar`, `HVAR`, `STAT`, and localized `name` tables (`vf_tables.py`).
+   Cu2QuMultiPen, build `fvar`, `avar`, `HVAR`, `STAT`, and localized `name` tables (`vf_tables.py`),
+   and synthesize two-axis `GPOS`/`GDEF` tables (`vf_gpos.py`).
 """
 
 import argparse

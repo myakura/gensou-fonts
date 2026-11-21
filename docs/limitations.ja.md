@@ -7,7 +7,7 @@
 
 ## Source Hanからどのテーブルと機能を省いたか
 
-[`scripts/build/vf_tables.py`](../scripts/build/vf_tables.py)の`prepare_working_font()`は、上流のOTFから6個のレイアウト・縦書き関連テーブル（`BASE`・`GSUB`・`VORG`・`vhea`・`vmtx`・`VVAR`）を削除し、横書きの`GPOS`・`GDEF`とUnicode `cmap`のFormat 4・Format 12サブテーブルのみを残す。
+ビルドでは、上流のOTFから6個のレイアウト・縦書き関連テーブル（`BASE`・`GSUB`・`VORG`・`vhea`・`vmtx`・`VVAR`）を削除し、横書きの`GPOS`・`GDEF`とUnicode `cmap`のFormat 4・Format 12サブテーブルのみを残す。
 
 
 ### `GPOS`と`GDEF`（文字詰め・カーニング・マーク位置合わせ）
@@ -21,19 +21,19 @@
   * `mark`（マーク位置合わせ）は、注音符号の声調記号（`U+02EA`・`U+02EB`・`U+0300`・`U+0301`・`U+0307`・`U+030C`の計6グリフ）を47個の注音符号基底グリフのアンカー位置に配置する。
 * 縦書き用の`vert`、`vpal`、`vhal`、`vkrn`の4種のフィーチャーは、縦書きメトリクステーブルとあわせて省いている。
 
-[`scripts/build/vf_synthesis.py`](../scripts/build/vf_synthesis.py)の`classify_yakumono()`、`is_fullwidth_kana()`、`transform_condensed_glyph()`では、`wdth=70`に向けて全角の括弧・句読点のサイドベアリングを縮め（始まり・終わり約物は`0.28` / `0.75`、中黒類は`0.48`）、全角仮名の余剰サイドベアリングを`35%`（片側下限`10 UPM`）まで削る処理をグリフの輪郭座標と`hmtx`・`HVAR`に直接書き込んでいる。[`scripts/build/vf_gpos.py`](../scripts/build/vf_gpos.py)の`build_master_gpos_gdef()`は、`FeatureList`から横書き用Lookupインデックスを動的に解決し、`wdth=100`では上流の`GPOS`と一致しつつ、`wdth=70`マスターにおける`GPOS`補正量をフィーチャーごとに次のようにスケーリングして2軸`GDEF.VarStore`（5 Region）を生成する。
+`wdth=70`に向けて、全角の括弧・句読点の余白を縮め（始まり・終わり約物は`0.28` / `0.75`、中黒類は`0.48`）、全角仮名の余剰サイドベアリングを`35%`（片側下限`10 UPM`）まで削る処理をグリフの輪郭座標と`hmtx`・`HVAR`に直接書き込んでいる。横書き用`GPOS`は2軸`GDEF.VarStore`（5 Region）で再構築され、`wdth=100`では上流と一致しつつ`wdth=70`ではフィーチャーごとに次のように調整される。
 
-* `palt`（`SinglePos`、LookupType 1）は、`transform_condensed_glyph()`で合成した各ウエイトの輪郭から標準幅と長体のサイドベアリング（`lsb100`、`rsb100`、`lsb70`、`rsb70`）を計測し、左右の補正量（`dl100 = xp100`、`dr100 = xa100 - xp100`）にグリフごとの実測比`min(1.0, max(0.0, lsb70) / lsb100)`と`min(1.0, max(0.0, rsb70) / rsb100)`（`wdth=100`側のサイドベアリングが`<= 0.0`のときは`0.0`）を掛け、負の補正量は`-round(max(0.0, lsb70))`および`-round(max(0.0, rsb70))`を下限としてクランプしたうえで`XPlacement = dl70`、`XAdvance = dl70 + dr70`を設定する。
-* `halt`（`SinglePos`、LookupType 1）は、各マスターの`hmtx`字送り幅（`adv100`、`adv_cond`）から`XAdvance = round((adv100 + xa100) * target_wdth_ratio) - adv_cond`を算出し、基底`hmtx`で既に詰めた約物のサイドベアリングを二重減衰させずに比例半角ターゲット（`wdth=70`で`350 UPM`）へ合わせ、`XPlacement`を`round(XAdvance * (xp100 / xa100))`（`xa100 == 0`のときは`round(xp100 * target_wdth_ratio)`）で配分する。
-* `mark`（`MarkBasePos`、LookupType 4）は、`wdth=70`においてマークと基底グリフのアンカーの`XCoordinate`を`target_wdth_ratio`（`0.70`）倍にスケーリングし、`YCoordinate`はそのまま維持する。
-* `kern`（`PairPos`、`ExtensionPos` LookupType 9内のLookupType 2）は、Format 1（グリフペア）ではペアのいずれかのグリフが`is_fullwidth_kana()`を満たすときに`kana_sb_scale`（`0.35`）、それ以外のときに`prop_sb_scale`（`0.76`）を`Value1.XAdvance`に掛ける。Format 2（クラスペア）でも、いずれかのクラスに`is_fullwidth_kana()`を満たすグリフが含まれるときに`kana_sb_scale`（`0.35`）、それ以外のときに`prop_sb_scale`（`0.76`）を`Value1.XAdvance`に掛ける。
+* `palt`（プロポーショナルメトリクス）は、`wdth=70`側に残ったサイドベアリングの割合に応じて左右の詰め量をスケーリングし（長体側のサイドベアリングを超えないよう負の補正量をクランプする）、基底字形で既に詰めた仮名や約物の過剰な詰めを防ぐ。
+* `halt`（字幅半角メトリクス）は、既に詰めた長体側の`hmtx`字送り幅を基準に補正量を算出し、基底サイドベアリングの二重減衰を避けつつ比例半角ターゲット（`wdth=70`で`350 UPM`）へ合わせる。
+* `mark`（マーク位置合わせ）は、`wdth=70`においてマークと基底グリフのアンカーの水平座標（`XCoordinate`）を`0.70`倍にスケーリングし、垂直座標（`YCoordinate`）はそのまま維持する。
+* `kern`（ペアカーニング）は、`wdth=70`における水平ペアカーニング補正量を、いずれかのグリフ（クラスペアサブテーブルではいずれかのクラス）に全角仮名が含まれるときに`0.35`倍、それ以外のときに`0.76`倍へスケーリングする。
 
 
 ### `GSUB`と未マップグリフ（字形置換・異体字・合字）
 
 上流の`SourceHanSansJP-VF.otf`（17,944グリフ）と`SourceHanSerifJP-VF.otf`（17,923グリフ）には、Unicode `cmap`（Format 4・12）から直接参照される基底グリフ（Sansは`U+553E`復元後16,100個、Serifは16,090個）のほかに、`GSUB`や異体字セレクタ（IVS）からのみ参照される未マップグリフがSansに1,844個、Serifに1,833個含まれている。
 
-[`scripts/build/build_vf.py`](../scripts/build/build_vf.py)の`build_variable_font()`は`cmap`にマップされたグリフのみを合成して`GSUB`テーブルを省くため、次の16種類の`GSUB`フィーチャーは動作しない（件数は`SourceHanSansJP-VF.otf`での計測値）。
+ビルドでは`cmap`にマップされたグリフのみを合成して`GSUB`テーブルを省くため、次の16種類の`GSUB`フィーチャーは動作しない（件数は`SourceHanSansJP-VF.otf`での計測値）。
 
 * JIS字形規格を切り替える4種のフィーチャーがある。
   * `jp78`（585件、うち未マップ専用373個）は、JIS C 6226-1978（78互換字形）へ置換する（丈・交・使・侠・侭など）。
@@ -68,7 +68,7 @@
 
 * 上流の`cmap` Format 14（Unicode Variation Sequences）サブテーブルには、17種類の異体字セレクタ（`U+E0100..U+E0110`）に対して14,795件のマッピング（うち基底字形と異なる非デフォルト異体字が1,473件、Format 14からのみ参照される未マップグリフが1,220個）が定義されている。
 * ゲンソウフォントでは`cmap`をFormat 4（BMP）とFormat 12（UCS-4）に絞っているため、異体字セレクタ付きの文字は基底字形で表示される。
-* 上流の`SourceHanSansJP-VF.otf`（`v2.005`）では、常用漢字・JIS第1水準の`唾`（`U+553E`）がFormat 4・12から漏れており、Format 14（`U+553E U+E0100`から`glyph03714`へのマッピング）にしか登録されていなかった。[`scripts/build/vf_tables.py`](../scripts/build/vf_tables.py)の`patch_unmapped_uvs_base_chars()`では、Format 14を削除する前に`U+553E`をFormat 4・12へ復元している。
+* 上流の`SourceHanSansJP-VF.otf`（`v2.005`）では、常用漢字・JIS第1水準の`唾`（`U+553E`）がFormat 4・12から漏れており、Format 14（`U+553E U+E0100`から`glyph03714`へのマッピング）にしか登録されていなかった。ビルドではFormat 14を削除する前に`U+553E`をFormat 4・12へ復元している。
 
 
 ### `BASE`（ベースライン）テーブル
