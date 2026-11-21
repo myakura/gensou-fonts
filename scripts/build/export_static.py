@@ -424,9 +424,8 @@ def export_instances(
             if had_existing and backup_dir.exists() and not out_dir.exists():
                 backup_dir.replace(out_dir)
             raise
-        finally:
-            if backup_dir.exists():
-                shutil.rmtree(backup_dir)
+        if backup_dir.exists():
+            shutil.rmtree(backup_dir)
 
     return manifest
 
