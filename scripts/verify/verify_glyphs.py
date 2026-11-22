@@ -5,6 +5,7 @@ Multiprocessing glyph outline and metric verification workers for GenSou Fonts.
 import multiprocessing as mp
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, TypedDict
 
 import numpy as np
 from fontTools.pens.areaPen import AreaPen
@@ -68,7 +69,20 @@ def _contour_gaps(gs, g: str) -> list[float]:
     return res
 
 
-_VERIFY_WORKER_STATE: dict[str, object] = {}
+class _VerifyWorkerState(TypedDict, total=False):
+    glyf_tbl: Any
+    gvar_vars: dict[str, list[Any]]
+    h_metrics: dict[str, tuple[int, int]]
+    area_weights: tuple[int, ...]
+    u_gs: dict[int, Any]
+    o_gs_def: Any
+    o_gs_100: dict[int, Any]
+    o_gs_70_400: Any
+    kanji_locs: list[tuple[int, int, Any, Any]]
+    scalar_cache: dict[Any, np.ndarray]
+
+
+_VERIFY_WORKER_STATE: _VerifyWorkerState = {}
 
 
 def _init_verify_worker(
@@ -115,21 +129,23 @@ def _init_verify_worker(
 
     _VERIFY_WORKER_STATE.clear()
     _VERIFY_WORKER_STATE.update(
-        glyf_tbl=o_font["glyf"],
-        gvar_vars=o_font["gvar"].variations,
-        h_metrics=o_font["hmtx"].metrics,
-        area_weights=area_weights,
-        u_gs=u_gs,
-        o_gs_def=o_gs_def,
-        o_gs_100=o_gs_100,
-        o_gs_70_400=o_gs_70_400,
-        kanji_locs=kanji_locs,
-        scalar_cache={},
+        {
+            "glyf_tbl": o_font["glyf"],
+            "gvar_vars": o_font["gvar"].variations,
+            "h_metrics": o_font["hmtx"].metrics,
+            "area_weights": area_weights,
+            "u_gs": u_gs,
+            "o_gs_def": o_gs_def,
+            "o_gs_100": o_gs_100,
+            "o_gs_70_400": o_gs_70_400,
+            "kanji_locs": kanji_locs,
+            "scalar_cache": {},
+        }
     )
 
 
 def _get_kanji_scalars(axes_list: list[dict], loc_tuples: list) -> np.ndarray:
-    cache: dict = _VERIFY_WORKER_STATE["scalar_cache"]  # type: ignore[assignment]
+    cache = _VERIFY_WORKER_STATE["scalar_cache"]
     key = tuple(tuple(sorted(ax.items())) for ax in axes_list)
     if key not in cache:
         mat = np.zeros((len(loc_tuples), len(axes_list)), dtype=np.float64)
@@ -144,14 +160,14 @@ def _get_kanji_scalars(axes_list: list[dict], loc_tuples: list) -> np.ndarray:
 def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
     st = _VERIFY_WORKER_STATE
     glyf_tbl = st["glyf_tbl"]
-    gvar_vars: dict = st["gvar_vars"]  # type: ignore[assignment]
-    h_metrics: dict = st["h_metrics"]  # type: ignore[assignment]
-    area_weights: tuple[int, ...] = st["area_weights"]  # type: ignore[assignment]
-    u_gs: dict = st["u_gs"]  # type: ignore[assignment]
+    gvar_vars = st["gvar_vars"]
+    h_metrics = st["h_metrics"]
+    area_weights = st["area_weights"]
+    u_gs = st["u_gs"]
     o_gs_def = st["o_gs_def"]
-    o_gs_100: dict = st["o_gs_100"]  # type: ignore[assignment]
+    o_gs_100 = st["o_gs_100"]
     o_gs_70_400 = st["o_gs_70_400"]
-    kanji_locs: list = st["kanji_locs"]  # type: ignore[assignment]
+    kanji_locs = st["kanji_locs"]
 
     lost_outlines: list[str] = []
     non_empty_glyphs: list[str] = []
@@ -165,7 +181,7 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
 
     for u_gname, o_gname, cp, is_kanji in chunk:
         gaps250 = _contour_gaps(u_gs[250], u_gname)
-        gl = glyf_tbl[o_gname]  # type: ignore[index]
+        gl = glyf_tbl[o_gname]
         has_o = gl.numberOfContours > 0
         if gaps250 and not has_o:
             lost_outlines.append(o_gname)
@@ -217,7 +233,7 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
                     b70 = glyph_bounds(o_gs_70_400, o_gname)
                     if b70:
                         l70 = b70[0]
-                        r70 = o_gs_70_400[o_gname].width - b70[2]  # type: ignore[index]
+                        r70 = o_gs_70_400[o_gname].width - b70[2]
                         if (abs(l100) <= 2.0 and abs(l70) > 3.0) or (
                             abs(r100) <= 2.0 and abs(r70) > 3.0
                         ):
@@ -244,7 +260,7 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
                         if None in coords:
                             if orig_coords is None:
                                 orig_coords, control = (
-                                    glyf_tbl._getCoordinatesAndControls(  # type: ignore[attr-defined]
+                                    glyf_tbl._getCoordinatesAndControls(
                                         o_gname, h_metrics, None
                                     )
                                 )

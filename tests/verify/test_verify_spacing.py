@@ -80,7 +80,7 @@ class KanaAndLatinSpacingCheckTest(unittest.TestCase):
 
             try:
                 _init_verify_worker(src_path, vf_path, area_weights=(400,))
-                cached_tv = _VERIFY_WORKER_STATE["gvar_vars"]["a"][0]  # type: ignore[index]
+                cached_tv = _VERIFY_WORKER_STATE["gvar_vars"]["a"][0]
                 before_coords = list(cached_tv.coordinates)
                 self.assertIn(None, before_coords)
 

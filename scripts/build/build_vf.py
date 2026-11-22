@@ -23,12 +23,13 @@ import multiprocessing as mp
 import time
 from functools import partial
 from pathlib import Path
+from typing import Any, TypedDict
 
 import numpy as np
 from fontTools.pens.cu2quPen import Cu2QuMultiPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont, newTable
-from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
+from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates
 from fontTools.ttLib.tables._g_v_a_r import TupleVariation
 from fontTools.varLib import build as varLib_build
 from fontTools.varLib import load_designspace, models
@@ -63,7 +64,24 @@ from scripts.config import (
     ensure_supported_region,
 )
 
-_VF_WORKER_STATE: dict[str, object] = {}
+
+class _VFWorkerState(TypedDict, total=False):
+    gset250: Any
+    gset900: Any
+    style: StyleConfig
+    params: CondensationParams
+    weights: list[float]
+    avar_t: dict[float, float]
+    master_keys: list[MasterKey]
+    ys_scan: np.ndarray
+    tt_pens: list[TTGlyphPen]
+    multi_pen: Cu2QuMultiPen
+    worker_glyf: Any
+    var_model: models.VariationModel
+    round_func: Any
+
+
+_VF_WORKER_STATE: _VFWorkerState = {}
 
 
 def _init_vf_worker(
@@ -97,26 +115,28 @@ def _init_vf_worker(
 
     _VF_WORKER_STATE.clear()
     _VF_WORKER_STATE.update(
-        gset250=gset250,
-        gset900=gset900,
-        style=style,
-        params=params,
-        weights=weights,
-        avar_t=avar_t,
-        master_keys=master_keys,
-        ys_scan=ys_scan,
-        tt_pens=tt_pens,
-        multi_pen=multi_pen,
-        worker_glyf=worker_glyf,
-        var_model=var_model,
-        round_func=round_func,
+        {
+            "gset250": gset250,
+            "gset900": gset900,
+            "style": style,
+            "params": params,
+            "weights": weights,
+            "avar_t": avar_t,
+            "master_keys": master_keys,
+            "ys_scan": ys_scan,
+            "tt_pens": tt_pens,
+            "multi_pen": multi_pen,
+            "worker_glyf": worker_glyf,
+            "var_model": var_model,
+            "round_func": round_func,
+        }
     )
 
 
 def _build_glyph_gvar_variations(
     gname: str,
     master_keys: list[MasterKey],
-    master_glyphs: dict[MasterKey, object],
+    master_glyphs: dict[MasterKey, Glyph],
     hmtx_g: dict[MasterKey, tuple[int, int]],
     worker_glyf,
     var_model: models.VariationModel,
@@ -168,7 +188,7 @@ def _synthesize_glyph_chunk(
 ) -> list[
     tuple[
         str,
-        object,
+        Glyph,
         dict[MasterKey, tuple[int, int]],
         list[TupleVariation],
         dict[float, tuple[float, float, float, float]],
@@ -177,31 +197,31 @@ def _synthesize_glyph_chunk(
     st = _VF_WORKER_STATE
     gset250 = st["gset250"]
     gset900 = st["gset900"]
-    style: StyleConfig = st["style"]  # type: ignore[assignment]
-    params: CondensationParams = st["params"]  # type: ignore[assignment]
-    weights: list[float] = st["weights"]  # type: ignore[assignment]
-    avar_t: dict[float, float] = st["avar_t"]  # type: ignore[assignment]
-    master_keys: list[MasterKey] = st["master_keys"]  # type: ignore[assignment]
-    ys_scan: np.ndarray = st["ys_scan"]  # type: ignore[assignment]
-    tt_pens: list[TTGlyphPen] = st["tt_pens"]  # type: ignore[assignment]
-    multi_pen: Cu2QuMultiPen = st["multi_pen"]  # type: ignore[assignment]
+    style = st["style"]
+    params = st["params"]
+    weights = st["weights"]
+    avar_t = st["avar_t"]
+    master_keys = st["master_keys"]
+    ys_scan = st["ys_scan"]
+    tt_pens = st["tt_pens"]
+    multi_pen = st["multi_pen"]
     worker_glyf = st["worker_glyf"]
-    var_model: models.VariationModel = st["var_model"]  # type: ignore[assignment]
+    var_model = st["var_model"]
     round_func = st["round_func"]
     base_key: MasterKey = (400.0, 100.0)
 
     results: list[
         tuple[
             str,
-            object,
+            Glyph,
             dict[MasterKey, tuple[int, int]],
             list[TupleVariation],
             dict[float, tuple[float, float, float, float]],
         ]
     ] = []
     for gname, ch_glyph in chunk:
-        g250 = gset250[gname]  # type: ignore[index]
-        g900 = gset900[gname]  # type: ignore[index]
+        g250 = gset250[gname]
+        g900 = gset900[gname]
         ops_250 = extract_recording(g250)
         ops_900 = extract_recording(g900)
         pts_250 = flatten_ops_points(ops_250)
@@ -215,7 +235,7 @@ def _synthesize_glyph_chunk(
         adv_w = adv_by_w[400.0]
 
         hmtx_g: dict[MasterKey, tuple[int, int]] = {}
-        master_glyphs: dict[MasterKey, object] = {}
+        master_glyphs: dict[MasterKey, Glyph] = {}
         sb_g: dict[float, tuple[float, float, float, float]] = {}
 
         if len(pts_250) != len(pts_900):
@@ -314,9 +334,9 @@ def _synthesize_glyph_chunk(
                 master_glyphs[k] = g
 
         base_g = master_glyphs[base_key]
-        base_g.recalcBounds(worker_glyf)  # type: ignore[attr-defined]
-        if base_g.numberOfContours > 0:  # type: ignore[attr-defined]
-            hmtx_g[base_key] = (hmtx_g[base_key][0], base_g.xMin)  # type: ignore[attr-defined]
+        base_g.recalcBounds(worker_glyf)
+        if base_g.numberOfContours > 0:
+            hmtx_g[base_key] = (hmtx_g[base_key][0], base_g.xMin)
 
         gvar_list = _build_glyph_gvar_variations(
             gname,
@@ -354,7 +374,7 @@ def build_variable_font(
 
     spec_ds = build_designspace(
         master_keys, {k: None for k in master_keys}, region, style
-    )  # type: ignore[arg-type]
+    )
     ds_loaded = load_designspace(spec_ds)
     normalized_master_locs = [
         {ds_loaded.axes[k].tag: v for k, v in loc.items()}
