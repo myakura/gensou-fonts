@@ -18,6 +18,8 @@ from scripts.build.vf_synthesis import is_fullwidth_kana
 from scripts.config import CondensationParams, MasterKey, StyleConfig
 
 HORIZONTAL_GPOS_FEATURES: frozenset[str] = frozenset({"halt", "kern", "mark", "palt"})
+VALUE_FORMAT_X_PLACEMENT = 1
+VALUE_FORMAT_X_ADVANCE = 4
 
 
 def resolve_horizontal_feature_lookups(gpos_u: object) -> dict[str, list[int]]:
@@ -234,7 +236,7 @@ def _build_single_lookup(
     lkp.LookupFlag = 0
     st = ot.SinglePos()
     st.Format = 2
-    st.ValueFormat = 5  # XPlacement (1) | XAdvance (4)
+    st.ValueFormat = VALUE_FORMAT_X_PLACEMENT | VALUE_FORMAT_X_ADVANCE
     st.Coverage = ot.Coverage()
     st.Coverage.glyphs = [g for g, _ in items]
     st.Value = []

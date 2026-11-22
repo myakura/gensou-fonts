@@ -6,7 +6,10 @@ Currently enables only the JP subset of Adobe Source Han Sans & Source Han Serif
 import hashlib
 import os
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import IntEnum
 from pathlib import Path
+from typing import NamedTuple
 
 
 def ensure_source_date_epoch() -> int:
@@ -22,8 +25,27 @@ def ensure_source_date_epoch() -> int:
     return FONT_SOURCE_DATE_EPOCH
 
 
-type WidthInfo = tuple[str, str, int]
-type WeightInfo = tuple[str, str, int, bool]
+class WindowsLangID(IntEnum):
+    JAPANESE = 0x0411
+    SIMPLIFIED_CHINESE_PRC = 0x0804
+    TRADITIONAL_CHINESE_TAIWAN = 0x0404
+    TRADITIONAL_CHINESE_HONG_KONG = 0x0C04
+    KOREAN = 0x0412
+
+
+class WidthInfo(NamedTuple):
+    en_full: str
+    ps_short: str
+    os2_us_width_class: int
+
+
+class WeightInfo(NamedTuple):
+    en_name: str
+    ps_short: str
+    os2_us_weight_class: int
+    is_bold_ribbi: bool
+
+
 type MasterKey = tuple[float, float]
 
 
@@ -252,7 +274,7 @@ REGIONS: dict[str, RegionConfig] = {
         key="jp",
         code="JP",
         upstream_code="JP",
-        lang_id=0x0411,  # Japanese
+        lang_id=WindowsLangID.JAPANESE,
         sans_name_local="ゲンソウゴシック JP",
         sans_name_en="GenSou Sans JP",
         sans_name_ps="GenSouSansJP",
@@ -273,7 +295,7 @@ REGIONS: dict[str, RegionConfig] = {
         key="sc",
         code="SC",
         upstream_code="CN",
-        lang_id=0x0804,  # Simplified Chinese (PRC)
+        lang_id=WindowsLangID.SIMPLIFIED_CHINESE_PRC,
         sans_name_local="源想黑体 SC",
         sans_name_en="GenSou Sans SC",
         sans_name_ps="GenSouSansSC",
@@ -294,7 +316,7 @@ REGIONS: dict[str, RegionConfig] = {
         key="tc",
         code="TC",
         upstream_code="TW",
-        lang_id=0x0404,  # Traditional Chinese (Taiwan)
+        lang_id=WindowsLangID.TRADITIONAL_CHINESE_TAIWAN,
         sans_name_local="源想黑體 TC",
         sans_name_en="GenSou Sans TC",
         sans_name_ps="GenSouSansTC",
@@ -315,7 +337,7 @@ REGIONS: dict[str, RegionConfig] = {
         key="hk",
         code="HK",
         upstream_code="HK",
-        lang_id=0x0C04,  # Traditional Chinese (Hong Kong)
+        lang_id=WindowsLangID.TRADITIONAL_CHINESE_HONG_KONG,
         sans_name_local="源想黑體 HK",
         sans_name_en="GenSou Sans HK",
         sans_name_ps="GenSouSansHK",
@@ -336,7 +358,7 @@ REGIONS: dict[str, RegionConfig] = {
         key="kr",
         code="KR",
         upstream_code="KR",
-        lang_id=0x0412,  # Korean
+        lang_id=WindowsLangID.KOREAN,
         sans_name_local="겐소 고딕 KR",
         sans_name_en="GenSou Sans KR",
         sans_name_ps="GenSouSansKR",
@@ -391,30 +413,25 @@ STYLES: dict[str, StyleConfig] = {
 }
 
 FONT_VERSION = "0.100"
-# Fixed release epoch (2026-01-01T00:00:00Z); update together with FONT_VERSION.
-FONT_SOURCE_DATE_EPOCH = 1767225600
+FONT_SOURCE_DATE_EPOCH = int(datetime(2026, 1, 1, tzinfo=UTC).timestamp())
 
-# Width metadata: wdth -> (en_full, ps_short, os2_usWidthClass).
-# Includes extra widths (such as 94 Narrow) for on-demand `export_static.py --wdth` exports;
-# `DEFAULT_STATIC_WIDTHS` and `VF_NAMED_WIDTHS` use only the 4 `-Condensed` presets (`70, 75, 80, 88`).
 WIDTH_META: dict[int, WidthInfo] = {
-    70: ("ExtraCondensed", "ExtraCond", 2),
-    75: ("Condensed", "Cond", 3),
-    80: ("MediumCondensed", "MedCond", 4),
-    88: ("SemiCondensed", "SemiCond", 4),
-    94: ("Narrow", "Narrow", 4),
-    100: ("Normal", "Normal", 5),
+    70: WidthInfo("ExtraCondensed", "ExtraCond", 2),
+    75: WidthInfo("Condensed", "Cond", 3),
+    80: WidthInfo("MediumCondensed", "MedCond", 4),
+    88: WidthInfo("SemiCondensed", "SemiCond", 4),
+    94: WidthInfo("Narrow", "Narrow", 4),
+    100: WidthInfo("Normal", "Normal", 5),
 }
 
-# Weight metadata: wght -> (en_name, ps_short, os2_usWeightClass, is_bold_ribbi)
 WEIGHT_META: dict[int, WeightInfo] = {
-    250: ("ExtraLight", "ExtraLight", 250, False),
-    300: ("Light", "Light", 300, False),
-    400: ("Regular", "Regular", 400, False),
-    500: ("Medium", "Medium", 500, False),
-    600: ("SemiBold", "SemiBold", 600, False),
-    700: ("Bold", "Bold", 700, True),
-    900: ("Black", "Black", 900, False),
+    250: WeightInfo("ExtraLight", "ExtraLight", 250, False),
+    300: WeightInfo("Light", "Light", 300, False),
+    400: WeightInfo("Regular", "Regular", 400, False),
+    500: WeightInfo("Medium", "Medium", 500, False),
+    600: WeightInfo("SemiBold", "SemiBold", 600, False),
+    700: WeightInfo("Bold", "Bold", 700, True),
+    900: WeightInfo("Black", "Black", 900, False),
 }
 
 DEFAULT_STATIC_WIDTHS = [70, 75, 80, 88]

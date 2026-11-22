@@ -29,7 +29,7 @@ import numpy as np
 from fontTools.pens.cu2quPen import Cu2QuMultiPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont, newTable
-from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates
+from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates, flagOverlapSimple
 from fontTools.ttLib.tables._g_v_a_r import TupleVariation
 from fontTools.varLib import build as varLib_build
 from fontTools.varLib import load_designspace, models
@@ -329,7 +329,7 @@ def _synthesize_glyph_chunk(
             for k, pen in zip(master_keys, tt_pens):
                 g = pen.glyph()
                 if g.numberOfContours > 0 and len(g.flags) > 0:
-                    g.flags[0] |= 0x40  # OVERLAP_SIMPLE
+                    g.flags[0] |= flagOverlapSimple
                 g.xMin = 0
                 master_glyphs[k] = g
 
