@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import TypedDict
 
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import OverlapMode, instantiateVariableFont
@@ -261,7 +262,13 @@ def validate_axis_values(
             )
 
 
-_STATIC_WORKER_STATE: dict[str, object] = {}
+class _StaticWorkerState(TypedDict, total=False):
+    vf: TTFont
+    region: RegionConfig
+    style: StyleConfig
+
+
+_STATIC_WORKER_STATE: _StaticWorkerState = {}
 
 
 def _init_static_worker(
@@ -275,9 +282,11 @@ def _init_static_worker(
         del vf["STAT"]
     _STATIC_WORKER_STATE.clear()
     _STATIC_WORKER_STATE.update(
-        vf=vf,
-        region=region,
-        style=style,
+        {
+            "vf": vf,
+            "region": region,
+            "style": style,
+        }
     )
 
 
@@ -286,9 +295,9 @@ def _export_one_static(
 ) -> tuple[ManifestEntry, float]:
     wdth, wght, stage_dir = task
     t0 = time.time()
-    vf: TTFont = _STATIC_WORKER_STATE["vf"]  # type: ignore[assignment]
-    region: RegionConfig = _STATIC_WORKER_STATE["region"]  # type: ignore[assignment]
-    style: StyleConfig = _STATIC_WORKER_STATE["style"]  # type: ignore[assignment]
+    vf = _STATIC_WORKER_STATE["vf"]
+    region = _STATIC_WORKER_STATE["region"]
+    style = _STATIC_WORKER_STATE["style"]
 
     static_font = instantiateVariableFont(
         vf,

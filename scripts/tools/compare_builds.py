@@ -15,8 +15,9 @@ from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
-# Byte ranges in `head` to ignore: checkSumAdjustment (8-12) and modified (28-36).
-HEAD_VOLATILE_RANGES = ((8, 12), (28, 36))
+HEAD_CHECKSUM_ADJUSTMENT_RANGE = (8, 12)
+HEAD_MODIFIED_RANGE = (28, 36)
+HEAD_VOLATILE_RANGES = (HEAD_CHECKSUM_ADJUSTMENT_RANGE, HEAD_MODIFIED_RANGE)
 
 
 def collect_fonts(path: Path) -> dict[str, Path]:

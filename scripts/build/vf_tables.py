@@ -11,6 +11,7 @@ Provides:
 
 import copy
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -313,7 +314,7 @@ def assemble_master_ttfonts(
 
 def build_designspace(
     master_keys: list[MasterKey],
-    master_ttfonts: dict[MasterKey, TTFont],
+    master_ttfonts: Mapping[MasterKey, TTFont | None],
     region: RegionConfig,
     style: StyleConfig,
 ) -> DesignSpaceDocument:
