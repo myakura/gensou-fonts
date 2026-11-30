@@ -255,16 +255,31 @@ def _build_single_lookup(
                     xp_val = round(xp100 * target_wdth_ratio)
             else:
                 lsb100, rsb100, lsb70, rsb70 = sidebearings_by_glyph[g][w]
-                rl = min(1.0, max(0.0, lsb70) / lsb100) if lsb100 > 0.0 else 0.0
-                rr = min(1.0, max(0.0, rsb70) / rsb100) if rsb100 > 0.0 else 0.0
                 dl100 = xp100
                 dr100 = xa100 - xp100
-                dl70 = round(dl100 * rl)
-                dr70 = round(dr100 * rr)
                 if dl100 < 0:
+                    target_lsb70 = (lsb100 + dl100) * target_wdth_ratio
+                    dl70 = min(0, round(target_lsb70 - lsb70))
                     dl70 = max(-round(max(0.0, lsb70)), dl70)
+                elif dl100 > 0:
+                    rl = min(1.0, max(0.0, lsb70) / lsb100) if lsb100 > 0.0 else 0.0
+                    dl70 = round(dl100 * rl)
+                else:
+                    dl70 = 0
                 if dr100 < 0:
+                    target_rsb70 = (rsb100 + dr100) * target_wdth_ratio
+                    dr70 = min(0, round(target_rsb70 - rsb70))
                     dr70 = max(-round(max(0.0, rsb70)), dr70)
+                elif dr100 > 0:
+                    rr = min(1.0, max(0.0, rsb70) / rsb100) if rsb100 > 0.0 else 0.0
+                    dr70 = round(dr100 * rr)
+                else:
+                    dr70 = 0
+                if xa100 <= 0 and dl70 + dr70 > 0:
+                    if dl70 > 0:
+                        dl70 = max(0, -dr70)
+                    if dr70 > 0:
+                        dr70 = max(0, -dl70)
                 xp_val = dl70
                 xa_val = dl70 + dr70
         else:
@@ -363,9 +378,10 @@ def build_master_gpos_gdef(
     """
     Build static `(GDEF, GPOS)` table pairs for each of the 6 `(wght, wdth)` masters,
     resolving the 4 horizontal features (`halt`, `kern`, `mark`, `palt`) dynamically
-    from `FeatureList`, filtering to `cmap`-mapped glyphs, scaling `palt`/`kern`/`mark`
-    at `wdth=70` by condensed sidebearing/width ratios, and adjusting `halt` at `wdth=70`
-    from condensed `hmtx` advance widths to the proportional half-cell target.
+    from `FeatureList`, filtering to `cmap`-mapped glyphs, scaling `kern`/`mark`
+    at `wdth=70`, targeting `target_wdth_ratio`-scaled post-`palt` sidebearings
+    without double-compressing already condensed glyphs, and adjusting `halt` at
+    `wdth=70` from condensed `hmtx` advance widths to the proportional half-cell target.
     """
     feature_lookups = validate_upstream_gpos_gdef_structure(src_font)
     params = style.condensation

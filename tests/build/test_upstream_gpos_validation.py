@@ -594,7 +594,8 @@ class UpstreamGposValidationTest(unittest.TestCase):
                 self.assertEqual((xp_got, xa_got), (exp_xp, exp_xa))
 
         palt_vr = gpos70.LookupList.Lookup[palt_li].SubTable[0].Value[0]
-        self.assertEqual((palt_vr.XPlacement, palt_vr.XAdvance), (-182, -182))
+        # Target remaining LSB = (695 - 649) * 0.70 = 32.2 -> dl70 = round(32.2 - 195) = -163
+        self.assertEqual((palt_vr.XPlacement, palt_vr.XAdvance), (-163, -163))
 
         # Verify the real varLib-merged 2-axis GDEF.VarStore + GPOS through check_gpos_gdef_invariants.
         ds = build_designspace(self.master_keys, masters, REGIONS["jp"], self.style)
@@ -689,6 +690,69 @@ class UpstreamGposValidationTest(unittest.TestCase):
         ].Feature.LookupListIndex = [0]
         with self.assertRaisesRegex(ValueError, "halt|palt"):
             validate_upstream_vf_structure(bad_shared)
+
+    def test_palt_wdth70_avoids_double_compression_and_expansion(self):
+        glyph_order = [".notdef", "a", "uni3002", "uni3042", "uni304B"]
+        cmap = {
+            0x0061: "a",
+            0x3002: "uni3002",
+            0x3042: "uni3042",
+            0x304B: "uni304B",
+        }
+        sb_400 = {
+            ".notdef": (50.0, 50.0, 35.0, 35.0),
+            "a": (50.0, 50.0, 35.0, 35.0),
+            "uni3002": (42.0, 653.0, 31.0, 183.0),
+            "uni3042": (110.0, 90.0, 38.0, 33.0),
+            "uni304B": (78.0, 40.0, 27.0, 7.0),
+        }
+        sidebearings = {
+            g: dict.fromkeys(VF_MASTER_WEIGHTS, sb_400[g]) for g in glyph_order
+        }
+        hmtx_per_master = {
+            (w, d): {
+                g: (500 if g == ".notdef" else (1000 if d == 100.0 else 700), 0)
+                for g in glyph_order
+            }
+            for w, d in self.master_keys
+        }
+        template = copy.deepcopy(self.font)
+        template["GPOS"].table.LookupList.Lookup[6].SubTable = [
+            _make_single_pos_fmt2(
+                [
+                    ("uni3002", 11, -500),
+                    ("uni3042", -12, -23),
+                    ("uni304B", 8, -24),
+                ]
+            )
+        ]
+        _set_cmap(template, cmap)
+
+        masters = assemble_master_ttfonts(
+            template,
+            glyph_order,
+            self.master_keys,
+            hmtx_per_master,
+            style=self.style,
+            sidebearings_by_glyph=sidebearings,
+        )
+        gpos70 = masters[(400.0, 70.0)]["GPOS"].table
+        palt_li = next(
+            fr.Feature.LookupListIndex[0]
+            for fr in gpos70.FeatureList.FeatureRecord
+            if fr.FeatureTag == "palt"
+        )
+        palt_st = gpos70.LookupList.Lookup[palt_li].SubTable[0]
+        palt_by_glyph = {
+            g: (vr.XPlacement, vr.XAdvance)
+            for g, vr in zip(palt_st.Coverage.glyphs, palt_st.Value, strict=True)
+        }
+        # uni3002: dl70=round(11*31/42)=8, dr70=round((653-511)*0.70-183)=-84 -> (8, -76)
+        self.assertEqual(palt_by_glyph["uni3002"], (8, -76))
+        # uni3042: already tighter than 0.70 * palt_sb100 on both sides -> no double compression or expansion
+        self.assertEqual(palt_by_glyph["uni3042"], (0, 0))
+        # uni304B: xa100 <= 0 must not flip to positive XAdvance when negative side clamps near 0
+        self.assertEqual(palt_by_glyph["uni304B"], (1, 0))
 
 
 if __name__ == "__main__":
