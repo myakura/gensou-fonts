@@ -34,6 +34,7 @@ IDX_MASTER_900 = VF_MASTER_WEIGHTS.index(900.0)
 OPENING_YAKUMONO = set("〈《「『【〔〖〘〚〝（［｛｟“‘")
 CLOSING_YAKUMONO = set("、。，．〉》」』】〕〗〙〛〞〟）］｝｠”’")
 CENTERED_YAKUMONO = set("・：；！？‧")
+ROUND_YAKUMONO = set("。・‧．")
 TABULAR_DIGITS = set("0123456789")
 CELL_TILING_CODEPOINTS = frozenset(
     {0x3030, 0xFE33, 0xFE4B, 0xFE4C, 0xFE4F, 0xFF3F, 0xFFE3}
@@ -462,11 +463,21 @@ def transform_condensed_glyph(
             )
             lsb_w, rsb_w = xmin_w, aw - xmax_w
             ink_c = 0.5 * (xmin_w + xmax_w)
-            cond_x = (
-                ink_c
-                + params.skel_scale_yakumono * (skel_pts[:, 0] - ink_c)
-                + params.stroke_scale_yakumono * r_vec[:, 0]
-            )
+            if cls.ch in ROUND_YAKUMONO:
+                ymin_w, ymax_w, _, _ = cubic_x_bounds_and_skel(
+                    pts_w[:, 1], zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+                )
+                ink_cy = 0.5 * (ymin_w + ymax_w)
+                s_round = params.round_yakumono_scale
+                cond_x = ink_c + s_round * (pts_w[:, 0] - ink_c)
+                cond_y = ink_cy + s_round * (pts_w[:, 1] - ink_cy)
+            else:
+                cond_x = (
+                    ink_c
+                    + params.skel_scale_yakumono * (skel_pts[:, 0] - ink_c)
+                    + params.stroke_scale_yakumono * r_vec[:, 0]
+                )
+                cond_y = skel_pts[:, 1] + r_vec[:, 1]
             c_xmin, c_xmax, _, _ = cubic_x_bounds_and_skel(
                 cond_x, zero_r, 0.0, 1.0, oncurve_indices, curve_quads
             )
@@ -482,7 +493,7 @@ def transform_condensed_glyph(
                 new_rsb = round(params.yakumono_center_sb_scale * rsb_w)
             new_adv_w = new_lsb + round(c_width) + new_rsb
             cond_pts[:, 0] = np.round(cond_x + (new_lsb - c_xmin), 2)
-            cond_pts[:, 1] = np.round(skel_pts[:, 1] + r_vec[:, 1], 2)
+            cond_pts[:, 1] = np.round(cond_y, 2)
         else:
             alpha_x = (
                 params.cjk_alpha_base - params.cjk_alpha_density_slope * density

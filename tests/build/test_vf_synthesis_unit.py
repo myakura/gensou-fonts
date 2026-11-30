@@ -579,6 +579,64 @@ class TransformCondensedGlyphTest(unittest.TestCase):
         self.assertAlmostEqual(c_xmin_e, 0.0, places=1)
         self.assertAlmostEqual(c_xmax_e, 700.0, places=1)
 
+    def test_round_yakumono_scales_isotropically_while_other_yakumono_keep_height(
+        self,
+    ) -> None:
+        adv_1000 = {w: 1000 for w in self.weights}
+        # _rect_ops_and_pts spans y in [100, 700] (height 600.0); x in [400, 600] (width 200.0)
+        ops, pts_by_w, oncurve = self._rect_ops_and_pts(400.0, 600.0, 400.0, 600.0)
+        expected_w = 200.0 * self.params.round_yakumono_scale
+        expected_h = 600.0 * self.params.round_yakumono_scale
+
+        for ch, lsb, rsb in (
+            ("。", 42.0, 653.0),
+            ("・", 400.0, 400.0),
+            ("‧", 400.0, 400.0),
+            ("．", 100.0, 700.0),
+        ):
+            cls_r = classify_glyph(ch, 1000, 1000, 1000, lsb, rsb, self.params)
+            self.assertIsNotNone(cls_r.yakumono_kind)
+            _, pts_70_r, _ = transform_condensed_glyph(
+                ops,
+                pts_by_w,
+                adv_1000,
+                self.avar_t,
+                self.weights,
+                oncurve,
+                cls_r,
+                self.style,
+                self.ys_scan,
+            )
+            for m_idx in range(len(self.weights)):
+                arr = np.array(pts_70_r[m_idx], dtype=np.float64)
+                w_span = float(arr[:, 0].max() - arr[:, 0].min())
+                h_span = float(arr[:, 1].max() - arr[:, 1].min())
+                self.assertAlmostEqual(w_span, expected_w, places=2)
+                self.assertAlmostEqual(h_span, expected_h, places=2)
+
+        # Non-round yakumono ('、') keeps its original 600.0 vertical height
+        cls_non_round = classify_glyph("、", 1000, 1000, 1000, 42.0, 653.0, self.params)
+        _, pts_70_nr, _ = transform_condensed_glyph(
+            ops,
+            pts_by_w,
+            adv_1000,
+            self.avar_t,
+            self.weights,
+            oncurve,
+            cls_non_round,
+            self.style,
+            self.ys_scan,
+        )
+        arr_nr = np.array(pts_70_nr[1], dtype=np.float64)
+        self.assertAlmostEqual(
+            float(arr_nr[:, 1].max() - arr_nr[:, 1].min()), 600.0, places=2
+        )
+        self.assertAlmostEqual(
+            float(arr_nr[:, 0].max() - arr_nr[:, 0].min()),
+            200.0 * self.params.skel_scale_yakumono,
+            places=2,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
