@@ -162,14 +162,14 @@ class CondensationParams:
     skel_scale_fullwidth: float = 0.735
     skel_scale_narrow: float = 0.72
     skel_scale_edge_or_tiling: float = 0.70
-    skel_scale_proportional: float = 0.78
+    skel_scale_proportional: float = 0.73
     skel_scale_yakumono: float = 0.85
     stroke_scale_yakumono: float = 0.95
     tabular_digit_adv_ratio: float = 0.80
     combining_mark_pos_scale: float = 0.80
     empty_prop_adv_ratio: float = 0.76
     prop_sb_scale: float = 0.76
-    prop_weight_decay: float = 0.08
+    prop_weight_decay: float = 0.06
     yakumono_open_lsb_scale: float = 0.28
     yakumono_open_rsb_scale: float = 0.75
     yakumono_close_lsb_scale: float = 0.75
@@ -392,7 +392,7 @@ STYLES: dict[str, StyleConfig] = {
         copyright_years="2014-2025",
         stem_250=29.0,
         stem_900=150.0,
-        alpha_prop_base=0.86,
+        alpha_prop_base=0.94,
     ),
     "serif": StyleConfig(
         key="serif",
@@ -408,7 +408,7 @@ STYLES: dict[str, StyleConfig] = {
         copyright_years="2017-2024",
         stem_250=44.5,
         stem_900=142.0,
-        alpha_prop_base=0.88,
+        alpha_prop_base=0.95,
     ),
 }
 

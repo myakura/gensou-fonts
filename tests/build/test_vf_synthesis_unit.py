@@ -506,7 +506,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
 
         # 2. Proportional glyph ('O', adv=600): cubic xmin=125.0 (0.25*200+0.75*100),
         # cubic xmax=475.0 (0.25*400+0.75*500), width=350.0.
-        # c_width = 0.78 * 350 = 273.0; new_lsb = new_rsb = round(0.76 * 125) = 95 -> new_adv = 463.
+        # c_width = 0.73 * 350 = 255.5 (round=256); new_lsb = new_rsb = round(0.76 * 125) = 95 -> new_adv = 446.
         ops_p, pts_p, on_p = self._bulging_cubic_ops_and_pts(200.0, 100.0, 400.0, 500.0)
         quads_p = extract_curve_quads(ops_p)
         cls_p = classify_glyph("O", 600, 600, 600, 125.0, 125.0, self.params)
@@ -521,13 +521,13 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             self.style,
             self.ys_scan,
         )
-        self.assertEqual(adv_70_p[400.0], 463)
+        self.assertEqual(adv_70_p[400.0], 446)
         x70_p = np.array(pts_70_p[1])[:, 0]
         c_xmin_p, c_xmax_p, _, _ = cubic_x_bounds_and_skel(
             x70_p, np.zeros_like(x70_p), 0.0, 1.0, on_p, quads_p
         )
         self.assertAlmostEqual(c_xmin_p, 95.0, places=2)
-        self.assertAlmostEqual(c_xmax_p, 368.0, places=2)
+        self.assertAlmostEqual(c_xmax_p, 350.5, places=2)
 
         # 3. Opening yakumono ('（', adv=1000): cubic xmin=625.0 (0.25*700+0.75*600),
         # cubic xmax=930.0 (0.25*900+0.75*940), width=305.0.
