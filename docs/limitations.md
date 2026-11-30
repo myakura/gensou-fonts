@@ -23,7 +23,7 @@ The upstream `GPOS` table contains eight features across 10 lookups, along with 
 
 At `wdth=70`, the build trims blank sidebearings on full-width brackets and punctuation (`0.28` / `0.75` for opening and closing punctuation, `0.48` for centered punctuation) and trims excess sidebearings on full-width kana down to `35%` (with a `10 UPM` per-side floor) directly in the glyph outlines, `hmtx`, and `HVAR`. Horizontal `GPOS` positioning is rebuilt over the two-axis `GDEF.VarStore` (5 regions) so `palt`, `halt`, `kern`, and `mark` match upstream at `wdth=100` and scale at `wdth=70`:
 
-* `palt` scales left and right trim adjustments proportionally to the remaining sidebearings at `wdth=70` (clamped so negative adjustments do not exceed the condensed sidebearings), avoiding over-trimming already-condensed kana and punctuation.
+* `palt` computes shrinking left and right adjustments at `wdth=70` to target `0.70` times the post-`palt` sidebearings at `wdth=100` (clamped so negative adjustments neither exceed the condensed sidebearings nor expand already-condensed glyphs, and so non-positive upstream `XAdvance` values never flip positive), avoiding double-compressing already-condensed kana and punctuation.
 * `halt` computes advance and placement relative to the condensed `hmtx` advance so yakumono reach the proportional half-cell target (`350 UPM` at `wdth=70`) without double-trimming the base sidebearings.
 * `mark` scales horizontal mark and base anchor coordinates by `0.70` at `wdth=70` while keeping vertical coordinates unchanged.
 * `kern` scales horizontal pair-kerning adjustments at `wdth=70` by `0.35` when either glyph (or class in class-pair subtables) is full-width kana, and by `0.76` otherwise.
