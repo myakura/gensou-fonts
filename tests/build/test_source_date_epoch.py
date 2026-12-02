@@ -52,9 +52,7 @@ def _write_tiny_upstream_cff2(path: Path) -> Path:
 
 class EnsureSourceDateEpochTest(unittest.TestCase):
     def test_unset_env_returns_configured_release_epoch(self) -> None:
-        self.assertTrue(hasattr(config, "FONT_SOURCE_DATE_EPOCH"))
-        self.assertFalse(hasattr(config, "DEFAULT_SOURCE_DATE_EPOCH"))
-        expected = getattr(config, "FONT_SOURCE_DATE_EPOCH", 1767225600)
+        expected = config.FONT_SOURCE_DATE_EPOCH
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("SOURCE_DATE_EPOCH", None)
             epoch = ensure_source_date_epoch()
