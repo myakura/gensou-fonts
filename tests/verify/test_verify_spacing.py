@@ -87,9 +87,9 @@ class KanaAndLatinSpacingCheckTest(unittest.TestCase):
                 res = _verify_glyph_chunk([("a", "a", 0x4E00, True)])
                 self.assertEqual(list(cached_tv.coordinates), before_coords)
                 # At wdth=100 (idx 0): xmin=100, xmax=900, width=1000 -> lsb+rsb = 200.0
-                self.assertAlmostEqual(res[7][0][0], 200.0)
+                self.assertAlmostEqual(res.all_kanji_sums[0][0], 200.0)
                 # At wdth=70 (idx -1): IUP expands None points to +20/-220 -> xmin=120, xmax=680, width=700 -> lsb+rsb = 140.0
-                self.assertAlmostEqual(res[7][-1][0], 140.0)
+                self.assertAlmostEqual(res.all_kanji_sums[-1][0], 140.0)
             finally:
                 _VERIFY_WORKER_STATE.clear()
 

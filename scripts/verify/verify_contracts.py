@@ -8,6 +8,7 @@ from pathlib import Path
 from fontTools.ttLib import TTFont
 
 from scripts.build.export_static import (
+    ManifestEntry,
     get_weight_info,
     get_width_info,
 )
@@ -29,7 +30,7 @@ def verify_static_fonts(
     region: RegionConfig,
     style: StyleConfig,
     dist_dir: Path,
-    static_manifest: list[dict[str, str | int]] | None = None,
+    static_manifest: list[ManifestEntry] | None = None,
     expected_wdth: list[int] | None = None,
     expected_wght: list[int] | None = None,
     quiet: bool = False,
@@ -46,7 +47,7 @@ def verify_static_fonts(
             errors.append(f"[{family_ps}] Static manifest is empty")
             if bail:
                 return errors
-        expected_paths = [Path(str(m["ttf_path"])) for m in static_manifest]
+        expected_paths = [m.ttf_path for m in static_manifest]
         if expected_wdth is not None and expected_wght is not None:
             expected_total = len(expected_wdth) * len(expected_wght)
             if len(expected_paths) != expected_total:
