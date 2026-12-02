@@ -397,16 +397,16 @@ def build_master_gpos_gdef(
     style: StyleConfig,
     sidebearings_by_glyph: dict[str, dict[float, tuple[float, float, float, float]]],
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]],
+    feature_lookups: dict[str, list[int]],
 ) -> dict[MasterKey, tuple[object, object]]:
     """
-    Build static `(GDEF, GPOS)` table pairs for each of the 6 `(wght, wdth)` masters,
-    resolving the 4 horizontal features (`halt`, `kern`, `mark`, `palt`) dynamically
-    from `FeatureList`, filtering to `cmap`-mapped glyphs, scaling `kern`/`mark`
-    at `wdth=70`, targeting `target_wdth_ratio`-scaled post-`palt` sidebearings
-    without double-compressing already condensed glyphs, and adjusting `halt` at
-    `wdth=70` from condensed `hmtx` advance widths to the proportional half-cell target.
+    Build static `(GDEF, GPOS)` table pairs for each of the 6 `(wght, wdth)` masters
+    from validated horizontal feature lookups (`halt`, `kern`, `mark`, `palt`), filtering
+    to `cmap`-mapped glyphs, scaling `kern`/`mark` at `wdth=70`, targeting
+    `target_wdth_ratio`-scaled post-`palt` sidebearings without double-compressing
+    already condensed glyphs, and adjusting `halt` at `wdth=70` from condensed `hmtx`
+    advance widths to the proportional half-cell target.
     """
-    feature_lookups = validate_upstream_gpos_gdef_structure(src_font)
     params = style.condensation
     mapped_set = set(glyph_order)
     g2id = {g: i for i, g in enumerate(glyph_order)}

@@ -12,7 +12,10 @@ from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 from fontTools.ttLib.tables.otBase import ValueRecord
 from fontTools.varLib import build as varLib_build
 
-from scripts.build.vf_gpos import build_master_gpos_gdef
+from scripts.build.vf_gpos import (
+    build_master_gpos_gdef,
+    validate_upstream_gpos_gdef_structure,
+)
 from scripts.build.vf_synthesis import eval_avar_wght
 from scripts.build.vf_tables import (
     assemble_master_ttfonts,
@@ -330,6 +333,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
             self.style,
             self.sidebearings,
             self.hmtx_per_master,
+            validate_upstream_gpos_gdef_structure(self.font),
         )
 
     def test_valid_upstream_font_passes_validation_and_build(self) -> None:
@@ -455,6 +459,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
             self.style,
             sidebearings,
             hmtx_per_master,
+            validate_upstream_gpos_gdef_structure(self.font),
         )
         _, gpos_70 = res[(400.0, 70.0)]
         out_st1, out_st2 = [
@@ -559,6 +564,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
             hmtx_per_master,
             style=self.style,
             sidebearings_by_glyph=sidebearings,
+            upstream=validate_upstream_vf_structure(template),
         )
         empty_glyph = TTGlyphPen(None).glyph()
         for mf in masters.values():
@@ -654,7 +660,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
             ],
         )
 
-        validate_upstream_vf_structure(self.font)
+        upstream = validate_upstream_vf_structure(self.font)
         masters = assemble_master_ttfonts(
             copy.deepcopy(self.font),
             [".notdef", "a"],
@@ -662,6 +668,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
             self.hmtx_per_master,
             style=self.style,
             sidebearings_by_glyph=self.sidebearings,
+            upstream=upstream,
         )
         out_gpos = masters[(400.0, 100.0)]["GPOS"].table
         self.assertEqual(len(out_gpos.LookupList.Lookup), 6)
@@ -735,6 +742,7 @@ class UpstreamGposValidationTest(unittest.TestCase):
             hmtx_per_master,
             style=self.style,
             sidebearings_by_glyph=sidebearings,
+            upstream=validate_upstream_vf_structure(template),
         )
         gpos70 = masters[(400.0, 70.0)]["GPOS"].table
         palt_li = next(

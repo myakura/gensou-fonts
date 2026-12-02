@@ -12,6 +12,7 @@ Provides:
 import copy
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -96,11 +97,18 @@ def get_upstream_wght_avar_segments(font: TTFont) -> dict[float, float]:
     return wght_segments
 
 
-def validate_upstream_vf_structure(font: TTFont) -> None:
+@dataclass(frozen=True, slots=True)
+class UpstreamVFMetadata:
+    wght_avar_segments: dict[float, float]
+    avar_t: dict[float, float]
+    horizontal_feature_lookups: dict[str, list[int]] | None
+
+
+def validate_upstream_vf_structure(font: TTFont) -> UpstreamVFMetadata:
     """
-    Assert that the upstream Source Han Variable OTF satisfies the structural
-    assumptions required for 2-master linear centerline extraction, 400-centered
-    avar remapping, and horizontal GPOS/GDEF synthesis:
+    Validate and parse upstream Source Han Variable OTF metadata required for
+    2-master linear centerline extraction, 400-centered avar remapping, and
+    horizontal GPOS/GDEF synthesis:
     - `fvar` has `wght` with (minValue, defaultValue, maxValue) == (250.0, 250.0, 900.0)
     - `avar` has non-empty `wght` segments
     - `CFF2` VarStore has a single linear region [(0.0, 1.0, 1.0)]
@@ -119,7 +127,8 @@ def validate_upstream_vf_structure(font: TTFont) -> None:
             f"Unexpected upstream wght axis bounds: "
             f"({ax.minValue}, {ax.defaultValue}, {ax.maxValue}) != (250.0, 250.0, 900.0)"
         )
-    get_upstream_wght_avar_segments(font)
+    wght_avar_segments = get_upstream_wght_avar_segments(font)
+    avar_t = {w: eval_avar_wght(wght_avar_segments, w) for w in VF_MASTER_WEIGHTS}
     if "CFF2" not in font:
         raise ValueError("Upstream font is missing 'CFF2' table.")
     vs = font["CFF2"].cff.topDictIndex[0].VarStore.otVarStore
@@ -131,8 +140,16 @@ def validate_upstream_vf_structure(font: TTFont) -> None:
         raise ValueError(
             f"Expected single linear CFF2 VarStore region [[(0.0, 1.0, 1.0)]], found {regions}."
         )
-    if "GDEF" in font or "GPOS" in font:
+    horizontal_feature_lookups = (
         validate_upstream_gpos_gdef_structure(font)
+        if ("GDEF" in font or "GPOS" in font)
+        else None
+    )
+    return UpstreamVFMetadata(
+        wght_avar_segments=wght_avar_segments,
+        avar_t=avar_t,
+        horizontal_feature_lookups=horizontal_feature_lookups,
+    )
 
 
 def configure_avar_table(vf: TTFont, wght_segments: dict[float, float]) -> None:
@@ -243,21 +260,21 @@ def assemble_master_ttfonts(
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]],
     style: StyleConfig,
     sidebearings_by_glyph: dict[str, dict[float, tuple[float, float, float, float]]],
+    upstream: UpstreamVFMetadata,
 ) -> dict[MasterKey, TTFont]:
     """Assemble the 6 TrueType master TTFont objects from synthesized hmtx dictionaries."""
     gpos_gdef_per_master: dict[MasterKey, tuple[object, object]] | None = None
-    if "GPOS" in template_f and "GDEF" in template_f:
-        wght_segs = get_upstream_wght_avar_segments(template_f)
-        avar_t = {w: eval_avar_wght(wght_segs, w) for w in VF_MASTER_WEIGHTS}
+    if upstream.horizontal_feature_lookups is not None:
         gpos_gdef_per_master = build_master_gpos_gdef(
             template_f,
             glyph_order,
             dict(template_f.getBestCmap()),
             master_keys,
-            avar_t,
+            upstream.avar_t,
             style,
             sidebearings_by_glyph,
             hmtx_per_master,
+            upstream.horizontal_feature_lookups,
         )
 
     for tbl in ("CFF2", "fvar", "avar", "HVAR", "STAT", "GDEF", "GPOS"):

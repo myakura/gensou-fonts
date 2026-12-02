@@ -38,7 +38,6 @@ from scripts.build.vf_synthesis import (
     classify_glyph,
     cubic_x_bounds_and_skel,
     draw_masters_to_multi_pen,
-    eval_avar_wght,
     extract_curve_quads,
     extract_recording,
     flatten_ops_points,
@@ -49,7 +48,6 @@ from scripts.build.vf_tables import (
     build_designspace,
     configure_avar_table,
     configure_stat_and_names,
-    get_upstream_wght_avar_segments,
     validate_upstream_vf_structure,
 )
 from scripts.config import (
@@ -89,14 +87,13 @@ def _init_vf_worker(
     style: StyleConfig,
     normalized_master_locs: list[dict[str, float]],
     axis_tags: list[str],
+    avar_t: dict[float, float],
 ) -> None:
     font = TTFont(source_path)
     params = style.condensation
     gset250 = font.getGlyphSet(location={"wght": 250.0}, normalized=False)
     gset900 = font.getGlyphSet(location={"wght": 900.0}, normalized=False)
-    wght_avar_segments = get_upstream_wght_avar_segments(font)
     weights = list(VF_MASTER_WEIGHTS)
-    avar_t = {w: eval_avar_wght(wght_avar_segments, w) for w in weights}
     widths = list(VF_MASTER_WIDTHS)
     master_keys: list[MasterKey] = [(w, d) for d in widths for w in weights]
     ys_scan = np.linspace(params.scan_y_min, params.scan_y_max, params.scan_y_count)[
@@ -297,6 +294,7 @@ def _synthesize_glyph_chunk(
                 avar_t,
                 weights,
                 oncurve_indices,
+                curve_quads,
                 cls,
                 style,
                 ys_scan,
@@ -362,12 +360,11 @@ def build_variable_font(
     t0 = time.time()
     ensure_supported_region(region)
     ensure_source_date_epoch()
-    validate_upstream_vf_structure(subset_font)
+    upstream = validate_upstream_vf_structure(subset_font)
     cmap = subset_font.getBestCmap()
     mapped_gnames = set(cmap.values()) | {".notdef"}
     glyph_order = [g for g in subset_font.getGlyphOrder() if g in mapped_gnames]
 
-    wght_avar_segments = get_upstream_wght_avar_segments(subset_font)
     master_keys: list[MasterKey] = [
         (w, d) for d in VF_MASTER_WIDTHS for w in VF_MASTER_WEIGHTS
     ]
@@ -422,21 +419,23 @@ def build_variable_font(
                 next_report += 2500
 
     if n_workers == 1:
-        _init_vf_worker(source_path, style, normalized_master_locs, axis_tags)
+        _init_vf_worker(
+            source_path, style, normalized_master_locs, axis_tags, upstream.avar_t
+        )
         _consume(_synthesize_glyph_chunk(c) for c in chunks)
     else:
         with mp.Pool(
             processes=n_workers,
             initializer=_init_vf_worker,
-            initargs=(source_path, style, normalized_master_locs, axis_tags),
+            initargs=(
+                source_path,
+                style,
+                normalized_master_locs,
+                axis_tags,
+                upstream.avar_t,
+            ),
         ) as pool:
             _consume(pool.imap(_synthesize_glyph_chunk, chunks))
-
-    if len(base_glyphs) != total_glyphs or len(gvar_variations) != total_glyphs:
-        raise RuntimeError(
-            f"Incomplete glyph synthesis: got {len(base_glyphs)}/{total_glyphs} base glyphs "
-            f"and {len(gvar_variations)}/{total_glyphs} gvar entries."
-        )
 
     print(
         f"[2/3] Synthesized 6 masters + gvar ({total_glyphs} glyphs, {n_workers} workers) in {time.time() - t0:.2f}s"
@@ -450,6 +449,7 @@ def build_variable_font(
         hmtx_per_master,
         style=style,
         sidebearings_by_glyph=sidebearings_by_glyph,
+        upstream=upstream,
     )
     ds = build_designspace(master_keys, master_ttfonts, region, style)
 
@@ -462,7 +462,7 @@ def build_variable_font(
     gvar_tbl.variations = gvar_variations
     vf["gvar"] = gvar_tbl
 
-    configure_avar_table(vf, wght_avar_segments)
+    configure_avar_table(vf, upstream.wght_avar_segments)
     configure_stat_and_names(vf, region, style)
 
     out_ttf.parent.mkdir(parents=True, exist_ok=True)
