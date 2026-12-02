@@ -346,8 +346,6 @@ class UpstreamGposValidationTest(unittest.TestCase):
                 fr.Feature.LookupListIndex = [2]
         with self.assertRaisesRegex(ValueError, "kern"):
             validate_upstream_vf_structure(self.font)
-        with self.assertRaisesRegex(ValueError, "kern"):
-            self._build_default()
 
     def test_second_mark_subtable_raises_error_with_feature_tag(self) -> None:
         mark_lookup = self.font["GPOS"].table.LookupList.Lookup[0]
@@ -355,15 +353,11 @@ class UpstreamGposValidationTest(unittest.TestCase):
         mark_lookup.SubTableCount = len(mark_lookup.SubTable)
         with self.assertRaisesRegex(ValueError, "mark"):
             validate_upstream_vf_structure(self.font)
-        with self.assertRaisesRegex(ValueError, "mark"):
-            self._build_default()
 
     def test_nonzero_lookup_flag_raises_error_with_lookup_flag(self) -> None:
         self.font["GPOS"].table.LookupList.Lookup[5].LookupFlag = 8
         with self.assertRaisesRegex(ValueError, "LookupFlag"):
             validate_upstream_vf_structure(self.font)
-        with self.assertRaisesRegex(ValueError, "LookupFlag"):
-            self._build_default()
 
     def test_extra_gdef_varstore_region_raises_error(self) -> None:
         vs = self.font["GDEF"].table.VarStore

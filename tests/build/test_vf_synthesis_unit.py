@@ -325,9 +325,10 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             xs = np.array(pts_70_lists[idx], dtype=np.float64)[:, 0]
             lsb = float(np.min(xs))
             rsb = float(expected_adv) - float(np.max(xs))
-            self.assertGreaterEqual(lsb + rsb, min_sb_sum - 0.05)
-            self.assertGreaterEqual(lsb, min_single - 0.05)
-            self.assertGreaterEqual(rsb, min_single - 0.05)
+            # Coordinates are quantized with np.round(..., 2) (<= 0.005 UPM per side, <= 0.01 UPM total).
+            self.assertGreaterEqual(lsb + rsb, min_sb_sum - 0.01)
+            self.assertGreaterEqual(lsb, min_single - 0.005)
+            self.assertGreaterEqual(rsb, min_single - 0.005)
 
     def test_kana_proportional_yakumono_zero_adv_and_edge_touch_branches(
         self,

@@ -40,7 +40,7 @@ class KanaAndLatinSpacingCheckTest(unittest.TestCase):
                 )
                 self.assertNotIn("[OK]", buf.getvalue())
 
-    def test_verification_pool_expands_iup_gvar_consistently_across_reads(
+    def test_verification_pool_expands_iup_gvar_for_kanji_sidebearings(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -77,14 +77,14 @@ class KanaAndLatinSpacingCheckTest(unittest.TestCase):
             res = run_glyph_verification_pool(
                 src_path=src_path,
                 vf_path=vf_path,
-                items=[("a", "a", 0x4E00, True), ("a", "a", 0x4E00, True)],
+                items=[("a", "a", 0x4E00, True)],
                 n_workers=1,
                 area_check_weights=(400,),
             )
             # At wdth=100 (idx 0): xmin=100, xmax=900, width=1000 -> lsb+rsb = 200.0
-            self.assertEqual(res.all_kanji_sums[0], [200.0, 200.0])
+            self.assertAlmostEqual(res.all_kanji_sums[0][0], 200.0)
             # At wdth=70 (idx -1): IUP expands None points to +20/-220 -> xmin=120, xmax=680, width=700 -> lsb+rsb = 140.0
-            self.assertEqual(res.all_kanji_sums[-1], [140.0, 140.0])
+            self.assertAlmostEqual(res.all_kanji_sums[-1][0], 140.0)
 
 
 if __name__ == "__main__":

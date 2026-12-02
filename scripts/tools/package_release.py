@@ -142,9 +142,9 @@ def load_static_manifest(
         )
     resolved: list[ManifestEntry] = []
     for item in loaded:
-        if not isinstance(item, dict):
-            raise TypeError(
-                f"Invalid static manifest entry for '{style.key}' in {manifest_path}: expected a JSON object."
+        if not isinstance(item, dict) or "ttf_path" not in item:
+            raise ValueError(
+                f"Invalid static manifest entry for '{style.key}' in {manifest_path}: expected object with 'ttf_path'."
             )
         try:
             raw_path = Path(str(item["ttf_path"]))
