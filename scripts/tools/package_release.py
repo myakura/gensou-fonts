@@ -28,10 +28,11 @@ import shutil
 import sys
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.build.export_static import static_manifest_path
+from scripts.build.export_static import ManifestEntry, static_manifest_path
 from scripts.config import (
     FONT_VERSION,
     REGIONS,
@@ -45,6 +46,15 @@ from scripts.config import (
 )
 
 _VERSION_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseAsset:
+    filename: str
+    kind: str
+    description: str
+    size_mb: str
+    sha256: str
 
 
 def validate_version_tag(version_tag: str) -> str:
@@ -119,7 +129,7 @@ def collect_doc_files(repo_root: Path) -> list[tuple[Path, str]]:
 def load_static_manifest(
     static_dir: Path,
     style: StyleConfig,
-) -> list[dict[str, str | int]]:
+) -> list[ManifestEntry]:
     manifest_path = static_manifest_path(static_dir, style)
     if not manifest_path.exists():
         raise FileNotFoundError(
@@ -130,7 +140,7 @@ def load_static_manifest(
         raise TypeError(
             f"Invalid static manifest for '{style.key}' in {manifest_path}: expected a JSON list."
         )
-    resolved: list[dict[str, str | int]] = []
+    resolved: list[ManifestEntry] = []
     for item in loaded:
         if not isinstance(item, dict) or "ttf_path" not in item:
             raise ValueError(
@@ -138,7 +148,7 @@ def load_static_manifest(
             )
         raw_path = Path(str(item["ttf_path"]))
         ttf_path = raw_path if raw_path.is_absolute() else static_dir / raw_path
-        resolved.append({**item, "ttf_path": str(ttf_path)})
+        resolved.append(ManifestEntry(**{**item, "ttf_path": ttf_path}))
     return resolved
 
 
@@ -149,12 +159,12 @@ def package_style(
     style_release_dir: Path,
     version_tag: str,
     repo_root: Path,
-    static_manifest: list[dict[str, str | int]] | None = None,
+    static_manifest: list[ManifestEntry] | None = None,
     include_static: bool = True,
-) -> list[dict[str, str | int]]:
+) -> list[ReleaseAsset]:
     doc_files = collect_doc_files(repo_root)
     ofl_inline = [("OFL.txt", render_style_ofl_text(repo_root, style))]
-    assets: list[dict[str, str | int]] = []
+    assets: list[ReleaseAsset] = []
     _, family_ps, _ = style.family_names(region)
 
     f_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
@@ -169,7 +179,7 @@ def package_style(
             )
         if not static_manifest:
             raise FileNotFoundError(f"Static manifest for '{style.key}' is empty.")
-        static_ttfs = [Path(str(m["ttf_path"])) for m in static_manifest]
+        static_ttfs = [m.ttf_path for m in static_manifest]
         missing = [str(p) for p in static_ttfs if not p.exists()]
         if missing:
             raise FileNotFoundError(
@@ -185,13 +195,13 @@ def package_style(
             f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}..."
         )
         assets.append(
-            {
-                "filename": zip_path.name,
-                "kind": kind,
-                "description": desc,
-                "size_mb": format_size_mb(size_b),
-                "sha256": sha,
-            }
+            ReleaseAsset(
+                filename=zip_path.name,
+                kind=kind,
+                description=desc,
+                size_mb=format_size_mb(size_b),
+                sha256=sha,
+            )
         )
 
     _pack_bundle(
@@ -201,8 +211,8 @@ def package_style(
     )
     if include_static:
         assert static_manifest is not None
-        n_widths = len({int(m["wdth"]) for m in static_manifest})
-        n_weights = len({int(m["wght"]) for m in static_manifest})
+        n_widths = len({m.wdth for m in static_manifest})
+        n_weights = len({m.wght for m in static_manifest})
         _pack_bundle(
             "Static",
             f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
@@ -216,14 +226,14 @@ def generate_release_notes(
     version_tag: str,
     region: RegionConfig,
     style: StyleConfig,
-    assets: list[dict[str, str | int]],
+    assets: list[ReleaseAsset],
 ) -> str:
     family_en, _, family_local = style.family_names(region)
     src_file = style.source_filename(region)
     file_lines = "\n".join(
-        f"- `{a['filename']}` ({a['size_mb']}) — {a['description']}" for a in assets
+        f"- `{a.filename}` ({a.size_mb}) — {a.description}" for a in assets
     )
-    checksum_lines = "\n".join(f"{a['sha256']}  {a['filename']}" for a in assets)
+    checksum_lines = "\n".join(f"{a.sha256}  {a.filename}" for a in assets)
 
     return f"""# {family_local} / {family_en} {version_tag}
 
@@ -255,14 +265,14 @@ def package_region(
     releases_base_dir: Path,
     version_tag: str,
     repo_root: Path,
-    static_manifests: dict[str, list[dict[str, str | int]]] | None = None,
+    static_manifests: dict[str, list[ManifestEntry]] | None = None,
     include_static: bool = True,
-) -> dict[str, list[dict[str, str | int]]]:
+) -> dict[str, list[ReleaseAsset]]:
     ensure_supported_region(region)
     version_tag = validate_version_tag(version_tag)
     region_releases_dir = releases_base_dir / region.key
     region_releases_dir.mkdir(parents=True, exist_ok=True)
-    results: dict[str, list[dict[str, str | int]]] = {}
+    results: dict[str, list[ReleaseAsset]] = {}
     for s_key in style_keys:
         style = STYLES[s_key]
         style_release_dir = region_releases_dir / f"{style.key}-{version_tag}"
@@ -285,9 +295,7 @@ def package_region(
                 include_static=include_static,
             )
 
-            sha_text = (
-                "\n".join(f"{a['sha256']}  {a['filename']}" for a in assets) + "\n"
-            )
+            sha_text = "\n".join(f"{a.sha256}  {a.filename}" for a in assets) + "\n"
             (staging_dir / "SHA256SUMS.txt").write_text(sha_text, encoding="utf-8")
             (staging_dir / "RELEASE_NOTES.md").write_text(
                 generate_release_notes(version_tag, region, style, assets),

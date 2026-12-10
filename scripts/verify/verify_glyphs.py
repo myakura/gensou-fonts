@@ -3,6 +3,7 @@ Multiprocessing glyph outline and metric verification workers for GenSou Fonts.
 """
 
 import multiprocessing as mp
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
@@ -157,7 +158,7 @@ def _get_kanji_scalars(axes_list: list[dict], loc_tuples: list) -> np.ndarray:
     return cache[key]
 
 
-def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
+def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]) -> GlyphPoolResult:
     st = _VERIFY_WORKER_STATE
     glyf_tbl = st["glyf_tbl"]
     gvar_vars = st["gvar_vars"]
@@ -171,7 +172,7 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
 
     lost_outlines: list[str] = []
     non_empty_glyphs: list[str] = []
-    closing_gap_glyphs: list[str] = []
+    closing_gap_glyphs: set[str] = set()
     area_results: dict[int, list[tuple[float, float, str, bool]]] = {
         w: [] for w in area_weights
     }
@@ -192,7 +193,7 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
         gaps900 = _contour_gaps(u_gs[900], u_gname)
         is_gap = any(d250 <= 4.0 and d900 > 4.0 for d250, d900 in zip(gaps250, gaps900))
         if is_gap:
-            closing_gap_glyphs.append(o_gname)
+            closing_gap_glyphs.add(o_gname)
 
         vars_g = gvar_vars.get(o_gname, ())
 
@@ -299,15 +300,15 @@ def _verify_glyph_chunk(chunk: list[tuple[str, str, int, bool]]):
                     if b:
                         kanji_sb_sums[i].append(b[0] + gs_loc[o_gname].width - b[2])
 
-    return (
-        len(chunk),
-        lost_outlines,
-        non_empty_glyphs,
-        closing_gap_glyphs,
-        area_results,
-        touch_count,
-        lost_contact,
-        kanji_sb_sums,
+    return GlyphPoolResult(
+        processed_pairs=len(chunk),
+        lost_outlines=lost_outlines,
+        non_empty_glyphs=non_empty_glyphs,
+        closing_gap_glyphs=closing_gap_glyphs,
+        area_results=area_results,
+        touch_count=touch_count,
+        lost_contact=lost_contact,
+        all_kanji_sums=kanji_sb_sums,
     )
 
 
@@ -332,19 +333,19 @@ def run_glyph_verification_pool(
     lost_contact: list[tuple[str, str, int, int, int, int]] = []
     all_kanji_sums: list[list[float]] = [[] for _ in range(num_kanji_locs)]
 
-    def _consume(chunk_results) -> None:
+    def _consume(chunk_results: Iterable[GlyphPoolResult]) -> None:
         nonlocal processed_pairs, touch_count
-        for n_proc, lo, ne, cg, ar, tc, lc, ks in chunk_results:
-            processed_pairs += n_proc
-            lost_outlines.extend(lo)
-            non_empty_glyphs.extend(ne)
-            closing_gap_glyphs.update(cg)
+        for chunk_res in chunk_results:
+            processed_pairs += chunk_res.processed_pairs
+            lost_outlines.extend(chunk_res.lost_outlines)
+            non_empty_glyphs.extend(chunk_res.non_empty_glyphs)
+            closing_gap_glyphs.update(chunk_res.closing_gap_glyphs)
             for w in area_check_weights:
-                area_results[w].extend(ar[w])
-            touch_count += tc
-            lost_contact.extend(lc)
+                area_results[w].extend(chunk_res.area_results[w])
+            touch_count += chunk_res.touch_count
+            lost_contact.extend(chunk_res.lost_contact)
             for i in range(num_kanji_locs):
-                all_kanji_sums[i].extend(ks[i])
+                all_kanji_sums[i].extend(chunk_res.all_kanji_sums[i])
 
     if n_workers == 1:
         _init_verify_worker(src_path, vf_path, area_check_weights)

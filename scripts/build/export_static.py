@@ -24,6 +24,7 @@ import shutil
 import sys
 import tempfile
 import time
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TypedDict
 
@@ -50,7 +51,18 @@ from scripts.config import (
     parse_region_tokens,
 )
 
-type ManifestEntry = dict[str, str | int]
+
+@dataclass(frozen=True, slots=True)
+class ManifestEntry:
+    region: str
+    style: str
+    ps_name: str
+    full_name_en: str
+    full_name_local: str
+    wdth: int
+    wght: int
+    ttf_path: Path
+    ttf_kb: int
 
 
 def get_width_info(region: RegionConfig, wdth: int) -> tuple[str, str, str, int]:
@@ -320,17 +332,17 @@ def _export_one_static(
     static_font.save(staged_ttf)
     ttf_kb = staged_ttf.stat().st_size // 1024
 
-    entry: ManifestEntry = {
-        "region": region.key,
-        "style": style.key,
-        "ps_name": ps_name,
-        "full_name_en": full_name_en,
-        "full_name_local": full_name_local,
-        "wdth": wdth,
-        "wght": wght,
-        "ttf_path": str(staged_ttf),
-        "ttf_kb": ttf_kb,
-    }
+    entry = ManifestEntry(
+        region=region.key,
+        style=style.key,
+        ps_name=ps_name,
+        full_name_en=full_name_en,
+        full_name_local=full_name_local,
+        wdth=wdth,
+        wght=wght,
+        ttf_path=staged_ttf,
+        ttf_kb=ttf_kb,
+    )
     return entry, time.time() - t0
 
 
@@ -376,8 +388,8 @@ def export_instances(
         def _consume(results_iterable) -> None:
             for entry, dt in results_iterable:
                 print(
-                    f"  -> {entry['ps_name']!s:36s} ({entry['full_name_local']}) "
-                    f"| TTF: {int(entry['ttf_kb']):5d} KB ({dt:.2f}s)"
+                    f"  -> {entry.ps_name:36s} ({entry.full_name_local}) "
+                    f"| TTF: {entry.ttf_kb:5d} KB ({dt:.2f}s)"
                 )
                 manifest.append(entry)
 
@@ -392,22 +404,14 @@ def export_instances(
             ) as pool:
                 _consume(pool.imap(_export_one_static, tasks))
 
-        if len(manifest) != len(spec_pairs):
-            raise RuntimeError(
-                f"Expected {len(spec_pairs)} static instances for {base_family_ps}, got {len(manifest)}."
-            )
-
         manifest_path = static_manifest_path(out_dir, style)
-        for entry in manifest:
-            staged_path = Path(str(entry["ttf_path"]))
-            if not staged_path.exists():
-                raise FileNotFoundError(f"Missing staged static font: {staged_path}")
-            entry["ttf_path"] = str(out_dir / staged_path.name)
+        manifest = [
+            replace(entry, ttf_path=out_dir / entry.ttf_path.name) for entry in manifest
+        ]
 
         staged_manifest = stage_dir / manifest_path.name
         serialized_manifest = [
-            {**entry, "ttf_path": Path(str(entry["ttf_path"])).name}
-            for entry in manifest
+            {**asdict(entry), "ttf_path": entry.ttf_path.name} for entry in manifest
         ]
         staged_manifest.write_text(
             json.dumps(serialized_manifest, ensure_ascii=False, indent=2) + "\n",

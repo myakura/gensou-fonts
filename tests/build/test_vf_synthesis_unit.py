@@ -1,5 +1,4 @@
 import unittest
-from unittest.mock import patch
 
 import numpy as np
 from fontTools.pens.cu2quPen import Cu2QuMultiPen
@@ -269,6 +268,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             avar_t=self.avar_t,
             weights=self.weights,
             oncurve_indices=oncurve,
+            curve_quads=None,
             cls=cls,
             style=self.style,
             ys_scan=self.ys_scan,
@@ -295,52 +295,40 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             places=2,
         )
 
-    def test_condensation_stops_at_three_iterations_when_target_span_not_reached(
-        self,
-    ) -> None:
-        # Verify that when cur_span > target_span across all 3 Newton steps (without hitting the 0.50 clamp),
-        # the loop runs 3 iterations + 1 final evaluation = 4 calls per weight and uses the 3rd-step s_w.
-        ops, pts_by_w, oncurve = self._rect_ops_and_pts(20.0, 980.0, 10.0, 990.0)
-        adv_by_w = {w: 1000 for w in [400.0]}
-        cls = classify_glyph("漢", 1000, 1000, 1000, 20.0, 20.0, self.params)
+    def test_wide_cjk_glyph_shrinks_within_min_sidebearing_budget(self) -> None:
+        # Per .agents/docs/glyph-synthesis-and-metrics.md and CondensationParams,
+        # fullwidth CJK ideographs at wdth=70 (adv=700) must retain at least
+        # cjk_min_sb_sum (12.0 UPM) total sidebearing and >= 6.0 UPM per side
+        # when not clamped at the 0.50 floor.
+        ops, pts_by_w, oncurve = self._rect_ops_and_pts(30.0, 990.0, 20.0, 995.0)
+        adv_by_w = {w: 1000 for w in self.weights}
+        cls = classify_glyph("漢", 1000, 1000, 1000, 30.0, 10.0, self.params)
+        self.assertFalse(cls.is_cell_or_edge_locked)
 
-        call_s_w: list[float] = []
-
-        def _slow_converging_bounds(
-            dx_skel: np.ndarray,
-            dx_r: np.ndarray,
-            x_center_new: float,
-            s_w: float,
-            oncurve_indices: list[int],
-            curve_quads,
-        ) -> tuple[float, float, float, float]:
-            call_s_w.append(s_w)
-            # Return cur_span = 700.0 (> target_span=688.0) and sk_max - sk_min = 600.0
-            # so each iteration decreases s_w by (700 - 688) / 600 = 0.02 without reaching 0.50.
-            return (0.0, 700.0, -300.0, 300.0)
-
-        with patch(
-            "scripts.build.vf_synthesis.cubic_x_bounds_and_skel",
-            side_effect=_slow_converging_bounds,
-        ):
-            transform_condensed_glyph(
-                ops_250=ops,
-                pts_by_w=pts_by_w,
-                adv_by_w=adv_by_w,
-                avar_t=self.avar_t,
-                weights=[400.0],
-                oncurve_indices=oncurve,
-                cls=cls,
-                style=self.style,
-                ys_scan=self.ys_scan,
-            )
-
-        self.assertEqual(len(call_s_w), 4)
-        s0 = self.params.skel_scale_fullwidth
-        self.assertAlmostEqual(call_s_w[0], s0)
-        self.assertAlmostEqual(call_s_w[1], s0 - 0.02)
-        self.assertAlmostEqual(call_s_w[2], s0 - 0.04)
-        self.assertAlmostEqual(call_s_w[3], s0 - 0.06)
+        _, pts_70_lists, adv_70_by_w = transform_condensed_glyph(
+            ops_250=ops,
+            pts_by_w=pts_by_w,
+            adv_by_w=adv_by_w,
+            avar_t=self.avar_t,
+            weights=self.weights,
+            oncurve_indices=oncurve,
+            curve_quads=None,
+            cls=cls,
+            style=self.style,
+            ys_scan=self.ys_scan,
+        )
+        expected_adv = round(1000 * self.params.target_wdth_ratio)
+        min_sb_sum = self.params.cjk_min_sb_sum
+        min_single = min_sb_sum * 0.5
+        for idx, w in enumerate(self.weights):
+            self.assertEqual(adv_70_by_w[w], expected_adv)
+            xs = np.array(pts_70_lists[idx], dtype=np.float64)[:, 0]
+            lsb = float(np.min(xs))
+            rsb = float(expected_adv) - float(np.max(xs))
+            # Coordinates are quantized with np.round(..., 2) (<= 0.005 UPM per side, <= 0.01 UPM total).
+            self.assertGreaterEqual(lsb + rsb, min_sb_sum - 0.01)
+            self.assertGreaterEqual(lsb, min_single - 0.005)
+            self.assertGreaterEqual(rsb, min_single - 0.005)
 
     def test_kana_proportional_yakumono_zero_adv_and_edge_touch_branches(
         self,
@@ -357,6 +345,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             self.avar_t,
             self.weights,
             oncurve,
+            None,
             cls_kana,
             self.style,
             self.ys_scan,
@@ -378,6 +367,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             self.avar_t,
             self.weights,
             oncurve_p,
+            None,
             cls_digit,
             self.style,
             self.ys_scan,
@@ -395,6 +385,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             self.avar_t,
             self.weights,
             oncurve_p,
+            None,
             cls_latin,
             self.style,
             self.ys_scan,
@@ -415,6 +406,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
                 self.avar_t,
                 self.weights,
                 oncurve,
+                None,
                 cls_y,
                 self.style,
                 self.ys_scan,
@@ -434,6 +426,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             self.avar_t,
             self.weights,
             oncurve_neg,
+            None,
             cls_zero,
             self.style,
             self.ys_scan,
@@ -452,6 +445,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             self.avar_t,
             self.weights,
             oncurve_edge,
+            None,
             cls_edge,
             self.style,
             self.ys_scan,
@@ -488,6 +482,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
         # 1. Zero-advance mark: on-curve x=-50 <= 0, but right cubic apex at t=0.5 is
         # 0.25*(-50) + 0.75*30 = +10.0 > 0, selecting combining_mark_pos_scale (0.80) over target_wdth_ratio (0.70).
         ops_z, pts_z, on_z = self._bulging_cubic_ops_and_pts(-50.0, -50.0, -50.0, 30.0)
+        quads_z = extract_curve_quads(ops_z)
         cls_z = classify_glyph("\u0300", 0, 0, 0, -50.0, -10.0, self.params)
         _, pts_70_z, _ = transform_condensed_glyph(
             ops_z,
@@ -496,6 +491,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             self.avar_t,
             self.weights,
             on_z,
+            quads_z,
             cls_z,
             self.style,
             self.ys_scan,
@@ -517,6 +513,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             self.avar_t,
             self.weights,
             on_p,
+            quads_p,
             cls_p,
             self.style,
             self.ys_scan,
@@ -543,6 +540,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             self.avar_t,
             self.weights,
             on_y,
+            quads_y,
             cls_y,
             self.style,
             self.ys_scan,
@@ -567,6 +565,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             self.avar_t,
             self.weights,
             on_e,
+            quads_e,
             cls_e,
             self.style,
             self.ys_scan,
@@ -603,6 +602,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
                 self.avar_t,
                 self.weights,
                 oncurve,
+                None,
                 cls_r,
                 self.style,
                 self.ys_scan,
@@ -623,6 +623,7 @@ class TransformCondensedGlyphTest(unittest.TestCase):
             self.avar_t,
             self.weights,
             oncurve,
+            None,
             cls_non_round,
             self.style,
             self.ys_scan,

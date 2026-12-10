@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.build_vf import build_variable_font
-from scripts.build.export_static import export_instances
+from scripts.build.export_static import ManifestEntry, export_instances
 from scripts.build.vf_tables import prepare_working_font
 from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
@@ -105,7 +105,7 @@ def main() -> None:
     all_errors: list[str] = []
     for r_key in region_keys:
         region = REGIONS[r_key]
-        static_manifests: dict[str, list[dict[str, str | int]]] = {}
+        static_manifests: dict[str, list[ManifestEntry]] = {}
         for s_key in style_keys:
             style = STYLES[s_key]
             src_path = style.source_path(args.sources_dir, region)

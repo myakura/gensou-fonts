@@ -362,6 +362,7 @@ def transform_condensed_glyph(
     avar_t: dict[float, float],
     weights: list[float],
     oncurve_indices: list[int],
+    curve_quads: CurveQuads | None,
     cls: GlyphClassification,
     style: StyleConfig,
     ys_scan: np.ndarray,
@@ -373,7 +374,6 @@ def transform_condensed_glyph(
     params = style.condensation
     pts_250, pts_400, pts_900 = pts_by_w[250.0], pts_by_w[400.0], pts_by_w[900.0]
     skel_pts = pts_250 - style.gamma_skel * (pts_900 - pts_250)
-    curve_quads = extract_curve_quads(ops_250)
     zero_r = np.zeros(len(pts_250), dtype=np.float64)
     xmax_400 = (
         cubic_x_bounds_and_skel(

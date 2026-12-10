@@ -9,6 +9,7 @@ Provides:
 """
 
 import copy
+from dataclasses import dataclass
 
 from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables import otTables as ot
@@ -20,6 +21,30 @@ from scripts.config import CondensationParams, MasterKey, StyleConfig
 HORIZONTAL_GPOS_FEATURES: frozenset[str] = frozenset({"halt", "kern", "mark", "palt"})
 VALUE_FORMAT_X_PLACEMENT = 1
 VALUE_FORMAT_X_ADVANCE = 4
+
+type _Endpoints = tuple[int, int]
+type _MarkItem = tuple[str, int, _Endpoints, _Endpoints]
+type _BaseItem = tuple[str, list[tuple[_Endpoints, _Endpoints]]]
+type _SingleItem = tuple[str, tuple[_Endpoints, _Endpoints]]
+type _KernPairRecord = tuple[str, _Endpoints, bool]
+
+
+@dataclass(frozen=True, slots=True)
+class _KernPairSubtable:
+    pair_sets: list[tuple[str, list[_KernPairRecord]]]
+
+
+@dataclass(frozen=True, slots=True)
+class _KernClassSubtable:
+    cov_glyphs: list[str]
+    class_def1: dict[str, int]
+    class_def2: dict[str, int]
+    class1_count: int
+    class2_count: int
+    matrix: list[list[tuple[_Endpoints, bool]]]
+
+
+type _KernSubtable = _KernPairSubtable | _KernClassSubtable
 
 
 def resolve_horizontal_feature_lookups(gpos_u: object) -> dict[str, list[int]]:
@@ -168,8 +193,8 @@ def _eval_varstore_endpoints(
 
 def _build_mark_lookup(
     class_cnt: int,
-    m_items: list,
-    b_items: list,
+    m_items: list[_MarkItem],
+    b_items: list[_BaseItem],
     tw: float,
     is_cond: bool,
     target_wdth_ratio: float,
@@ -220,7 +245,7 @@ def _build_mark_lookup(
 
 
 def _build_single_lookup(
-    items: list,
+    items: list[_SingleItem],
     *,
     is_halt: bool,
     tw: float,
@@ -296,7 +321,7 @@ def _build_single_lookup(
 
 
 def _build_kern_lookup(
-    subtables_data: list,
+    subtables_data: list[_KernSubtable],
     tw: float,
     is_cond: bool,
     params: CondensationParams,
@@ -312,13 +337,12 @@ def _build_kern_lookup(
         st = ot.PairPos()
         st.ValueFormat1 = 4
         st.ValueFormat2 = 0
-        if k_entry[0] == 1:
-            _, pair_sets = k_entry
+        if isinstance(k_entry, _KernPairSubtable):
             st.Format = 1
             st.Coverage = ot.Coverage()
-            st.Coverage.glyphs = [g1 for g1, _ in pair_sets]
+            st.Coverage.glyphs = [g1 for g1, _ in k_entry.pair_sets]
             st.PairSet = []
-            for _, pvrs in pair_sets:
+            for _, pvrs in k_entry.pair_sets:
                 ps = ot.PairSet()
                 ps.PairValueRecord = []
                 for g2, (xa250, xa900), is_kana in pvrs:
@@ -335,18 +359,17 @@ def _build_kern_lookup(
                 st.PairSet.append(ps)
             st.PairSetCount = len(st.PairSet)
         else:
-            _, cov_glyphs, cdef1, cdef2, c1_cnt, c2_cnt, matrix = k_entry
             st.Format = 2
             st.Coverage = ot.Coverage()
-            st.Coverage.glyphs = list(cov_glyphs)
+            st.Coverage.glyphs = list(k_entry.cov_glyphs)
             st.ClassDef1 = ot.ClassDef()
-            st.ClassDef1.classDefs = dict(cdef1)
+            st.ClassDef1.classDefs = dict(k_entry.class_def1)
             st.ClassDef2 = ot.ClassDef()
-            st.ClassDef2.classDefs = dict(cdef2)
-            st.Class1Count = c1_cnt
-            st.Class2Count = c2_cnt
+            st.ClassDef2.classDefs = dict(k_entry.class_def2)
+            st.Class1Count = k_entry.class1_count
+            st.Class2Count = k_entry.class2_count
             st.Class1Record = []
-            for row in matrix:
+            for row in k_entry.matrix:
                 c1r = ot.Class1Record()
                 c1r.Class2Record = []
                 for (xa250, xa900), is_kana in row:
@@ -374,16 +397,16 @@ def build_master_gpos_gdef(
     style: StyleConfig,
     sidebearings_by_glyph: dict[str, dict[float, tuple[float, float, float, float]]],
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]],
+    feature_lookups: dict[str, list[int]],
 ) -> dict[MasterKey, tuple[object, object]]:
     """
-    Build static `(GDEF, GPOS)` table pairs for each of the 6 `(wght, wdth)` masters,
-    resolving the 4 horizontal features (`halt`, `kern`, `mark`, `palt`) dynamically
-    from `FeatureList`, filtering to `cmap`-mapped glyphs, scaling `kern`/`mark`
-    at `wdth=70`, targeting `target_wdth_ratio`-scaled post-`palt` sidebearings
-    without double-compressing already condensed glyphs, and adjusting `halt` at
-    `wdth=70` from condensed `hmtx` advance widths to the proportional half-cell target.
+    Build static `(GDEF, GPOS)` table pairs for each of the 6 `(wght, wdth)` masters
+    from validated horizontal feature lookups (`halt`, `kern`, `mark`, `palt`), filtering
+    to `cmap`-mapped glyphs, scaling `kern`/`mark` at `wdth=70`, targeting
+    `target_wdth_ratio`-scaled post-`palt` sidebearings without double-compressing
+    already condensed glyphs, and adjusting `halt` at `wdth=70` from condensed `hmtx`
+    advance widths to the proportional half-cell target.
     """
-    feature_lookups = validate_upstream_gpos_gdef_structure(src_font)
     params = style.condensation
     mapped_set = set(glyph_order)
     g2id = {g: i for i, g in enumerate(glyph_order)}
@@ -393,14 +416,14 @@ def build_master_gpos_gdef(
     gpos_u = src_font["GPOS"].table
     vs = gdef_u.VarStore
 
-    mark_lookups_data: dict[int, tuple[int, list, list]] = {}
+    mark_lookups_data: dict[int, tuple[int, list[_MarkItem], list[_BaseItem]]] = {}
     for li in feature_lookups["mark"]:
         st = getattr(
             gpos_u.LookupList.Lookup[li].SubTable[0],
             "ExtSubTable",
             gpos_u.LookupList.Lookup[li].SubTable[0],
         )
-        m_items = [
+        m_items: list[_MarkItem] = [
             (
                 g,
                 mr.Class,
@@ -417,7 +440,7 @@ def build_master_gpos_gdef(
             if g in mapped_set
         ]
         m_items.sort(key=lambda x: g2id[x[0]])
-        b_items = []
+        b_items: list[_BaseItem] = []
         for g, br in zip(st.BaseCoverage.glyphs, st.BaseArray.BaseRecord, strict=True):
             if g not in mapped_set:
                 continue
@@ -432,9 +455,9 @@ def build_master_gpos_gdef(
         b_items.sort(key=lambda x: g2id[x[0]])
         mark_lookups_data[li] = (st.ClassCount, m_items, b_items)
 
-    single_lookups_data: dict[int, list] = {}
+    single_lookups_data: dict[int, list[_SingleItem]] = {}
     for li in (*feature_lookups["halt"], *feature_lookups["palt"]):
-        records: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {}
+        records: dict[str, tuple[_Endpoints, _Endpoints]] = {}
         for st in gpos_u.LookupList.Lookup[li].SubTable:
             rst = getattr(st, "ExtSubTable", st)
             if rst.Format == 2:
@@ -449,17 +472,17 @@ def build_master_gpos_gdef(
                     )
         single_lookups_data[li] = sorted(records.items(), key=lambda x: g2id[x[0]])
 
-    kern_lookups_data: dict[int, list] = {}
+    kern_lookups_data: dict[int, list[_KernSubtable]] = {}
     for li in feature_lookups["kern"]:
-        subtables_data = []
+        subtables_data: list[_KernSubtable] = []
         for st in gpos_u.LookupList.Lookup[li].SubTable:
             rst = getattr(st, "ExtSubTable", st)
             if rst.Format == 1:
-                pair_sets = []
+                pair_sets: list[tuple[str, list[_KernPairRecord]]] = []
                 for g1, pset in zip(rst.Coverage.glyphs, rst.PairSet, strict=True):
                     if g1 not in mapped_set:
                         continue
-                    pvrs = []
+                    pvrs: list[_KernPairRecord] = []
                     for pvr in pset.PairValueRecord:
                         g2 = pvr.SecondGlyph
                         if g2 not in mapped_set:
@@ -475,7 +498,7 @@ def build_master_gpos_gdef(
                         pvrs.sort(key=lambda x: g2id[x[0]])
                         pair_sets.append((g1, pvrs))
                 pair_sets.sort(key=lambda x: g2id[x[0]])
-                subtables_data.append((1, pair_sets))
+                subtables_data.append(_KernPairSubtable(pair_sets=pair_sets))
             elif rst.Format == 2:
                 cov_glyphs = sorted(
                     [g for g in rst.Coverage.glyphs if g in mapped_set],
@@ -508,14 +531,13 @@ def build_master_gpos_gdef(
                     for c1, r1 in enumerate(rst.Class1Record)
                 ]
                 subtables_data.append(
-                    (
-                        2,
-                        cov_glyphs,
-                        cdef1,
-                        cdef2,
-                        rst.Class1Count,
-                        rst.Class2Count,
-                        matrix,
+                    _KernClassSubtable(
+                        cov_glyphs=cov_glyphs,
+                        class_def1=cdef1,
+                        class_def2=cdef2,
+                        class1_count=rst.Class1Count,
+                        class2_count=rst.Class2Count,
+                        matrix=matrix,
                     )
                 )
         kern_lookups_data[li] = subtables_data

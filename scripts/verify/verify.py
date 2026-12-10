@@ -21,6 +21,7 @@ import numpy as np
 from fontTools.ttLib import TTFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.build.export_static import ManifestEntry
 from scripts.build.vf_synthesis import is_fullwidth_kana
 from scripts.build.vf_tables import patch_unmapped_uvs_base_chars
 from scripts.config import (
@@ -359,7 +360,7 @@ def verify_style(
     dist_dir: Path,
     check_static: bool = True,
     max_mean_shift: float = 0.50,
-    static_manifest: list[dict[str, str | int]] | None = None,
+    static_manifest: list[ManifestEntry] | None = None,
     expected_wdth: list[int] | None = None,
     expected_wght: list[int] | None = None,
     workers: int | None = None,

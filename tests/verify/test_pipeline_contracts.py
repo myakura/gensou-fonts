@@ -8,7 +8,7 @@ from fontTools.otlLib.builder import buildStatTable
 from fontTools.ttLib import TTFont, newTable
 from fontTools.varLib import build as varLib_build
 
-from scripts.build.export_static import export_instances
+from scripts.build.export_static import ManifestEntry, export_instances
 from scripts.build.vf_tables import (
     build_designspace,
     configure_avar_table,
@@ -123,6 +123,28 @@ class PipelineContractsTest(unittest.TestCase):
                     self.subTest(style=style.key),
                     contextlib.redirect_stdout(io.StringIO()),
                 ):
+                    existing_entry = ManifestEntry(
+                        region=region.key,
+                        style=style.key,
+                        ps_name=f"{family_ps}Cond-Regular",
+                        full_name_en=f"{family_ps} Condensed Regular",
+                        full_name_local=f"{family_ps} コンデンス Regular",
+                        wdth=75,
+                        wght=400,
+                        ttf_path=existing_stat,
+                        ttf_kb=1,
+                    )
+                    missing_entry = ManifestEntry(
+                        region=region.key,
+                        style=style.key,
+                        ps_name=f"{family_ps}ExtraCond-Regular",
+                        full_name_en=f"{family_ps} ExtraCondensed Regular",
+                        full_name_local=f"{family_ps} エクストラコンデンス Regular",
+                        wdth=70,
+                        wght=400,
+                        ttf_path=missing_stat,
+                        ttf_kb=1,
+                    )
                     with self.assertRaisesRegex(
                         FileNotFoundError, "Missing static font"
                     ):
@@ -134,25 +156,12 @@ class PipelineContractsTest(unittest.TestCase):
                             "v0.100",
                             repo_root,
                             static_manifests={
-                                style.key: [
-                                    {
-                                        "wdth": 75,
-                                        "wght": 400,
-                                        "ttf_path": str(existing_stat),
-                                    },
-                                    {
-                                        "wdth": 70,
-                                        "wght": 400,
-                                        "ttf_path": str(missing_stat),
-                                    },
-                                ]
+                                style.key: [existing_entry, missing_entry]
                             },
                             include_static=True,
                         )
 
-                    valid_manifest: list[dict[str, str | int]] = [
-                        {"wdth": 75, "wght": 400, "ttf_path": str(existing_stat)},
-                    ]
+                    valid_manifest: list[ManifestEntry] = [existing_entry]
                     res1 = package_region(
                         region,
                         [style.key],
@@ -175,7 +184,7 @@ class PipelineContractsTest(unittest.TestCase):
                     )
                     bundle_dir = rel_dir / region.key / f"{style.key}-v0.100"
                     zips_on_disk = sorted(p.name for p in bundle_dir.glob("*.zip"))
-                    zips_in_return = sorted(str(a["filename"]) for a in res2[style.key])
+                    zips_in_return = sorted(a.filename for a in res2[style.key])
                     sha_lines = [
                         line.split()[-1]
                         for line in (bundle_dir / "SHA256SUMS.txt")
@@ -208,7 +217,7 @@ class PipelineContractsTest(unittest.TestCase):
                 out_dir=static_dir,
                 workers=1,
             )
-            static_ttf = Path(str(manifest[0]["ttf_path"]))
+            static_ttf = manifest[0].ttf_path
             with TTFont(static_ttf) as sf:
                 sf["name"].names = [
                     n for n in sf["name"].names if n.nameID not in (1, 16)

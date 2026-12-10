@@ -170,9 +170,15 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
                 json.dumps(
                     [
                         {
+                            "region": "jp",
+                            "style": "sans",
+                            "ps_name": "GenSouSansJPCond-Regular",
+                            "full_name_en": "GenSou Sans JP Condensed Regular",
+                            "full_name_local": "ゲンソウゴシック JP コンデンス Regular",
                             "wdth": 75,
                             "wght": 400,
                             "ttf_path": str(stat_dir / "GenSouSansJPCond-Regular.ttf"),
+                            "ttf_kb": 1,
                         }
                     ]
                 ),
