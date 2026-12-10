@@ -5,9 +5,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.ttLib import TTFont, newTable
+from fontTools.ttLib.tables import otTables as ot
+from fontTools.varLib.instancer import instantiateVariableFont
 
 from scripts.build.build_vf import build_variable_font
 from scripts.build.vf_synthesis import Point2D, RecordingOps
@@ -215,6 +218,42 @@ class SynthesizeGlyphChunkPointCountTest(unittest.TestCase):
             )
             out_ttf = tmp_dir / "Out-VF.ttf"
             with TTFont(src_path) as src_font:
+                addOpenTypeFeaturesFromString(
+                    src_font,
+                    """
+                    languagesystem DFLT dflt;
+                    markClass uni304F <anchor 0 0> @m;
+                    feature mark { pos base uni4E00 <anchor 0 0> mark @m; } mark;
+                    feature halt { pos uni304F <-50 0 -50 0>; } halt;
+                    feature palt {
+                        pos uni4E00 <-50 0 -100 0>;
+                        pos uni304F <-150 0 -150 0>;
+                    } palt;
+                    feature kern { pos uni4E00 uni304F -20; } kern;
+                    """,
+                )
+                vs = ot.VarStore()
+                vs.Format = 1
+                axis_coord = ot.VarRegionAxis()
+                axis_coord.StartCoord = 0.0
+                axis_coord.PeakCoord = 1.0
+                axis_coord.EndCoord = 1.0
+                reg = ot.VarRegion()
+                reg.VarRegionAxis = [axis_coord]
+                vs.VarRegionList = ot.VarRegionList()
+                vs.VarRegionList.RegionAxisCount = 1
+                vs.VarRegionList.Region = [reg]
+                vs.VarRegionList.RegionCount = 1
+                vd = ot.VarData()
+                vd.VarRegionIndex = [0]
+                vd.VarRegionCount = 1
+                vd.Item = [[0]]
+                vd.ItemCount = 1
+                vs.VarData = [vd]
+                vs.VarDataCount = 1
+                src_font["GDEF"].table.Version = 0x00010003
+                src_font["GDEF"].table.VarStore = vs
+
                 build_variable_font(
                     src_font, REGIONS["jp"], STYLES["sans"], out_ttf, workers=1
                 )
@@ -246,6 +285,28 @@ class SynthesizeGlyphChunkPointCountTest(unittest.TestCase):
                 self.assertAlmostEqual(
                     gs70["uni304F"].width - kana_b70[2], 70.0, delta=1.5
                 )
+
+                # Verify GPOS palt at wdth=70 reflects analytical cubic sidebearings (sb_g)
+                # rather than on-curve-only bounds:
+                # - uni4E00: lsb/rsb=0 at wdth=100 and 70 -> palt (-50, -100) clamps to (0, 0)
+                # - uni304F: lsb100=200, lsb70=70 -> target_lsb70=(200-150)*0.70=35 -> dl70=-35
+                inst70 = instantiateVariableFont(
+                    vf, {"wght": 400.0, "wdth": 70.0}, inplace=False
+                )
+                gpos = inst70["GPOS"].table
+                palt_lookups = [
+                    li
+                    for fr in gpos.FeatureList.FeatureRecord
+                    if fr.FeatureTag == "palt"
+                    for li in fr.Feature.LookupListIndex
+                ]
+                self.assertEqual(len(palt_lookups), 1)
+                st = gpos.LookupList.Lookup[palt_lookups[0]].SubTable[0]
+                palt_by_glyph = dict(zip(st.Coverage.glyphs, st.Value, strict=True))
+                self.assertEqual(palt_by_glyph["uni4E00"].XPlacement, 0)
+                self.assertEqual(palt_by_glyph["uni4E00"].XAdvance, 0)
+                self.assertEqual(palt_by_glyph["uni304F"].XPlacement, -35)
+                self.assertEqual(palt_by_glyph["uni304F"].XAdvance, -35)
 
 
 if __name__ == "__main__":
