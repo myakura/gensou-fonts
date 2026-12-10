@@ -146,26 +146,9 @@ def load_static_manifest(
             raise ValueError(
                 f"Invalid static manifest entry for '{style.key}' in {manifest_path}: expected object with 'ttf_path'."
             )
-        try:
-            raw_path = Path(str(item["ttf_path"]))
-            ttf_path = raw_path if raw_path.is_absolute() else static_dir / raw_path
-            resolved.append(
-                ManifestEntry(
-                    region=str(item["region"]),
-                    style=str(item["style"]),
-                    ps_name=str(item["ps_name"]),
-                    full_name_en=str(item["full_name_en"]),
-                    full_name_local=str(item["full_name_local"]),
-                    wdth=int(item["wdth"]),
-                    wght=int(item["wght"]),
-                    ttf_path=ttf_path,
-                    ttf_kb=int(item["ttf_kb"]),
-                )
-            )
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ValueError(
-                f"Invalid static manifest entry for '{style.key}' in {manifest_path}: {exc}"
-            ) from exc
+        raw_path = Path(str(item["ttf_path"]))
+        ttf_path = raw_path if raw_path.is_absolute() else static_dir / raw_path
+        resolved.append(ManifestEntry(**{**item, "ttf_path": ttf_path}))
     return resolved
 
 
