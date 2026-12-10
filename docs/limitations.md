@@ -7,7 +7,7 @@
 
 ## Which OpenType tables and features the build omits
 
-The build deletes six vertical and substitution tables (`BASE`, `GSUB`, `VORG`, `vhea`, `vmtx`, and `VVAR`) from the upstream OTF, retains horizontal `GPOS` and `GDEF`, and filters `cmap` down to the Unicode Format 4 and Format 12 subtables.
+The build deletes six layout and vertical tables (`BASE`, `GSUB`, `VORG`, `vhea`, `vmtx`, and `VVAR`) from the upstream OTF, retains horizontal `GPOS` and `GDEF`, and filters `cmap` down to the Unicode Format 4 and Format 12 subtables.
 
 
 ### `GPOS` and `GDEF` kerning and punctuation spacing
