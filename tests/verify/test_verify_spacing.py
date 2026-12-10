@@ -10,7 +10,11 @@ from fontTools.ttLib.tables._g_v_a_r import TupleVariation
 
 from scripts.config import STYLES
 from scripts.verify.verify import _check_condensed_kana_and_latin_spacing
-from scripts.verify.verify_glyphs import run_glyph_verification_pool
+from scripts.verify.verify_glyphs import (
+    _VERIFY_WORKER_STATE,
+    _init_verify_worker,
+    _verify_glyph_chunk,
+)
 from tests.font_fixtures import write_tiny_vf
 
 
@@ -40,7 +44,7 @@ class KanaAndLatinSpacingCheckTest(unittest.TestCase):
                 )
                 self.assertNotIn("[OK]", buf.getvalue())
 
-    def test_verification_pool_expands_iup_gvar_for_kanji_sidebearings(
+    def test_verify_glyph_chunk_does_not_mutate_cached_gvar_tuple_variations(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -74,17 +78,20 @@ class KanaAndLatinSpacingCheckTest(unittest.TestCase):
                 vf["gvar"].variations["a"] = [tv]
                 vf.save(vf_path)
 
-            res = run_glyph_verification_pool(
-                src_path=src_path,
-                vf_path=vf_path,
-                items=[("a", "a", 0x4E00, True)],
-                n_workers=1,
-                area_check_weights=(400,),
-            )
-            # At wdth=100 (idx 0): xmin=100, xmax=900, width=1000 -> lsb+rsb = 200.0
-            self.assertAlmostEqual(res.all_kanji_sums[0][0], 200.0)
-            # At wdth=70 (idx -1): IUP expands None points to +20/-220 -> xmin=120, xmax=680, width=700 -> lsb+rsb = 140.0
-            self.assertAlmostEqual(res.all_kanji_sums[-1][0], 140.0)
+            try:
+                _init_verify_worker(src_path, vf_path, area_weights=(400,))
+                cached_tv = _VERIFY_WORKER_STATE["gvar_vars"]["a"][0]
+                before_coords = list(cached_tv.coordinates)
+                self.assertIn(None, before_coords)
+
+                res = _verify_glyph_chunk([("a", "a", 0x4E00, True)])
+                self.assertEqual(list(cached_tv.coordinates), before_coords)
+                # At wdth=100 (idx 0): xmin=100, xmax=900, width=1000 -> lsb+rsb = 200.0
+                self.assertAlmostEqual(res.all_kanji_sums[0][0], 200.0)
+                # At wdth=70 (idx -1): IUP expands None points to +20/-220 -> xmin=120, xmax=680, width=700 -> lsb+rsb = 140.0
+                self.assertAlmostEqual(res.all_kanji_sums[-1][0], 140.0)
+            finally:
+                _VERIFY_WORKER_STATE.clear()
 
 
 if __name__ == "__main__":
