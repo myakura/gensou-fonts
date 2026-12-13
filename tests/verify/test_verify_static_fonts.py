@@ -242,32 +242,148 @@ class VerifyStaticFontsManifestTest(unittest.TestCase):
                 f"Expected missing font error without manifest, got: {missing_without_manifest}",
             )
 
-    def test_partial_expected_axes_defaults_unspecified_axis(self) -> None:
+    def test_partial_expected_axes_validate_only_specified_axis_for_manifest(
+        self,
+    ) -> None:
         region = REGIONS["jp"]
         style = STYLES["sans"]
         with tempfile.TemporaryDirectory() as tmp_str:
-            dist_dir, manifest = _export_tiny_static_matrix(Path(tmp_str), [70], [400])
+            dist_dir, manifest = _export_tiny_static_matrix(
+                Path(tmp_str), [70], [400, 700]
+            )
 
-            errors = verify_static_fonts(
+            self.assertEqual(
+                verify_static_fonts(
+                    region=region,
+                    style=style,
+                    dist_dir=dist_dir,
+                    static_manifest=manifest,
+                    expected_wdth=[70],
+                    expected_wght=None,
+                    quiet=True,
+                ),
+                [],
+            )
+            self.assertEqual(
+                verify_static_fonts(
+                    region=region,
+                    style=style,
+                    dist_dir=dist_dir,
+                    static_manifest=manifest,
+                    expected_wdth=None,
+                    expected_wght=[400, 700],
+                    quiet=True,
+                ),
+                [],
+            )
+
+            dup_errors = verify_static_fonts(
                 region=region,
                 style=style,
                 dist_dir=dist_dir,
-                static_manifest=manifest,
+                static_manifest=[manifest[0], manifest[0]],
                 expected_wdth=[70],
                 expected_wght=None,
                 quiet=True,
             )
+            self.assertTrue(
+                any(
+                    "duplicate" in e and "(wdth=70, wght=400) x2" in e
+                    for e in dup_errors
+                ),
+                f"Expected duplicate error with partial axis, got: {dup_errors}",
+            )
+            self.assertFalse(
+                any("missing" in e for e in dup_errors),
+                f"Did not expect default-weight missing error, got: {dup_errors}",
+            )
 
-        self.assertTrue(
-            any(
-                "missing" in e
-                and "(wdth=70, wght=500)" in e
-                and "(wdth=70, wght=700)" in e
-                and "(wdth=70, wght=900)" in e
-                for e in errors
-            ),
-            f"Expected missing default weight errors for wdth=70, got: {errors}",
-        )
+            wdth_mismatch = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=manifest,
+                expected_wdth=[75],
+                expected_wght=None,
+                quiet=True,
+            )
+            self.assertTrue(
+                any("missing" in e and "wdth=75" in e for e in wdth_mismatch),
+                f"Expected missing wdth=75 error, got: {wdth_mismatch}",
+            )
+            self.assertTrue(
+                any("unexpected" in e and "wdth=70" in e for e in wdth_mismatch),
+                f"Expected unexpected wdth=70 error, got: {wdth_mismatch}",
+            )
+
+            wght_mismatch = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=manifest,
+                expected_wdth=None,
+                expected_wght=[400, 900],
+                quiet=True,
+            )
+            self.assertTrue(
+                any("missing" in e and "wght=900" in e for e in wght_mismatch),
+                f"Expected missing wght=900 error, got: {wght_mismatch}",
+            )
+            self.assertTrue(
+                any("unexpected" in e and "wght=700" in e for e in wght_mismatch),
+                f"Expected unexpected wght=700 error, got: {wght_mismatch}",
+            )
+
+            out_of_range_wght = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=[replace(manifest[0], wght=1000)],
+                expected_wdth=[70],
+                expected_wght=None,
+                quiet=True,
+            )
+            self.assertTrue(
+                any(
+                    "out-of-range" in e and "(wdth=70, wght=1000)" in e
+                    for e in out_of_range_wght
+                ),
+                f"Expected out-of-range wght=1000 error, got: {out_of_range_wght}",
+            )
+
+            out_of_range_wdth = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=[replace(manifest[0], wdth=60)],
+                expected_wdth=None,
+                expected_wght=[400],
+                quiet=True,
+            )
+            self.assertTrue(
+                any(
+                    "out-of-range" in e and "(wdth=60, wght=400)" in e
+                    for e in out_of_range_wdth
+                ),
+                f"Expected out-of-range wdth=60 error, got: {out_of_range_wdth}",
+            )
+
+            no_manifest_partial = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=None,
+                expected_wdth=[70],
+                expected_wght=None,
+                quiet=True,
+            )
+            self.assertTrue(
+                any(
+                    "Missing 2/4 expected static font(s)" in e
+                    for e in no_manifest_partial
+                ),
+                f"Expected unchanged no-manifest default weights check, got: {no_manifest_partial}",
+            )
 
     def test_bail_stops_after_manifest_checks_and_empty_manifest(self) -> None:
         region = REGIONS["jp"]

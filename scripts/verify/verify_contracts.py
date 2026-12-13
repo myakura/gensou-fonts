@@ -16,6 +16,8 @@ from scripts.build.export_static import (
 from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
     DEFAULT_STATIC_WIDTHS,
+    VF_MASTER_WEIGHTS,
+    VF_MASTER_WIDTHS,
     RegionConfig,
     StyleConfig,
 )
@@ -29,6 +31,29 @@ def format_capped_glyph_items(items: list[object], limit: int = 10) -> str:
 
 def _format_coord_pairs(pairs: list[tuple[int, int]]) -> str:
     return ", ".join(f"(wdth={wdth}, wght={wght})" for wdth, wght in pairs)
+
+
+def _check_manifest_axis_values(
+    family_ps: str,
+    axis_name: str,
+    actual_values: set[int],
+    expected_values: set[int],
+    errors: list[str],
+) -> None:
+    missing = sorted(expected_values - actual_values)
+    if missing:
+        formatted = ", ".join(f"{axis_name}={v}" for v in missing)
+        errors.append(
+            f"[{family_ps}] Static manifest missing expected {axis_name} value(s): "
+            f"{formatted}"
+        )
+    unexpected = sorted(actual_values - expected_values)
+    if unexpected:
+        formatted = ", ".join(f"{axis_name}={v}" for v in unexpected)
+        errors.append(
+            f"[{family_ps}] Static manifest contains unexpected {axis_name} value(s): "
+            f"{formatted}"
+        )
 
 
 def verify_static_fonts(
@@ -65,15 +90,22 @@ def verify_static_fonts(
                 f"[{family_ps}] Static manifest contains duplicate coordinate pair(s): "
                 f"{', '.join(duplicate_items)}"
             )
-        if expected_wdth is not None or expected_wght is not None:
-            wdth_list = (
-                expected_wdth if expected_wdth is not None else DEFAULT_STATIC_WIDTHS
+        actual_pairs = set(pair_counts)
+        min_wdth, max_wdth = int(min(VF_MASTER_WIDTHS)), int(max(VF_MASTER_WIDTHS))
+        min_wght, max_wght = int(min(VF_MASTER_WEIGHTS)), int(max(VF_MASTER_WEIGHTS))
+        out_of_range_pairs = sorted(
+            (d, w)
+            for d, w in actual_pairs
+            if not (min_wdth <= d <= max_wdth and min_wght <= w <= max_wght)
+        )
+        if out_of_range_pairs:
+            errors.append(
+                f"[{family_ps}] Static manifest contains out-of-range coordinate pair(s) "
+                f"(supported wdth {min_wdth}-{max_wdth}, wght {min_wght}-{max_wght}): "
+                f"{_format_coord_pairs(out_of_range_pairs)}"
             )
-            wght_list = (
-                expected_wght if expected_wght is not None else DEFAULT_STATIC_WEIGHTS
-            )
-            expected_pairs = {(d, w) for d in wdth_list for w in wght_list}
-            actual_pairs = set(pair_counts)
+        if expected_wdth is not None and expected_wght is not None:
+            expected_pairs = {(d, w) for d in expected_wdth for w in expected_wght}
             missing_pairs = sorted(expected_pairs - actual_pairs)
             if missing_pairs:
                 errors.append(
@@ -86,6 +118,22 @@ def verify_static_fonts(
                     f"[{family_ps}] Static manifest contains unexpected coordinate pair(s): "
                     f"{_format_coord_pairs(unexpected_pairs)}"
                 )
+        elif expected_wdth is not None:
+            _check_manifest_axis_values(
+                family_ps,
+                "wdth",
+                {d for d, _ in actual_pairs},
+                set(expected_wdth),
+                errors,
+            )
+        elif expected_wght is not None:
+            _check_manifest_axis_values(
+                family_ps,
+                "wght",
+                {w for _, w in actual_pairs},
+                set(expected_wght),
+                errors,
+            )
         if bail and len(errors) > manifest_errors_start:
             return errors
     else:
