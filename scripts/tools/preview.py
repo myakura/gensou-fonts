@@ -16,6 +16,7 @@ Usage:
 import argparse
 import io
 import itertools
+import os
 import struct
 import sys
 import tempfile
@@ -239,6 +240,31 @@ def parse_features(spec: str) -> tuple[str, ...]:
     return tuple(validated)
 
 
+def _try_stat(path: Path) -> os.stat_result | None:
+    try:
+        return path.stat()
+    except OSError:
+        return None
+
+
+def validate_output_path(out_path: Path, input_paths: Iterable[Path]) -> None:
+    """Reject `out_path` when it refers to or aliases any input font."""
+    out_resolved = out_path.resolve()
+    out_stats = [
+        st for st in (_try_stat(out_path), _try_stat(out_resolved)) if st is not None
+    ]
+    for input_path in input_paths:
+        input_resolved = input_path.resolve()
+        input_stat = _try_stat(input_path)
+        if out_resolved == input_resolved or (
+            input_stat is not None
+            and any(os.path.samestat(out_stat, input_stat) for out_stat in out_stats)
+        ):
+            raise ValueError(
+                f"Output path {out_path} must not overwrite input font {input_path}"
+            )
+
+
 def render_glyph_diff(
     region_key: str,
     style_key: str,
@@ -267,6 +293,7 @@ def render_glyph_diff(
         raise FileNotFoundError(f"Missing upstream source font: {src_path}")
     if not vf_path.exists():
         raise FileNotFoundError(f"Missing built Variable Font: {vf_path}")
+    validate_output_path(out_path, (src_path, vf_path))
 
     with TTFont(src_path) as u_font, TTFont(vf_path) as o_font:
         u_cmap = u_font.getBestCmap()
@@ -379,6 +406,7 @@ def render_line_specimen(
     vf_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
     if not vf_path.exists():
         raise FileNotFoundError(f"Missing built Variable Font: {vf_path}")
+    validate_output_path(out_path, (vf_path,))
 
     font_bytes = vf_path.read_bytes()
     rows: list[np.ndarray] = []
