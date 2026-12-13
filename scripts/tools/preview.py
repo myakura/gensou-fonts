@@ -461,7 +461,11 @@ def _add_common_args(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("--style", choices=list(STYLES.keys()), default="sans")
     sub.add_argument("--dist-dir", type=Path, default=Path("dist"))
     sub.add_argument(
-        "-o", "--output", type=Path, required=True, help="Output PNG file path"
+        "-o",
+        "--output",
+        type=Path,
+        required=True,
+        help="Output PNG file path (must not overwrite an input font or alias)",
     )
 
 

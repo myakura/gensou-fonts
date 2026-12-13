@@ -2,6 +2,9 @@
 Package built Variable and Static fonts into per-style release bundles with
 ZIP archives, SHA256SUMS.txt, and style-specific RELEASE_NOTES.md for GitHub Releases.
 
+Static manifests must be non-empty and contain every `wdth` x `wght` combination in
+their width x weight matrix exactly once before packaging begins.
+
 Produces separate release directories per region and style under `dist/releases/<region>/`:
   - dist/releases/<region>/sans-v<version>/
       - GenSouSans<REGION>-Variable-v<version>.zip
@@ -157,6 +160,10 @@ def _validate_static_manifest_matrix(
     static_manifest: list[ManifestEntry],
     style: StyleConfig,
 ) -> tuple[int, int]:
+    """
+    Validate that `static_manifest` contains every `(wdth, wght)` combination
+    in its `widths` x `weights` matrix exactly once, returning `(n_widths, n_weights)`.
+    """
     widths = sorted({m.wdth for m in static_manifest})
     weights = sorted({m.wght for m in static_manifest})
     pair_counts = Counter((m.wdth, m.wght) for m in static_manifest)
@@ -199,6 +206,13 @@ def package_style(
     static_manifest: list[ManifestEntry] | None = None,
     include_static: bool = True,
 ) -> list[ReleaseAsset]:
+    """
+    Package Variable (and, when `include_static` is true, Static) release ZIPs for a style.
+
+    When `include_static` is enabled, the supplied or on-disk static manifest must be
+    non-empty, contain every `wdth` x `wght` combination in its matrix exactly once, and
+    reference existing `.ttf` files.
+    """
     doc_files = collect_doc_files(repo_root)
     ofl_inline = [("OFL.txt", render_style_ofl_text(repo_root, style))]
     assets: list[ReleaseAsset] = []
