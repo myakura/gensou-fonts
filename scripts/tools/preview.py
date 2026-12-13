@@ -240,6 +240,10 @@ def parse_features(spec: str) -> tuple[str, ...]:
     return tuple(validated)
 
 
+class OutputPathCollisionError(ValueError):
+    """Raised when a preview output path targets or aliases an input font."""
+
+
 def _try_stat(path: Path) -> os.stat_result | None:
     try:
         return path.stat()
@@ -260,7 +264,7 @@ def validate_output_path(out_path: Path, input_paths: Iterable[Path]) -> None:
             input_stat is not None
             and any(os.path.samestat(out_stat, input_stat) for out_stat in out_stats)
         ):
-            raise ValueError(
+            raise OutputPathCollisionError(
                 f"Output path {out_path} must not overwrite input font {input_path}"
             )
 
@@ -514,17 +518,20 @@ def main() -> None:
             cp = parse_codepoint(args.char)
         except ValueError as exc:
             parser.error(str(exc))
-        u_only, o_only = render_glyph_diff(
-            region_key=region_key,
-            style_key=args.style,
-            cp=cp,
-            wght=args.wght,
-            wdth=args.wdth,
-            size=args.size,
-            out_path=args.output,
-            sources_dir=args.sources_dir,
-            dist_dir=args.dist_dir,
-        )
+        try:
+            u_only, o_only = render_glyph_diff(
+                region_key=region_key,
+                style_key=args.style,
+                cp=cp,
+                wght=args.wght,
+                wdth=args.wdth,
+                size=args.size,
+                out_path=args.output,
+                sources_dir=args.sources_dir,
+                dist_dir=args.dist_dir,
+            )
+        except OutputPathCollisionError as exc:
+            parser.error(str(exc))
         print(
             f"[OK] Wrote {args.output} (U+{cp:04X} '{chr(cp)}', "
             f"wght={args.wght:g}, wdth={args.wdth:g}, "
@@ -536,16 +543,19 @@ def main() -> None:
             feats = parse_features(args.features)
         except ValueError as exc:
             parser.error(str(exc))
-        render_line_specimen(
-            region_key=region_key,
-            style_key=args.style,
-            text=args.text,
-            presets=presets,
-            scale=args.scale,
-            out_path=args.output,
-            dist_dir=args.dist_dir,
-            features=feats,
-        )
+        try:
+            render_line_specimen(
+                region_key=region_key,
+                style_key=args.style,
+                text=args.text,
+                presets=presets,
+                scale=args.scale,
+                out_path=args.output,
+                dist_dir=args.dist_dir,
+                features=feats,
+            )
+        except OutputPathCollisionError as exc:
+            parser.error(str(exc))
         preset_str = ", ".join(f"{d:g}:{w:g}" for d, w in presets)
         print(f"[OK] Wrote {args.output} ({len(presets)} rows: {preset_str})")
 

@@ -484,7 +484,8 @@ class PreviewOutputCollisionTest(unittest.TestCase):
                         text=True,
                         check=False,
                     )
-                    self.assertNotEqual(res.returncode, 0, msg=res.stdout)
+                    self.assertEqual(res.returncode, 2, msg=res.stderr)
+                    self.assertNotIn("Traceback", res.stderr)
                     self.assertIn("must not overwrite input font", res.stderr)
                     self.assertEqual(src_path.read_bytes(), expected_src)
                     self.assertEqual(vf_path.read_bytes(), expected_vf)
