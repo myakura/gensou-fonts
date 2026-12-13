@@ -3,6 +3,7 @@ Static font verification and failure output formatters.
 """
 
 import struct
+from collections import Counter
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
@@ -24,6 +25,10 @@ def format_capped_glyph_items(items: list[object], limit: int = 10) -> str:
     shown = items[:limit]
     extra = len(items) - len(shown)
     return f"{shown} ... and {extra} more failed glyphs" if extra > 0 else f"{shown}"
+
+
+def _format_coord_pairs(pairs: list[tuple[int, int]]) -> str:
+    return ", ".join(f"(wdth={wdth}, wght={wght})" for wdth, wght in pairs)
 
 
 def verify_static_fonts(
@@ -48,14 +53,41 @@ def verify_static_fonts(
             if bail:
                 return errors
         expected_paths = [m.ttf_path for m in static_manifest]
-        if expected_wdth is not None and expected_wght is not None:
-            expected_total = len(expected_wdth) * len(expected_wght)
-            if len(expected_paths) != expected_total:
+        manifest_errors_start = len(errors)
+        pair_counts = Counter((m.wdth, m.wght) for m in static_manifest)
+        duplicate_items = [
+            f"(wdth={wdth}, wght={wght}) x{count}"
+            for (wdth, wght), count in sorted(pair_counts.items())
+            if count > 1
+        ]
+        if duplicate_items:
+            errors.append(
+                f"[{family_ps}] Static manifest contains duplicate coordinate pair(s): "
+                f"{', '.join(duplicate_items)}"
+            )
+        if expected_wdth is not None or expected_wght is not None:
+            wdth_list = (
+                expected_wdth if expected_wdth is not None else DEFAULT_STATIC_WIDTHS
+            )
+            wght_list = (
+                expected_wght if expected_wght is not None else DEFAULT_STATIC_WEIGHTS
+            )
+            expected_pairs = {(d, w) for d in wdth_list for w in wght_list}
+            actual_pairs = set(pair_counts)
+            missing_pairs = sorted(expected_pairs - actual_pairs)
+            if missing_pairs:
                 errors.append(
-                    f"[{family_ps}] Static manifest count ({len(expected_paths)}) != expected ({expected_total})"
+                    f"[{family_ps}] Static manifest missing expected coordinate pair(s): "
+                    f"{_format_coord_pairs(missing_pairs)}"
                 )
-                if bail:
-                    return errors
+            unexpected_pairs = sorted(actual_pairs - expected_pairs)
+            if unexpected_pairs:
+                errors.append(
+                    f"[{family_ps}] Static manifest contains unexpected coordinate pair(s): "
+                    f"{_format_coord_pairs(unexpected_pairs)}"
+                )
+        if bail and len(errors) > manifest_errors_start:
+            return errors
     else:
         wdth_list = (
             expected_wdth if expected_wdth is not None else DEFAULT_STATIC_WIDTHS
