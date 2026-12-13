@@ -28,6 +28,7 @@ import shutil
 import sys
 import tempfile
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -152,6 +153,42 @@ def load_static_manifest(
     return resolved
 
 
+def _validate_static_manifest_matrix(
+    static_manifest: list[ManifestEntry],
+    style: StyleConfig,
+) -> tuple[int, int]:
+    widths = sorted({m.wdth for m in static_manifest})
+    weights = sorted({m.wght for m in static_manifest})
+    pair_counts = Counter((m.wdth, m.wght) for m in static_manifest)
+    duplicates = sorted(pair for pair, count in pair_counts.items() if count > 1)
+    missing = [
+        (wdth, wght)
+        for wdth in widths
+        for wght in weights
+        if (wdth, wght) not in pair_counts
+    ]
+    if duplicates or missing:
+        details: list[str] = []
+        if missing:
+            missing_str = ", ".join(
+                f"(wdth={wdth}, wght={wght})" for wdth, wght in missing
+            )
+            details.append(f"missing {len(missing)} pair(s): {missing_str}")
+        if duplicates:
+            dup_str = ", ".join(
+                f"(wdth={wdth}, wght={wght}) x{pair_counts[(wdth, wght)]}"
+                for wdth, wght in duplicates
+            )
+            details.append(f"duplicate pair(s): {dup_str}")
+        expected_total = len(widths) * len(weights)
+        raise ValueError(
+            f"Invalid static font matrix for '{style.key}': "
+            f"expected {len(widths)} widths × {len(weights)} weights ({expected_total} unique entries), "
+            f"got {len(static_manifest)} ({'; '.join(details)})."
+        )
+    return len(widths), len(weights)
+
+
 def package_style(
     region: RegionConfig,
     style: StyleConfig,
@@ -172,6 +209,7 @@ def package_style(
         raise FileNotFoundError(f"Missing Variable Font for '{style.key}': {f_path}")
 
     static_ttfs: list[Path] = []
+    matrix_shape: tuple[int, int] | None = None
     if include_static:
         if static_manifest is None:
             static_manifest = load_static_manifest(
@@ -179,6 +217,7 @@ def package_style(
             )
         if not static_manifest:
             raise FileNotFoundError(f"Static manifest for '{style.key}' is empty.")
+        matrix_shape = _validate_static_manifest_matrix(static_manifest, style)
         static_ttfs = [m.ttf_path for m in static_manifest]
         missing = [str(p) for p in static_ttfs if not p.exists()]
         if missing:
@@ -210,9 +249,8 @@ def package_style(
         [f_path],
     )
     if include_static:
-        assert static_manifest is not None
-        n_widths = len({m.wdth for m in static_manifest})
-        n_weights = len({m.wght for m in static_manifest})
+        assert matrix_shape is not None
+        n_widths, n_weights = matrix_shape
         _pack_bundle(
             "Static",
             f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
