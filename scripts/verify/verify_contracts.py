@@ -3,6 +3,7 @@ Static font verification and failure output formatters.
 """
 
 import struct
+from collections import Counter
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
@@ -15,6 +16,8 @@ from scripts.build.export_static import (
 from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
     DEFAULT_STATIC_WIDTHS,
+    VF_MASTER_WEIGHTS,
+    VF_MASTER_WIDTHS,
     RegionConfig,
     StyleConfig,
 )
@@ -24,6 +27,33 @@ def format_capped_glyph_items(items: list[object], limit: int = 10) -> str:
     shown = items[:limit]
     extra = len(items) - len(shown)
     return f"{shown} ... and {extra} more failed glyphs" if extra > 0 else f"{shown}"
+
+
+def _format_coord_pairs(pairs: list[tuple[int, int]]) -> str:
+    return ", ".join(f"(wdth={wdth}, wght={wght})" for wdth, wght in pairs)
+
+
+def _check_manifest_axis_values(
+    family_ps: str,
+    axis_name: str,
+    actual_values: set[int],
+    expected_values: set[int],
+    errors: list[str],
+) -> None:
+    missing = sorted(expected_values - actual_values)
+    if missing:
+        formatted = ", ".join(f"{axis_name}={v}" for v in missing)
+        errors.append(
+            f"[{family_ps}] Static manifest missing expected {axis_name} value(s): "
+            f"{formatted}"
+        )
+    unexpected = sorted(actual_values - expected_values)
+    if unexpected:
+        formatted = ", ".join(f"{axis_name}={v}" for v in unexpected)
+        errors.append(
+            f"[{family_ps}] Static manifest contains unexpected {axis_name} value(s): "
+            f"{formatted}"
+        )
 
 
 def verify_static_fonts(
@@ -48,14 +78,64 @@ def verify_static_fonts(
             if bail:
                 return errors
         expected_paths = [m.ttf_path for m in static_manifest]
+        manifest_errors_start = len(errors)
+        pair_counts = Counter((m.wdth, m.wght) for m in static_manifest)
+        duplicate_items = [
+            f"(wdth={wdth}, wght={wght}) x{count}"
+            for (wdth, wght), count in sorted(pair_counts.items())
+            if count > 1
+        ]
+        if duplicate_items:
+            errors.append(
+                f"[{family_ps}] Static manifest contains duplicate coordinate pair(s): "
+                f"{', '.join(duplicate_items)}"
+            )
+        actual_pairs = set(pair_counts)
+        min_wdth, max_wdth = int(min(VF_MASTER_WIDTHS)), int(max(VF_MASTER_WIDTHS))
+        min_wght, max_wght = int(min(VF_MASTER_WEIGHTS)), int(max(VF_MASTER_WEIGHTS))
+        out_of_range_pairs = sorted(
+            (d, w)
+            for d, w in actual_pairs
+            if not (min_wdth <= d <= max_wdth and min_wght <= w <= max_wght)
+        )
+        if out_of_range_pairs:
+            errors.append(
+                f"[{family_ps}] Static manifest contains out-of-range coordinate pair(s) "
+                f"(supported wdth {min_wdth}-{max_wdth}, wght {min_wght}-{max_wght}): "
+                f"{_format_coord_pairs(out_of_range_pairs)}"
+            )
         if expected_wdth is not None and expected_wght is not None:
-            expected_total = len(expected_wdth) * len(expected_wght)
-            if len(expected_paths) != expected_total:
+            expected_pairs = {(d, w) for d in expected_wdth for w in expected_wght}
+            missing_pairs = sorted(expected_pairs - actual_pairs)
+            if missing_pairs:
                 errors.append(
-                    f"[{family_ps}] Static manifest count ({len(expected_paths)}) != expected ({expected_total})"
+                    f"[{family_ps}] Static manifest missing expected coordinate pair(s): "
+                    f"{_format_coord_pairs(missing_pairs)}"
                 )
-                if bail:
-                    return errors
+            unexpected_pairs = sorted(actual_pairs - expected_pairs)
+            if unexpected_pairs:
+                errors.append(
+                    f"[{family_ps}] Static manifest contains unexpected coordinate pair(s): "
+                    f"{_format_coord_pairs(unexpected_pairs)}"
+                )
+        elif expected_wdth is not None:
+            _check_manifest_axis_values(
+                family_ps,
+                "wdth",
+                {d for d, _ in actual_pairs},
+                set(expected_wdth),
+                errors,
+            )
+        elif expected_wght is not None:
+            _check_manifest_axis_values(
+                family_ps,
+                "wght",
+                {w for _, w in actual_pairs},
+                set(expected_wght),
+                errors,
+            )
+        if bail and len(errors) > manifest_errors_start:
+            return errors
     else:
         wdth_list = (
             expected_wdth if expected_wdth is not None else DEFAULT_STATIC_WIDTHS
