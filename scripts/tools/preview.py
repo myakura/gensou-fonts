@@ -16,6 +16,7 @@ Usage:
 import argparse
 import io
 import itertools
+import os
 import struct
 import sys
 import tempfile
@@ -239,6 +240,35 @@ def parse_features(spec: str) -> tuple[str, ...]:
     return tuple(validated)
 
 
+class OutputPathCollisionError(ValueError):
+    """Raised when a preview output path targets or aliases an input font."""
+
+
+def _try_stat(path: Path) -> os.stat_result | None:
+    try:
+        return path.stat()
+    except OSError:
+        return None
+
+
+def validate_output_path(out_path: Path, input_paths: Iterable[Path]) -> None:
+    """Reject `out_path` when it refers to or aliases any input font."""
+    out_resolved = out_path.resolve()
+    out_stats = [
+        st for st in (_try_stat(out_path), _try_stat(out_resolved)) if st is not None
+    ]
+    for input_path in input_paths:
+        input_resolved = input_path.resolve()
+        input_stat = _try_stat(input_path)
+        if out_resolved == input_resolved or (
+            input_stat is not None
+            and any(os.path.samestat(out_stat, input_stat) for out_stat in out_stats)
+        ):
+            raise OutputPathCollisionError(
+                f"Output path {out_path} must not overwrite input font {input_path}"
+            )
+
+
 def render_glyph_diff(
     region_key: str,
     style_key: str,
@@ -267,6 +297,7 @@ def render_glyph_diff(
         raise FileNotFoundError(f"Missing upstream source font: {src_path}")
     if not vf_path.exists():
         raise FileNotFoundError(f"Missing built Variable Font: {vf_path}")
+    validate_output_path(out_path, (src_path, vf_path))
 
     with TTFont(src_path) as u_font, TTFont(vf_path) as o_font:
         u_cmap = u_font.getBestCmap()
@@ -379,6 +410,7 @@ def render_line_specimen(
     vf_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
     if not vf_path.exists():
         raise FileNotFoundError(f"Missing built Variable Font: {vf_path}")
+    validate_output_path(out_path, (vf_path,))
 
     font_bytes = vf_path.read_bytes()
     rows: list[np.ndarray] = []
@@ -486,17 +518,20 @@ def main() -> None:
             cp = parse_codepoint(args.char)
         except ValueError as exc:
             parser.error(str(exc))
-        u_only, o_only = render_glyph_diff(
-            region_key=region_key,
-            style_key=args.style,
-            cp=cp,
-            wght=args.wght,
-            wdth=args.wdth,
-            size=args.size,
-            out_path=args.output,
-            sources_dir=args.sources_dir,
-            dist_dir=args.dist_dir,
-        )
+        try:
+            u_only, o_only = render_glyph_diff(
+                region_key=region_key,
+                style_key=args.style,
+                cp=cp,
+                wght=args.wght,
+                wdth=args.wdth,
+                size=args.size,
+                out_path=args.output,
+                sources_dir=args.sources_dir,
+                dist_dir=args.dist_dir,
+            )
+        except OutputPathCollisionError as exc:
+            parser.error(str(exc))
         print(
             f"[OK] Wrote {args.output} (U+{cp:04X} '{chr(cp)}', "
             f"wght={args.wght:g}, wdth={args.wdth:g}, "
@@ -508,16 +543,19 @@ def main() -> None:
             feats = parse_features(args.features)
         except ValueError as exc:
             parser.error(str(exc))
-        render_line_specimen(
-            region_key=region_key,
-            style_key=args.style,
-            text=args.text,
-            presets=presets,
-            scale=args.scale,
-            out_path=args.output,
-            dist_dir=args.dist_dir,
-            features=feats,
-        )
+        try:
+            render_line_specimen(
+                region_key=region_key,
+                style_key=args.style,
+                text=args.text,
+                presets=presets,
+                scale=args.scale,
+                out_path=args.output,
+                dist_dir=args.dist_dir,
+                features=feats,
+            )
+        except OutputPathCollisionError as exc:
+            parser.error(str(exc))
         preset_str = ", ".join(f"{d:g}:{w:g}" for d, w in presets)
         print(f"[OK] Wrote {args.output} ({len(presets)} rows: {preset_str})")
 
