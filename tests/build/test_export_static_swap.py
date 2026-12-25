@@ -87,12 +87,13 @@ class ExportStaticAtomicSwapTest(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
         ):
             tmp_dir = Path(tmp_str)
-            vf_path = write_tiny_vf(tmp_dir / "Tiny-VF.ttf")
+            serif_vf = write_tiny_vf(tmp_dir / "Serif-VF.ttf", style_key="serif")
+            sans_vf = write_tiny_vf(tmp_dir / "Sans-VF.ttf", style_key="sans")
             serif_dir = tmp_dir / "static" / "serif"
             sans_dir = tmp_dir / "static" / "sans"
 
             export_instances(
-                vf_path=vf_path,
+                vf_path=serif_vf,
                 region=region,
                 style=STYLES["serif"],
                 wdth_list=[75],
@@ -106,7 +107,7 @@ class ExportStaticAtomicSwapTest(unittest.TestCase):
             self.assertTrue(serif_manifest.exists())
 
             export_instances(
-                vf_path=vf_path,
+                vf_path=sans_vf,
                 region=region,
                 style=STYLES["sans"],
                 wdth_list=[75, 80],
@@ -115,7 +116,7 @@ class ExportStaticAtomicSwapTest(unittest.TestCase):
                 workers=1,
             )
             export_instances(
-                vf_path=vf_path,
+                vf_path=sans_vf,
                 region=region,
                 style=STYLES["sans"],
                 wdth_list=[88],
@@ -153,6 +154,50 @@ class ExportStaticAtomicSwapTest(unittest.TestCase):
                     out_dir=tmp_dir / "static" / "sans",
                     workers=1,
                 )
+
+            # Reject a VF belonging to a different family (Serif VF passed for Sans)
+            serif_vf = write_tiny_vf(
+                tmp_dir / "GenSouSerifJP-VF.ttf", style_key="serif"
+            )
+            with self.assertRaisesRegex(ValueError, "nameID 3"):
+                export_instances(
+                    vf_path=serif_vf,
+                    region=REGIONS["jp"],
+                    style=STYLES["sans"],
+                    wdth_list=[75],
+                    wght_list=[400],
+                    out_dir=tmp_dir / "static" / "sans",
+                    workers=1,
+                )
+
+    def test_export_instances_rejects_out_dir_containing_input_vf(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            dist_dir = Path(tmp_str) / "dist"
+            vf_path = STYLES["sans"].vf_path(dist_dir, REGIONS["jp"])
+            vf_path.parent.mkdir(parents=True, exist_ok=True)
+            write_tiny_vf(vf_path)
+            before_bytes = vf_path.read_bytes()
+
+            for bad_out in (dist_dir, dist_dir / "jp", vf_path.parent, vf_path):
+                with (
+                    self.subTest(bad_out=bad_out.name),
+                    self.assertRaisesRegex(
+                        ValueError, "must not contain|not a directory"
+                    ),
+                ):
+                    export_instances(
+                        vf_path=vf_path,
+                        region=REGIONS["jp"],
+                        style=STYLES["sans"],
+                        wdth_list=[75],
+                        wght_list=[400],
+                        out_dir=bad_out,
+                        workers=1,
+                    )
+                self.assertEqual(vf_path.read_bytes(), before_bytes)
 
     def test_replace_dir_atomic_restores_backup_if_interrupted_right_after_backup_move(
         self,

@@ -578,6 +578,27 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                     allow_custom_matrix=True,
                 )
 
+            # Distinct parent directories with the same basename would collide inside the flattened ZIP
+            alt_dir = stat_dir / "alt"
+            alt_dir.mkdir(parents=True, exist_ok=True)
+            colliding_path = alt_dir / entries[0].ttf_path.name
+            colliding_path.write_bytes(b"other-dir-same-basename")
+            dup_basename_entries = [
+                entries[0],
+                replace(entries[1], ttf_path=colliding_path),
+            ]
+            with self.assertRaisesRegex(ValueError, "duplicate filename"):
+                package_region(
+                    region=REGIONS["jp"],
+                    style_keys=["sans"],
+                    dist_dir=dist_dir,
+                    releases_base_dir=rel_dir,
+                    version_tag="v0.100",
+                    repo_root=repo_root,
+                    static_manifests={"sans": dup_basename_entries},
+                    allow_custom_matrix=True,
+                )
+
             # Wrong style, wrong region, string wdth, out-of-range wdth on disk
             bad_disk_cases = [
                 ("wrong_style", {"style": "serif"}, "style"),

@@ -21,6 +21,10 @@ class BuildAllCliTest(unittest.TestCase):
             ("wght_out_of_range", ["--wght", "1000"]),
             ("wdth_duplicate", ["--wdth", "70,70"]),
             ("wght_duplicate", ["--wght", "400,400"]),
+            (
+                "package_custom_matrix_without_flag",
+                ["--wdth", "75", "--wght", "400", "--package"],
+            ),
         )
         for label, extra_args in cases:
             with (

@@ -357,14 +357,16 @@ def verify_staged_release_bundle(
             )
         static_zip_path = actual_zips[static_assets[0].filename]
         with zipfile.ZipFile(static_zip_path) as zf:
-            packed_ttfs = sorted(
+            packed_ttfs = [
                 Path(name).name for name in zf.namelist() if name.endswith(".ttf")
-            )
-        expected_ttfs = sorted(m.ttf_path.name for m in static_manifest)
-        if packed_ttfs != expected_ttfs:
+            ]
+        expected_ttfs = [m.ttf_path.name for m in static_manifest]
+        if len(packed_ttfs) != len(set(packed_ttfs)) or sorted(packed_ttfs) != sorted(
+            expected_ttfs
+        ):
             raise ValueError(
                 f"Static ZIP TTF set mismatch against manifest: "
-                f"zip={packed_ttfs}, manifest={expected_ttfs}"
+                f"zip={sorted(packed_ttfs)}, manifest={sorted(expected_ttfs)}"
             )
 
 

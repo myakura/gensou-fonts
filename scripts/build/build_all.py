@@ -93,6 +93,11 @@ def main() -> None:
         action="store_true",
         help="Package built fonts into release ZIP archives",
     )
+    parser.add_argument(
+        "--allow-custom-matrix",
+        action="store_true",
+        help="Allow --package with non-default --wdth/--wght static matrices",
+    )
     args = parser.parse_args()
 
     try:
@@ -102,6 +107,18 @@ def main() -> None:
         wght_list = parse_int_tokens(args.wght, "--wght")
         if not args.skip_static:
             validate_requested_axis_values(wdth_list, wght_list)
+            if (
+                args.package
+                and not args.allow_custom_matrix
+                and (
+                    set(wdth_list) != set(DEFAULT_STATIC_WIDTHS)
+                    or set(wght_list) != set(DEFAULT_STATIC_WEIGHTS)
+                )
+            ):
+                raise ValueError(
+                    "Packaging non-default static axes requires --allow-custom-matrix "
+                    f"(default: wdth={DEFAULT_STATIC_WIDTHS}, wght={DEFAULT_STATIC_WEIGHTS})."
+                )
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -182,6 +199,7 @@ def main() -> None:
                 repo_root=Path(__file__).resolve().parents[2],
                 static_manifests=static_manifests if not args.skip_static else {},
                 include_static=not args.skip_static,
+                allow_custom_matrix=args.allow_custom_matrix,
             )
 
     print(f"\nAll builds completed in {time.time() - t_start:.1f}s.")

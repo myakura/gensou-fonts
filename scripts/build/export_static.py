@@ -283,7 +283,7 @@ def validate_requested_axis_values(
 
 
 def validate_vf_version(vf: TTFont, region: RegionConfig, style: StyleConfig) -> None:
-    """Verify the input Variable Font matches the current `FONT_VERSION`."""
+    """Verify the input Variable Font matches `FONT_VERSION` and the expected family."""
     expected_rev = float(FONT_VERSION)
     if "head" in vf:
         actual_rev = float(vf["head"].fontRevision)
@@ -294,15 +294,34 @@ def validate_vf_version(vf: TTFont, region: RegionConfig, style: StyleConfig) ->
             )
     if "name" in vf:
         _, family_ps, _ = style.family_names(region)
+        expected_n3 = f"{FONT_VERSION};{family_ps}-VF"
         n3 = vf["name"].getName(3, 3, 1, 0x0409)
-        suffix = f";{family_ps}-VF"
-        if n3 is not None:
-            n3_text = n3.toUnicode()
-            if n3_text.endswith(suffix) and n3_text != f"{FONT_VERSION}{suffix}":
-                raise ValueError(
-                    f"Variable Font nameID 3 ({n3_text!r}) does not match "
-                    f"FONT_VERSION ({FONT_VERSION!r}); rebuild the Variable Font first."
-                )
+        if n3 is None or n3.toUnicode() != expected_n3:
+            actual_n3 = n3.toUnicode() if n3 is not None else None
+            raise ValueError(
+                f"Variable Font nameID 3 ({actual_n3!r}) does not match expected "
+                f"{expected_n3!r}; verify the input Variable Font style/version."
+            )
+
+
+def validate_static_out_dir(vf_path: Path, out_dir: Path) -> None:
+    """Reject `out_dir` if replacing it would delete or alias `vf_path`."""
+    if out_dir.exists() and not out_dir.is_dir():
+        raise ValueError(f"Static output path {out_dir} exists and is not a directory.")
+    out_resolved = out_dir.resolve()
+    vf_resolved = vf_path.resolve()
+    if out_resolved == out_resolved.parent:
+        raise ValueError(f"Refusing to replace filesystem root {out_dir}.")
+    if vf_resolved == out_resolved or vf_resolved.is_relative_to(out_resolved):
+        raise ValueError(
+            f"Static output directory {out_dir} must not contain or target input Variable Font {vf_path}."
+        )
+    out_abs = out_dir.absolute()
+    vf_abs = vf_path.absolute()
+    if vf_abs == out_abs or vf_abs.is_relative_to(out_abs):
+        raise ValueError(
+            f"Static output directory {out_dir} must not contain or target input Variable Font {vf_path}."
+        )
 
 
 def validate_axis_values(
@@ -546,6 +565,17 @@ def validate_static_manifest_entries(
             f"Static manifest contains duplicate ttf_path(s): {', '.join(duplicate_paths)}"
         )
 
+    filename_counts = Counter(m.ttf_path.name for m in valid_path_entries)
+    duplicate_filenames = [
+        f"{name} x{count}"
+        for name, count in sorted(filename_counts.items())
+        if count > 1 and not any(d.startswith(f"{name} x") for d in duplicate_paths)
+    ]
+    if duplicate_filenames:
+        errors.append(
+            f"Static manifest contains duplicate filename(s): {', '.join(duplicate_filenames)}"
+        )
+
     pair_counts = Counter((m.wdth, m.wght) for m in valid_coord_entries)
     duplicate_items = [
         f"(wdth={wdth}, wght={wght}) x{count}"
@@ -689,6 +719,7 @@ def export_instances(
         raise FileNotFoundError(
             f"Variable font not found: {vf_path}. Run `python scripts/build/build_all.py --region {region.key} --skip-static --skip-verify` first."
         )
+    validate_static_out_dir(vf_path, out_dir)
     with TTFont(vf_path, lazy=True) as vf_check:
         validate_axis_values(vf_check, wdth_list, wght_list)
         validate_vf_version(vf_check, region, style)
