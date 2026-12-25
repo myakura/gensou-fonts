@@ -702,6 +702,20 @@ class UpstreamGposValidationTest(unittest.TestCase):
         check_gpos_gdef_invariants("GenSouSansJP", vf_bad_mark, errs_mark, bail=False)
         self.assertTrue(any("GPOS mark wdth=70" in e for e in errs_mark), errs_mark)
 
+        # Corrupt kern XAdvDevice so wdth=70 loses condensation scaling (xa70 == xa100)
+        vf_bad_kern = copy.deepcopy(vf)
+        kern_li = next(
+            fr.Feature.LookupListIndex[0]
+            for fr in vf_bad_kern["GPOS"].table.FeatureList.FeatureRecord
+            if fr.FeatureTag == "kern"
+        )
+        kern_st = vf_bad_kern["GPOS"].table.LookupList.Lookup[kern_li].SubTable[0]
+        kern_st = getattr(kern_st, "ExtSubTable", kern_st)
+        kern_st.PairSet[0].PairValueRecord[0].Value1.XAdvDevice = None
+        errs_kern: list[str] = []
+        check_gpos_gdef_invariants("GenSouSansJP", vf_bad_kern, errs_kern, bail=False)
+        self.assertTrue(any("GPOS kern wdth=70" in e for e in errs_kern), errs_kern)
+
         vf_bad_li = copy.deepcopy(vf)
         vf_bad_li["GPOS"].table.FeatureList.FeatureRecord[
             0

@@ -191,6 +191,19 @@ def _eval_value_x_advance(vr, vsi: VarStoreInstancer) -> int:
     return base + _eval_device_delta(getattr(vr, "XAdvDevice", None), vsi)
 
 
+def _iter_kern_values(st):
+    if st.Format == 1:
+        for g1, ps in zip(st.Coverage.glyphs, st.PairSet, strict=True):
+            for pvr in ps.PairValueRecord:
+                if pvr.Value1 is not None:
+                    yield f"{g1}/{pvr.SecondGlyph}", pvr.Value1
+    elif st.Format == 2:
+        for c1_idx, c1r in enumerate(st.Class1Record):
+            for c2_idx, c2r in enumerate(c1r.Class2Record):
+                if c2r.Value1 is not None:
+                    yield f"c{c1_idx}/c{c2_idx}", c2r.Value1
+
+
 def _check_gpos_feature_values(
     family_ps: str,
     o_font: TTFont,
@@ -269,36 +282,15 @@ def _check_gpos_feature_values(
         for li in feature_lookups["kern"]:
             for st_raw in gpos_tbl.LookupList.Lookup[li].SubTable:
                 st = getattr(st_raw, "ExtSubTable", st_raw)
-                if st.Format == 1:
-                    for g1, ps in zip(st.Coverage.glyphs, st.PairSet, strict=True):
-                        for pvr in ps.PairValueRecord:
-                            if pvr.Value1 is None:
-                                continue
-                            xa100 = _eval_value_x_advance(pvr.Value1, vsi100)
-                            xa70 = _eval_value_x_advance(pvr.Value1, vsi70)
-                            if (xa100 < 0 and xa70 > 0) or (xa100 > 0 and xa70 < 0):
-                                bad_kern.append(
-                                    f"{g1}/{pvr.SecondGlyph}@w{wght:g} (sign flip {xa100}->{xa70})"
-                                )
-                            elif abs(xa70) > abs(xa100) + 1:
-                                bad_kern.append(
-                                    f"{g1}/{pvr.SecondGlyph}@w{wght:g} (amplified {xa100}->{xa70})"
-                                )
-                elif st.Format == 2:
-                    for c1_idx, c1r in enumerate(st.Class1Record):
-                        for c2_idx, c2r in enumerate(c1r.Class2Record):
-                            if c2r.Value1 is None:
-                                continue
-                            xa100 = _eval_value_x_advance(c2r.Value1, vsi100)
-                            xa70 = _eval_value_x_advance(c2r.Value1, vsi70)
-                            if (xa100 < 0 and xa70 > 0) or (xa100 > 0 and xa70 < 0):
-                                bad_kern.append(
-                                    f"c{c1_idx}/c{c2_idx}@w{wght:g} (sign flip {xa100}->{xa70})"
-                                )
-                            elif abs(xa70) > abs(xa100) + 1:
-                                bad_kern.append(
-                                    f"c{c1_idx}/c{c2_idx}@w{wght:g} (amplified {xa100}->{xa70})"
-                                )
+                for label, vr in _iter_kern_values(st):
+                    xa100 = _eval_value_x_advance(vr, vsi100)
+                    xa70 = _eval_value_x_advance(vr, vsi70)
+                    if (xa100 < 0 and xa70 > 0) or (xa100 > 0 and xa70 < 0):
+                        bad_kern.append(
+                            f"{label}@w{wght:g} (sign flip {xa100}->{xa70})"
+                        )
+                    elif abs(xa70) > round(abs(xa100) * 0.76) + 1:
+                        bad_kern.append(f"{label}@w{wght:g} (unscaled {xa100}->{xa70})")
 
         for li in feature_lookups["mark"]:
             for st_raw in gpos_tbl.LookupList.Lookup[li].SubTable:

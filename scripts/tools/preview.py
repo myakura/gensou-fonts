@@ -449,29 +449,33 @@ def render_line_specimen(
                     f"Character '{ch}' (U+{ord(ch):04X}) is not mapped in {vf_path.name}"
                 )
 
+        def _check_width(w_px: int) -> None:
+            if w_px > MAX_SPECIMEN_WIDTH_PX:
+                raise ValueError(
+                    f"Specimen dimensions ({w_px}x{row_height} px per row) exceed maximum "
+                    f"({MAX_SPECIMEN_WIDTH_PX}x{MAX_SPECIMEN_ROW_HEIGHT_PX} px); reduce --scale or --text length."
+                )
+
         shaped_rows: list[
             tuple[dict[str, float], list[int], list[float], list[float], list[float]]
         ] = []
-        max_x_upm = 0.0
+        max_adv_upm = 0.0
         for wdth, wght in presets:
             location = {"wght": float(wght), "wdth": float(wdth)}
             gids, x_pla, y_pla, x_adv = apply_gpos_layout(
                 font_bytes, location, text, feature_tags
             )
             shaped_rows.append((location, gids, x_pla, y_pla, x_adv))
-            max_x_upm = max(max_x_upm, sum(x_adv))
+            max_adv_upm = max(max_adv_upm, sum(x_adv))
 
-        width_px = max(16, math.ceil(max_x_upm * scale) + 10)
-        if width_px > MAX_SPECIMEN_WIDTH_PX:
-            raise ValueError(
-                f"Specimen dimensions ({width_px}x{row_height} px per row) exceed maximum "
-                f"({MAX_SPECIMEN_WIDTH_PX}x{MAX_SPECIMEN_ROW_HEIGHT_PX} px); reduce --scale or --text length."
-            )
+        base_width_px = max(16, math.ceil(max_adv_upm * scale) + 10)
+        _check_width(base_width_px)
 
-        preset_contours: list[list[list[tuple[float, float]]]] = []
+        row_imgs: list[np.ndarray] = []
         for location, gids, x_pla, y_pla, x_adv in shaped_rows:
             gs = o_font.getGlyphSet(location=location, normalized=False)
             x_cursor = 0.0
+            row_max_x = max_adv_upm
             line_contours: list[list[tuple[float, float]]] = []
             for gid, dx, dy, adv in zip(gids, x_pla, y_pla, x_adv, strict=True):
                 pen = FlattenPen(gs)
@@ -480,26 +484,28 @@ def render_line_specimen(
                     shifted = [(px + x_cursor + dx, py + dy) for px, py in contour]
                     line_contours.append(shifted)
                     for sx, _ in shifted:
-                        max_x_upm = max(max_x_upm, sx)
+                        row_max_x = max(row_max_x, sx)
                 x_cursor += adv
-            preset_contours.append(line_contours)
 
-        width_px = max(16, math.ceil(max_x_upm * scale) + 10)
-        if width_px > MAX_SPECIMEN_WIDTH_PX:
-            raise ValueError(
-                f"Specimen dimensions ({width_px}x{row_height} px per row) exceed maximum "
-                f"({MAX_SPECIMEN_WIDTH_PX}x{MAX_SPECIMEN_ROW_HEIGHT_PX} px); reduce --scale or --text length."
-            )
-
-        for idx, line_contours in enumerate(preset_contours):
+            row_width_px = max(base_width_px, math.ceil(row_max_x * scale) + 10)
+            _check_width(row_width_px)
             mask = rasterize_contours(
-                line_contours, width_px, row_height, 0.0, 900.0, scale
+                line_contours, row_width_px, row_height, 0.0, 900.0, scale
             )
-            img = np.full((row_height, width_px, 3), 255, dtype=np.uint8)
+            img = np.full((row_height, row_width_px, 3), 255, dtype=np.uint8)
             img[mask] = 0
+            row_imgs.append(img)
+
+        final_width_px = max(img.shape[1] for img in row_imgs)
+        for idx, img in enumerate(row_imgs):
+            if img.shape[1] < final_width_px:
+                pad = np.full(
+                    (row_height, final_width_px - img.shape[1], 3), 255, dtype=np.uint8
+                )
+                img = np.concatenate([img, pad], axis=1)
             rows.append(img)
-            if idx + 1 < len(preset_contours):
-                rows.append(np.full((6, width_px, 3), 200, dtype=np.uint8))
+            if idx + 1 < len(row_imgs):
+                rows.append(np.full((6, final_width_px, 3), 200, dtype=np.uint8))
 
     write_png_atomic(out_path, np.concatenate(rows, axis=0))
 
