@@ -145,6 +145,7 @@ def verify_static_fonts(
             f"[{family_ps}] No static font files found in {static_dir}",
         ]
 
+    inspect_paths = [p for p in static_paths if p.resolve() in expected_resolved]
     long_n1: list[tuple[str, str, int]] = []
     missing_name_records: list[tuple[str, list[int]]] = []
     metadata_mismatches: list[str] = []
@@ -154,7 +155,7 @@ def verify_static_fonts(
     lsb_mismatches: list[tuple[str, int]] = []
     corrupt_glyf: list[tuple[str, int]] = []
 
-    for sp in static_paths:
+    for sp in inspect_paths:
         with TTFont(sp, lazy=True) as sf:
             name_tbl = sf["name"]
             raw_names = {
@@ -264,7 +265,7 @@ def verify_static_fonts(
         )
     if not errors and not quiet:
         print(
-            f"  [OK] {len(static_paths)} static fonts: all expected files present, "
+            f"  [OK] {len(inspect_paths)} static fonts: all expected files present, "
             f"manifest/TTF metadata matched, nameID 1 <= 31 chars, 0 GDI collisions, consistent width prefixes"
         )
     return errors

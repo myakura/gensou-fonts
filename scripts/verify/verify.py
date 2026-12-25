@@ -395,7 +395,13 @@ def verify_style(
 
     if check_static:
         resolved_manifest = static_manifest
+        static_expected_wdth = expected_wdth
+        static_expected_wght = expected_wght
         if resolved_manifest is None:
+            if static_expected_wdth is None:
+                static_expected_wdth = DEFAULT_STATIC_WIDTHS
+            if static_expected_wght is None:
+                static_expected_wght = DEFAULT_STATIC_WEIGHTS
             static_dir = dist_dir / region.key / "static" / style.key
             try:
                 resolved_manifest = load_static_manifest(static_dir, style)
@@ -415,8 +421,8 @@ def verify_style(
                 style=style,
                 dist_dir=dist_dir,
                 static_manifest=resolved_manifest,
-                expected_wdth=expected_wdth,
-                expected_wght=expected_wght,
+                expected_wdth=static_expected_wdth,
+                expected_wght=static_expected_wght,
                 bail=bail,
             )
             errors.extend(static_errs)

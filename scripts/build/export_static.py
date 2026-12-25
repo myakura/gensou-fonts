@@ -304,24 +304,46 @@ def validate_vf_version(vf: TTFont, region: RegionConfig, style: StyleConfig) ->
             )
 
 
-def validate_static_out_dir(vf_path: Path, out_dir: Path) -> None:
-    """Reject `out_dir` if replacing it would delete or alias `vf_path`."""
+def _path_targets_or_contains(out_dir: Path, protected: Path) -> bool:
+    """Return True if replacing `out_dir` would replace or delete `protected`."""
+    for out_cand, prot_cand in (
+        (out_dir.resolve(), protected.resolve()),
+        (out_dir.absolute(), protected.absolute()),
+    ):
+        if prot_cand == out_cand or prot_cand.is_relative_to(out_cand):
+            return True
+    if out_dir.exists():
+        for prot_base in (protected, protected.resolve()):
+            for ancestor in (prot_base, *prot_base.parents):
+                if ancestor.exists():
+                    try:
+                        if os.path.samefile(out_dir, ancestor):
+                            return True
+                    except OSError:
+                        continue
+    return False
+
+
+def validate_static_out_dir(
+    vf_path: Path,
+    out_dir: Path,
+    protected_paths: tuple[Path, ...] = (),
+) -> None:
+    """Reject `out_dir` if replacing it would delete or alias `vf_path` or `protected_paths`."""
     if out_dir.exists() and not out_dir.is_dir():
         raise ValueError(f"Static output path {out_dir} exists and is not a directory.")
     out_resolved = out_dir.resolve()
-    vf_resolved = vf_path.resolve()
     if out_resolved == out_resolved.parent:
         raise ValueError(f"Refusing to replace filesystem root {out_dir}.")
-    if vf_resolved == out_resolved or vf_resolved.is_relative_to(out_resolved):
+    if _path_targets_or_contains(out_dir, vf_path):
         raise ValueError(
             f"Static output directory {out_dir} must not contain or target input Variable Font {vf_path}."
         )
-    out_abs = out_dir.absolute()
-    vf_abs = vf_path.absolute()
-    if vf_abs == out_abs or vf_abs.is_relative_to(out_abs):
-        raise ValueError(
-            f"Static output directory {out_dir} must not contain or target input Variable Font {vf_path}."
-        )
+    for protected in protected_paths:
+        if _path_targets_or_contains(out_dir, protected):
+            raise ValueError(
+                f"Custom --out-dir {out_dir} must not overwrite or contain protected path {protected}."
+            )
 
 
 def validate_axis_values(
@@ -857,6 +879,15 @@ def main() -> None:
                 else args.dist_dir / region.key / "static" / style.key
             )
             try:
+                if args.out_dir is not None:
+                    protected_static_dirs = tuple(
+                        args.dist_dir / region.key / "static" / k for k in STYLES
+                    )
+                    validate_static_out_dir(
+                        vf_path,
+                        static_out_dir,
+                        protected_paths=protected_static_dirs,
+                    )
                 total += len(
                     export_instances(
                         vf_path, region, style, wdth_list, wght_list, static_out_dir

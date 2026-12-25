@@ -601,6 +601,24 @@ class VerifyStaticFontsManifestTest(unittest.TestCase):
                 f"Expected extra-on-disk error without manifest, got: {errs_without_manifest}",
             )
 
+            # An unreadable stray .ttf on disk is reported as extra without crashing TTFont
+            stray = dist_dir / region.key / "static" / style.key / "unrelated.ttf"
+            stray.write_bytes(b"")
+            errs_stray = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=manifest,
+                expected_wdth=[70],
+                expected_wght=[400, 700],
+                quiet=True,
+                bail=False,
+            )
+            self.assertTrue(
+                any("unrelated.ttf" in e for e in errs_stray),
+                f"Expected stray unrelated.ttf error without TTLibError, got: {errs_stray}",
+            )
+
     def test_rejects_manifest_entry_pointing_outside_static_dir(self) -> None:
         region = REGIONS["jp"]
         style = STYLES["sans"]
@@ -680,6 +698,41 @@ class VerifyStaticFontsManifestTest(unittest.TestCase):
             self.assertTrue(
                 any("Missing static manifest" in e for e in errs),
                 f"Expected missing static manifest error from verify_style, got: {errs}",
+            )
+
+            # With default arguments (static_manifest=None, expected_wdth=None, expected_wght=None),
+            # a partial 1-font manifest on disk must fail against the default 16-font matrix.
+            d2_root = tmp_root / "d2"
+            d2_root.mkdir()
+            dist_dir2, _ = _export_tiny_static_matrix(d2_root, [70], [400])
+            vf_path2 = style.vf_path(dist_dir2, region)
+            vf_path2.parent.mkdir(parents=True, exist_ok=True)
+            write_tiny_vf(vf_path2)
+            with (
+                patch.object(verify_mod, "verify_source_sha256"),
+                patch.object(
+                    verify_mod,
+                    "_check_cmap_and_glyph_order",
+                    return_value=({0x61: "a"}, [("a", "a")], {"a": 0x61}),
+                ),
+                patch.object(
+                    verify_mod, "check_opentype_table_invariants", return_value=True
+                ),
+                patch.object(
+                    verify_mod, "check_gpos_gdef_invariants", return_value=True
+                ),
+            ):
+                errs_default = verify_mod.verify_style(
+                    region=region,
+                    style=style,
+                    sources_dir=sources_dir,
+                    dist_dir=dist_dir2,
+                    check_static=True,
+                    bail=True,
+                )
+            self.assertTrue(
+                any("missing expected coordinate pair" in e for e in errs_default),
+                f"Expected default 16-font matrix failure from verify_style(), got: {errs_default}",
             )
 
 

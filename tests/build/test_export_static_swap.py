@@ -199,6 +199,21 @@ class ExportStaticAtomicSwapTest(unittest.TestCase):
                     )
                 self.assertEqual(vf_path.read_bytes(), before_bytes)
 
+            # Case-insensitive alias (e.g. APFS) of the VF directory must also be rejected
+            upper_var = dist_dir / "JP" / "VARIABLE"
+            if upper_var.exists() and upper_var.samefile(vf_path.parent):
+                with self.assertRaisesRegex(ValueError, "must not contain"):
+                    export_instances(
+                        vf_path=vf_path,
+                        region=REGIONS["jp"],
+                        style=STYLES["sans"],
+                        wdth_list=[75],
+                        wght_list=[400],
+                        out_dir=upper_var,
+                        workers=1,
+                    )
+                self.assertEqual(vf_path.read_bytes(), before_bytes)
+
     def test_replace_dir_atomic_restores_backup_if_interrupted_right_after_backup_move(
         self,
     ) -> None:
@@ -310,6 +325,44 @@ class ExportStaticAtomicSwapTest(unittest.TestCase):
                     export_static.main()
                 self.assertEqual(ctx.exception.code, 2)
                 self.assertIn("--out-dir", err_buf.getvalue())
+
+            # --out-dir targeting or containing default static dirs must be rejected
+            for bad_custom in (
+                dist_dir / "jp" / "static",
+                default_dir,
+                dist_dir / "jp" / "static" / "serif",
+            ):
+                with (
+                    self.subTest(bad_custom=bad_custom),
+                    patch.object(
+                        sys,
+                        "argv",
+                        [
+                            "export_static.py",
+                            "--region",
+                            "jp",
+                            "--style",
+                            "sans",
+                            "--wdth",
+                            "94",
+                            "--wght",
+                            "400",
+                            "--dist-dir",
+                            str(dist_dir),
+                            "--out-dir",
+                            str(bad_custom),
+                        ],
+                    ),
+                    contextlib.redirect_stderr(io.StringIO()) as err_buf,
+                ):
+                    with self.assertRaises(SystemExit) as ctx:
+                        export_static.main()
+                    self.assertEqual(ctx.exception.code, 2)
+                    self.assertIn("protected path", err_buf.getvalue())
+            self.assertEqual(
+                sorted(p.name for p in default_dir.glob("*.ttf")),
+                ["GenSouSansJPExtraCond-Regular.ttf"],
+            )
 
 
 if __name__ == "__main__":
