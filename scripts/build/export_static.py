@@ -46,6 +46,7 @@ from scripts.config import (
     WIDTH_META,
     RegionConfig,
     StyleConfig,
+    compute_sha256,
     default_worker_count,
     ensure_source_date_epoch,
     ensure_supported_region,
@@ -66,6 +67,8 @@ class ManifestEntry:
     wght: int
     ttf_path: Path
     ttf_kb: int
+    vf_sha256: str | None = None
+    font_version: str | None = None
 
 
 def get_width_info(region: RegionConfig, wdth: int) -> tuple[str, str, str, int]:
@@ -242,10 +245,12 @@ def update_static_metadata(
     return ps_name, full_name_en, full_name_local
 
 
-def validate_axis_values(
-    vf: TTFont,
+def validate_requested_axis_values(
     wdth_list: list[int],
     wght_list: list[int],
+    *,
+    wdth_bounds: tuple[float, float] | None = None,
+    wght_bounds: tuple[float, float] | None = None,
 ) -> None:
     if not wdth_list:
         raise ValueError("wdth_list must not be empty.")
@@ -255,6 +260,33 @@ def validate_axis_values(
         raise ValueError(f"Duplicate wdth values in request: {wdth_list}")
     if len(set(wght_list)) != len(wght_list):
         raise ValueError(f"Duplicate wght values in request: {wght_list}")
+    min_wdth, max_wdth = (
+        wdth_bounds
+        if wdth_bounds is not None
+        else (min(VF_MASTER_WIDTHS), max(VF_MASTER_WIDTHS))
+    )
+    for wdth in wdth_list:
+        if not (min_wdth <= float(wdth) <= max_wdth):
+            raise ValueError(
+                f"Requested wdth={wdth} is outside the variable font 'wdth' axis range [{min_wdth:g}, {max_wdth:g}]."
+            )
+    min_wght, max_wght = (
+        wght_bounds
+        if wght_bounds is not None
+        else (min(VF_MASTER_WEIGHTS), max(VF_MASTER_WEIGHTS))
+    )
+    for wght in wght_list:
+        if not (min_wght <= float(wght) <= max_wght):
+            raise ValueError(
+                f"Requested wght={wght} is outside the variable font 'wght' axis range [{min_wght:g}, {max_wght:g}]."
+            )
+
+
+def validate_axis_values(
+    vf: TTFont,
+    wdth_list: list[int],
+    wght_list: list[int],
+) -> None:
     if "fvar" not in vf:
         raise ValueError("Variable font is missing 'fvar' table.")
     axis_bounds = {
@@ -263,18 +295,12 @@ def validate_axis_values(
     for required_tag in ("wdth", "wght"):
         if required_tag not in axis_bounds:
             raise ValueError(f"Variable font 'fvar' is missing '{required_tag}' axis.")
-    min_wdth, max_wdth = axis_bounds["wdth"]
-    for wdth in wdth_list:
-        if not (min_wdth <= float(wdth) <= max_wdth):
-            raise ValueError(
-                f"Requested wdth={wdth} is outside the variable font 'wdth' axis range [{min_wdth:g}, {max_wdth:g}]."
-            )
-    min_wght, max_wght = axis_bounds["wght"]
-    for wght in wght_list:
-        if not (min_wght <= float(wght) <= max_wght):
-            raise ValueError(
-                f"Requested wght={wght} is outside the variable font 'wght' axis range [{min_wght:g}, {max_wght:g}]."
-            )
+    validate_requested_axis_values(
+        wdth_list,
+        wght_list,
+        wdth_bounds=axis_bounds["wdth"],
+        wght_bounds=axis_bounds["wght"],
+    )
 
 
 class _StaticWorkerState(TypedDict, total=False):
@@ -389,6 +415,9 @@ def validate_static_manifest_entries(
     require_complete_matrix: bool = False,
     expected_wdth: list[int] | None = None,
     expected_wght: list[int] | None = None,
+    expected_vf_sha256: str | None = None,
+    expected_font_version: str | None = None,
+    require_vf_provenance: bool = False,
 ) -> tuple[list[str], tuple[int, int] | None]:
     """
     Validate static manifest entries for field types, region/style ownership,
@@ -449,6 +478,38 @@ def validate_static_manifest_entries(
             errors.append(
                 f"Static manifest entry #{idx} has non-integer coordinates "
                 f"(wdth={entry.wdth!r}, wght={entry.wght!r})"
+            )
+        if entry.vf_sha256 is None:
+            if require_vf_provenance:
+                errors.append(
+                    f"Static manifest entry #{idx} is missing source VF SHA-256 ('vf_sha256')"
+                )
+        elif not isinstance(entry.vf_sha256, str) or not entry.vf_sha256.strip():
+            errors.append(
+                f"Static manifest entry #{idx} has invalid vf_sha256 {entry.vf_sha256!r}"
+            )
+        elif expected_vf_sha256 is not None and entry.vf_sha256 != expected_vf_sha256:
+            errors.append(
+                f"Static manifest entry #{idx} vf_sha256 {entry.vf_sha256[:12]}... "
+                f"does not match current Variable Font {expected_vf_sha256[:12]}... "
+                "(re-export static fonts to match the rebuilt VF)"
+            )
+        if entry.font_version is None:
+            if require_vf_provenance:
+                errors.append(
+                    f"Static manifest entry #{idx} is missing font version ('font_version')"
+                )
+        elif not isinstance(entry.font_version, str) or not entry.font_version.strip():
+            errors.append(
+                f"Static manifest entry #{idx} has invalid font_version {entry.font_version!r}"
+            )
+        elif (
+            expected_font_version is not None
+            and entry.font_version != expected_font_version
+        ):
+            errors.append(
+                f"Static manifest entry #{idx} font_version {entry.font_version!r} "
+                f"does not match current FONT_VERSION {expected_font_version!r}"
             )
 
     path_counts = Counter(m.ttf_path.resolve() for m in valid_path_entries)
@@ -541,6 +602,8 @@ _REQUIRED_MANIFEST_KEYS = frozenset(
         "ttf_kb",
     }
 )
+_OPTIONAL_MANIFEST_KEYS = frozenset({"vf_sha256", "font_version"})
+_ALLOWED_MANIFEST_KEYS = _REQUIRED_MANIFEST_KEYS | _OPTIONAL_MANIFEST_KEYS
 
 
 def load_static_manifest(
@@ -549,6 +612,9 @@ def load_static_manifest(
     region: RegionConfig | None = None,
     *,
     require_complete_matrix: bool = False,
+    expected_vf_sha256: str | None = None,
+    expected_font_version: str | None = None,
+    require_vf_provenance: bool = False,
 ) -> list[ManifestEntry]:
     manifest_path = static_manifest_path(static_dir, style)
     if not manifest_path.exists():
@@ -572,7 +638,7 @@ def load_static_manifest(
                 f"Invalid static manifest entry #{idx} for '{style.key}' in {manifest_path}: "
                 f"missing required key(s) {missing_keys}."
             )
-        extra_keys = sorted(set(item.keys()) - _REQUIRED_MANIFEST_KEYS)
+        extra_keys = sorted(set(item.keys()) - _ALLOWED_MANIFEST_KEYS)
         if extra_keys:
             raise ValueError(
                 f"Invalid static manifest entry #{idx} for '{style.key}' in {manifest_path}: "
@@ -593,6 +659,9 @@ def load_static_manifest(
             style,
             region=region,
             require_complete_matrix=require_complete_matrix,
+            expected_vf_sha256=expected_vf_sha256,
+            expected_font_version=expected_font_version,
+            require_vf_provenance=require_vf_provenance,
         )
         if entry_errors:
             raise ValueError(
@@ -619,6 +688,7 @@ def export_instances(
         )
     with TTFont(vf_path, lazy=True) as vf_check:
         validate_axis_values(vf_check, wdth_list, wght_list)
+    vf_sha256 = compute_sha256(vf_path)
 
     print(f"\nLoading variable font: {vf_path} ...")
     out_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -658,7 +728,13 @@ def export_instances(
 
         manifest_path = static_manifest_path(out_dir, style)
         manifest = [
-            replace(entry, ttf_path=out_dir / entry.ttf_path.name) for entry in manifest
+            replace(
+                entry,
+                ttf_path=out_dir / entry.ttf_path.name,
+                vf_sha256=vf_sha256,
+                font_version=FONT_VERSION,
+            )
+            for entry in manifest
         ]
 
         staged_manifest = stage_dir / manifest_path.name

@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.build.export_static import ManifestEntry, export_instances
-from scripts.config import REGIONS, STYLES
+from scripts.config import FONT_VERSION, REGIONS, STYLES, compute_sha256
 from scripts.tools.package_release import (
     collect_doc_files,
     package_region,
@@ -169,7 +169,8 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
             rel_dir = dist_dir / "releases"
             var_dir.mkdir(parents=True, exist_ok=True)
             stat_dir.mkdir(parents=True, exist_ok=True)
-            (var_dir / "GenSouSansJP-VF.ttf").write_bytes(b"dummy-vf")
+            vf_path = var_dir / "GenSouSansJP-VF.ttf"
+            vf_path.write_bytes(b"dummy-vf")
             (stat_dir / "GenSouSansJPSemiCond-Regular.ttf").write_bytes(b"other-static")
             (stat_dir / "manifest-sans.json").write_text(
                 json.dumps(
@@ -184,6 +185,8 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
                             "wght": 400,
                             "ttf_path": str(stat_dir / "GenSouSansJPCond-Regular.ttf"),
                             "ttf_kb": 1,
+                            "vf_sha256": compute_sha256(vf_path),
+                            "font_version": FONT_VERSION,
                         }
                     ]
                 ),
@@ -213,7 +216,9 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
         stat_dir = dist_dir / "jp" / "static" / "sans"
         var_dir.mkdir(parents=True, exist_ok=True)
         stat_dir.mkdir(parents=True, exist_ok=True)
-        (var_dir / "GenSouSansJP-VF.ttf").write_bytes(b"dummy-vf")
+        vf_path = var_dir / "GenSouSansJP-VF.ttf"
+        vf_path.write_bytes(b"dummy-vf")
+        vf_sha256 = compute_sha256(vf_path)
 
         entries: list[ManifestEntry] = []
         for idx, (wdth, wght) in enumerate(pairs):
@@ -231,6 +236,8 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                     wght=wght,
                     ttf_path=ttf_path,
                     ttf_kb=1,
+                    vf_sha256=vf_sha256,
+                    font_version=FONT_VERSION,
                 )
             )
         if write_manifest:
@@ -591,6 +598,65 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
             self.assertEqual(res.returncode, 2, msg=res.stderr)
             self.assertNotIn("Traceback", res.stderr)
             self.assertIn("Missing Variable Font", res.stderr)
+
+    def test_rejects_stale_static_manifest_on_vf_sha256_or_version_mismatch(
+        self,
+    ) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            dist_dir = Path(tmp_str) / "dist"
+            rel_dir = dist_dir / "releases"
+            entries = self._setup_dist(dist_dir, [(75, 400)], write_manifest=True)
+            vf_path = dist_dir / "jp" / "variable" / "GenSouSansJP-VF.ttf"
+            stat_dir = dist_dir / "jp" / "static" / "sans"
+            manifest_path = stat_dir / "manifest-sans.json"
+
+            # Rebuilding VF with --skip-static leaves static manifest pointing at old VF hash
+            vf_path.write_bytes(b"rebuilt-vf-v2")
+            with self.assertRaisesRegex(ValueError, "vf_sha256"):
+                package_region(
+                    region=REGIONS["jp"],
+                    style_keys=["sans"],
+                    dist_dir=dist_dir,
+                    releases_base_dir=rel_dir,
+                    version_tag="v0.100",
+                    repo_root=repo_root,
+                )
+
+            # Restore VF, test font_version mismatch
+            vf_path.write_bytes(b"dummy-vf")
+            bad_ver = [replace(entries[0], font_version="0.099")]
+            with self.assertRaisesRegex(ValueError, "font_version"):
+                package_region(
+                    region=REGIONS["jp"],
+                    style_keys=["sans"],
+                    dist_dir=dist_dir,
+                    releases_base_dir=rel_dir,
+                    version_tag="v0.100",
+                    repo_root=repo_root,
+                    static_manifests={"sans": bad_ver},
+                )
+
+            # Legacy manifest missing vf_sha256/font_version is rejected for packaging
+            legacy_item = {
+                k: v
+                for k, v in asdict(entries[0]).items()
+                if k not in ("vf_sha256", "font_version")
+            }
+            legacy_item["ttf_path"] = entries[0].ttf_path.name
+            manifest_path.write_text(json.dumps([legacy_item]), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing source VF SHA-256"):
+                package_region(
+                    region=REGIONS["jp"],
+                    style_keys=["sans"],
+                    dist_dir=dist_dir,
+                    releases_base_dir=rel_dir,
+                    version_tag="v0.100",
+                    repo_root=repo_root,
+                )
 
 
 if __name__ == "__main__":

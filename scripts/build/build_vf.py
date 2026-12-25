@@ -468,8 +468,12 @@ def build_variable_font(
     out_ttf.parent.mkdir(parents=True, exist_ok=True)
     vf.flavor = None
     tmp_ttf = out_ttf.with_name(f".{out_ttf.name}.tmp")
-    vf.save(tmp_ttf)
-    tmp_ttf.replace(out_ttf)
+    try:
+        vf.save(tmp_ttf)
+        tmp_ttf.replace(out_ttf)
+    except BaseException:
+        tmp_ttf.unlink(missing_ok=True)
+        raise
     ttf_kb = out_ttf.stat().st_size // 1024
 
     print(

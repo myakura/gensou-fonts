@@ -16,7 +16,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.build.build_vf import build_variable_font
-from scripts.build.export_static import ManifestEntry, export_instances
+from scripts.build.export_static import (
+    ManifestEntry,
+    export_instances,
+    validate_requested_axis_values,
+)
 from scripts.build.vf_tables import prepare_working_font
 from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
@@ -96,6 +100,8 @@ def main() -> None:
         region_keys = parse_region_tokens(args.region)
         wdth_list = parse_int_tokens(args.wdth, "--wdth")
         wght_list = parse_int_tokens(args.wght, "--wght")
+        if not args.skip_static:
+            validate_requested_axis_values(wdth_list, wght_list)
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -110,10 +116,13 @@ def main() -> None:
             style = STYLES[s_key]
             src_path = style.source_path(args.sources_dir, region)
             if not src_path.exists():
-                raise FileNotFoundError(
+                parser.error(
                     f"Missing source font: {src_path}. Run `python scripts/build/fetch_sources.py --region {region.key}` first."
                 )
-            verify_source_sha256(src_path, style, region)
+            try:
+                verify_source_sha256(src_path, style, region)
+            except ValueError as exc:
+                parser.error(str(exc))
             _, family_ps, _ = style.family_names(region)
             out_ttf = args.out_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
 

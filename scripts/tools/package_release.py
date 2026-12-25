@@ -136,17 +136,25 @@ def _validate_static_manifest_matrix(
     static_manifest: list[ManifestEntry],
     style: StyleConfig,
     region: RegionConfig | None = None,
+    *,
+    expected_vf_sha256: str | None = None,
+    expected_font_version: str | None = None,
+    require_vf_provenance: bool = False,
 ) -> tuple[int, int]:
     """
     Validate that `static_manifest` entries have valid fields, unique paths,
-    and contain every `(wdth, wght)` combination in their `widths` x `weights`
-    matrix exactly once, returning `(n_widths, n_weights)`.
+    matching source VF provenance when required, and contain every
+    `(wdth, wght)` combination in their `widths` x `weights` matrix exactly
+    once, returning `(n_widths, n_weights)`.
     """
     errors, matrix_shape = validate_static_manifest_entries(
         static_manifest,
         style,
         region=region,
         require_complete_matrix=True,
+        expected_vf_sha256=expected_vf_sha256,
+        expected_font_version=expected_font_version,
+        require_vf_provenance=require_vf_provenance,
     )
     if errors or matrix_shape is None:
         raise ValueError(
@@ -180,6 +188,7 @@ def package_style(
     f_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
     if not f_path.exists():
         raise FileNotFoundError(f"Missing Variable Font for '{style.key}': {f_path}")
+    vf_sha256 = compute_sha256(f_path)
 
     static_ttfs: list[Path] = []
     matrix_shape: tuple[int, int] | None = None
@@ -190,11 +199,19 @@ def package_style(
                 style,
                 region=region,
                 require_complete_matrix=True,
+                expected_vf_sha256=vf_sha256,
+                expected_font_version=FONT_VERSION,
+                require_vf_provenance=True,
             )
         if not static_manifest:
             raise FileNotFoundError(f"Static manifest for '{style.key}' is empty.")
         matrix_shape = _validate_static_manifest_matrix(
-            static_manifest, style, region=region
+            static_manifest,
+            style,
+            region=region,
+            expected_vf_sha256=vf_sha256,
+            expected_font_version=FONT_VERSION,
+            require_vf_provenance=True,
         )
         static_ttfs = [m.ttf_path for m in static_manifest]
         missing = [str(p) for p in static_ttfs if not p.exists()]
