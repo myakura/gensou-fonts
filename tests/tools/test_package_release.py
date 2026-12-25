@@ -1,6 +1,8 @@
 import contextlib
 import io
 import json
+import posixpath
+import re
 import subprocess
 import sys
 import tempfile
@@ -13,11 +15,13 @@ from unittest.mock import patch
 from scripts.build.export_static import ManifestEntry, export_instances
 from scripts.config import FONT_VERSION, REGIONS, STYLES, compute_sha256
 from scripts.tools.package_release import (
+    REQUIRED_RELEASE_DOCS,
     collect_doc_files,
     package_region,
     package_style,
     render_style_ofl_text,
     validate_version_tag,
+    verify_staged_release_bundle,
 )
 from tests.font_fixtures import write_tiny_vf
 
@@ -42,27 +46,110 @@ class ValidateVersionTagTest(unittest.TestCase):
 
 
 class CollectDocFilesTest(unittest.TestCase):
-    def test_collect_doc_files_returns_all_three_required_docs(self) -> None:
+    def test_collect_doc_files_returns_all_required_docs(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
         docs = collect_doc_files(repo_root)
         self.assertEqual(
             [name for _, name in docs],
-            ["LICENSE", "README.md", "README.ja.md"],
+            list(REQUIRED_RELEASE_DOCS),
         )
 
     def test_collect_doc_files_raises_when_any_required_doc_is_missing(self) -> None:
-        required = ("LICENSE", "README.md", "README.ja.md")
-        for missing_name in required:
+        for missing_name in REQUIRED_RELEASE_DOCS:
             with (
                 self.subTest(missing=missing_name),
                 tempfile.TemporaryDirectory() as tmp_str,
             ):
                 tmp_root = Path(tmp_str)
-                for name in required:
+                for name in REQUIRED_RELEASE_DOCS:
                     if name != missing_name:
-                        (tmp_root / name).write_text("doc\n", encoding="utf-8")
-                with self.assertRaisesRegex(FileNotFoundError, missing_name):
+                        p = tmp_root / name
+                        p.parent.mkdir(parents=True, exist_ok=True)
+                        p.write_text("doc\n", encoding="utf-8")
+                with self.assertRaisesRegex(FileNotFoundError, re.escape(missing_name)):
                     collect_doc_files(tmp_root)
+
+    def test_packaged_markdown_relative_links_resolve_inside_zip(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        link_re = re.compile(r"\[[^\]]+\]\((\./[^)#]+)\)")
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            dist_dir = Path(tmp_str) / "dist"
+            rel_dir = dist_dir / "releases"
+            StaticManifestMatrixValidationTest._setup_dist(
+                dist_dir, [(75, 400)], write_manifest=True
+            )
+            assets = package_region(
+                region=REGIONS["jp"],
+                style_keys=["sans"],
+                dist_dir=dist_dir,
+                releases_base_dir=rel_dir,
+                version_tag="v0.100",
+                repo_root=repo_root,
+            )["sans"]
+            bundle_dir = rel_dir / "jp" / "sans-v0.100"
+            for asset in assets:
+                with zipfile.ZipFile(bundle_dir / asset.filename) as zf:
+                    members = set(zf.namelist())
+                    for member in sorted(members):
+                        if not member.endswith(".md"):
+                            continue
+                        content = zf.read(member).decode("utf-8")
+                        member_dir = posixpath.dirname(member)
+                        for rel_target in link_re.findall(content):
+                            resolved = posixpath.normpath(
+                                posixpath.join(member_dir, rel_target)
+                            )
+                            self.assertIn(
+                                resolved,
+                                members,
+                                f"Broken link {rel_target!r} in {member} of {asset.filename}",
+                            )
+
+    def test_verify_staged_release_bundle_catches_checksum_and_extra_zip_mismatch(
+        self,
+    ) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            dist_dir = Path(tmp_str) / "dist"
+            rel_dir = dist_dir / "releases"
+            entries = StaticManifestMatrixValidationTest._setup_dist(
+                dist_dir, [(75, 400)], write_manifest=True
+            )
+            assets = package_region(
+                region=REGIONS["jp"],
+                style_keys=["sans"],
+                dist_dir=dist_dir,
+                releases_base_dir=rel_dir,
+                version_tag="v0.100",
+                repo_root=repo_root,
+            )["sans"]
+            bundle_dir = rel_dir / "jp" / "sans-v0.100"
+            verify_staged_release_bundle(bundle_dir, assets, static_manifest=entries)
+
+            # Corrupt SHA256SUMS.txt
+            sums_path = bundle_dir / "SHA256SUMS.txt"
+            orig_sums = sums_path.read_text(encoding="utf-8")
+            sums_path.write_text(
+                orig_sums.replace(assets[0].sha256, "0" * 64), encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                verify_staged_release_bundle(
+                    bundle_dir, assets, static_manifest=entries
+                )
+            sums_path.write_text(orig_sums, encoding="utf-8")
+
+            # Extra stray ZIP on disk
+            (bundle_dir / "stray.zip").write_bytes(b"stray")
+            with self.assertRaisesRegex(ValueError, "Release ZIP set mismatch"):
+                verify_staged_release_bundle(
+                    bundle_dir, assets, static_manifest=entries
+                )
 
 
 class RenderStyleOflTextTest(unittest.TestCase):

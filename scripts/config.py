@@ -17,11 +17,23 @@ def ensure_source_date_epoch() -> int:
     """
     Ensure `SOURCE_DATE_EPOCH` is set in `os.environ` for reproducible fontTools
     (`head.modified`) and release ZIP builds. Uses the existing environment variable
-    if set, otherwise defaults to the release epoch `FONT_SOURCE_DATE_EPOCH`.
+    if set (requiring an integer timestamp >= 1980-01-01 UTC for ZIP compatibility),
+    otherwise defaults to the release epoch `FONT_SOURCE_DATE_EPOCH`.
     """
     existing = os.environ.get("SOURCE_DATE_EPOCH")
     if existing:
-        return int(existing)
+        try:
+            epoch = int(existing)
+        except ValueError as exc:
+            raise ValueError(
+                f"SOURCE_DATE_EPOCH must be an integer Unix timestamp, got {existing!r}"
+            ) from exc
+        if epoch < MIN_SOURCE_DATE_EPOCH:
+            raise ValueError(
+                f"SOURCE_DATE_EPOCH must be >= {MIN_SOURCE_DATE_EPOCH} (1980-01-01 UTC) "
+                f"for ZIP timestamp compatibility, got {epoch}"
+            )
+        return epoch
     os.environ["SOURCE_DATE_EPOCH"] = str(FONT_SOURCE_DATE_EPOCH)
     return FONT_SOURCE_DATE_EPOCH
 
@@ -443,6 +455,7 @@ STYLES: dict[str, StyleConfig] = {
 }
 
 FONT_VERSION = "0.100"
+MIN_SOURCE_DATE_EPOCH = int(datetime(1980, 1, 1, tzinfo=UTC).timestamp())
 FONT_SOURCE_DATE_EPOCH = int(datetime(2026, 1, 1, tzinfo=UTC).timestamp())
 
 WIDTH_META: dict[int, WidthInfo] = {

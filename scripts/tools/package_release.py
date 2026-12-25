@@ -120,15 +120,26 @@ def render_style_ofl_text(repo_root: Path, style: StyleConfig) -> str:
     )
 
 
+REQUIRED_RELEASE_DOCS: tuple[str, ...] = (
+    "LICENSE",
+    "README.md",
+    "README.ja.md",
+    "docs/limitations.md",
+    "docs/limitations.ja.md",
+    "sources/README.md",
+    "sources/README.ja.md",
+)
+
+
 def collect_doc_files(repo_root: Path) -> list[tuple[Path, str]]:
     docs: list[tuple[Path, str]] = []
-    for name in ("LICENSE", "README.md", "README.ja.md"):
-        doc_path = repo_root / name
+    for rel_name in REQUIRED_RELEASE_DOCS:
+        doc_path = repo_root / rel_name
         if not doc_path.exists():
             raise FileNotFoundError(
-                f"Missing required release document '{name}': {doc_path}"
+                f"Missing required release document '{rel_name}': {doc_path}"
             )
-        docs.append((doc_path, name))
+        docs.append((doc_path, rel_name))
     return docs
 
 
@@ -291,6 +302,71 @@ Base font: `{src_file}` (`{style.upstream_release_tag}`, v{style.upstream_versio
 """
 
 
+def verify_staged_release_bundle(
+    staging_dir: Path,
+    assets: list[ReleaseAsset],
+    static_manifest: list[ManifestEntry] | None = None,
+) -> None:
+    """
+    Verify exact set equality between packaged release assets, on-disk `.zip`
+    files, `SHA256SUMS.txt` checksums, and (when present) static manifest TTFs.
+    """
+    expected_zips = {a.filename: a for a in assets}
+    actual_zips = {p.name: p for p in staging_dir.glob("*.zip")}
+    if set(actual_zips) != set(expected_zips):
+        raise ValueError(
+            f"Release ZIP set mismatch in {staging_dir}: "
+            f"on-disk={sorted(actual_zips)}, expected={sorted(expected_zips)}"
+        )
+
+    sha_path = staging_dir / "SHA256SUMS.txt"
+    if not sha_path.exists():
+        raise FileNotFoundError(f"Missing SHA256SUMS.txt in {staging_dir}")
+    sha_entries: dict[str, str] = {}
+    for raw_line in sha_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) != 2:
+            raise ValueError(f"Malformed SHA256SUMS.txt line: {raw_line!r}")
+        digest, fname = parts
+        if fname in sha_entries:
+            raise ValueError(f"Duplicate SHA256SUMS.txt entry for {fname!r}")
+        sha_entries[fname] = digest
+
+    if set(sha_entries) != set(expected_zips):
+        raise ValueError(
+            f"SHA256SUMS.txt file set mismatch: "
+            f"checksums={sorted(sha_entries)}, expected={sorted(expected_zips)}"
+        )
+    for fname, asset in expected_zips.items():
+        actual_sha = compute_sha256(actual_zips[fname])
+        if sha_entries[fname] != asset.sha256 or actual_sha != asset.sha256:
+            raise ValueError(
+                f"SHA-256 mismatch for release archive {fname}: "
+                f"manifest={asset.sha256}, sums={sha_entries[fname]}, disk={actual_sha}"
+            )
+
+    if static_manifest is not None:
+        static_assets = [a for a in assets if a.kind == "Static"]
+        if len(static_assets) != 1:
+            raise ValueError(
+                f"Expected exactly 1 Static ZIP when static_manifest is present, got {len(static_assets)}"
+            )
+        static_zip_path = actual_zips[static_assets[0].filename]
+        with zipfile.ZipFile(static_zip_path) as zf:
+            packed_ttfs = sorted(
+                Path(name).name for name in zf.namelist() if name.endswith(".ttf")
+            )
+        expected_ttfs = sorted(m.ttf_path.name for m in static_manifest)
+        if packed_ttfs != expected_ttfs:
+            raise ValueError(
+                f"Static ZIP TTF set mismatch against manifest: "
+                f"zip={packed_ttfs}, manifest={expected_ttfs}"
+            )
+
+
 def package_region(
     region: RegionConfig,
     style_keys: list[str],
@@ -333,6 +409,25 @@ def package_region(
             (staging_dir / "RELEASE_NOTES.md").write_text(
                 generate_release_notes(version_tag, region, style, assets),
                 encoding="utf-8",
+            )
+            verified_manifest = (
+                style_manifest
+                if style_manifest is not None
+                else (
+                    load_static_manifest(
+                        dist_dir / region.key / "static" / style.key,
+                        style,
+                        region=region,
+                        require_complete_matrix=True,
+                    )
+                    if include_static
+                    else None
+                )
+            )
+            verify_staged_release_bundle(
+                staging_dir,
+                assets,
+                static_manifest=verified_manifest if include_static else None,
             )
 
             backup_dir = (
