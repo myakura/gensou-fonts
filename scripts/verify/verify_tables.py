@@ -14,6 +14,7 @@ from scripts.build.vf_gpos import (
     resolve_horizontal_feature_lookups,
 )
 from scripts.config import (
+    VF_MASTER_WEIGHTS,
     VF_NAMED_WEIGHTS,
     VF_NAMED_WIDTHS,
 )
@@ -175,6 +176,179 @@ def check_opentype_table_invariants(
     return True
 
 
+_GPOS_CHECK_WEIGHTS: tuple[float, ...] = (250.0, 400.0, 700.0, 900.0)
+
+
+def _eval_device_delta(dev, vsi: VarStoreInstancer) -> int:
+    if dev is not None and getattr(dev, "DeltaFormat", 0) == 0x8000:
+        var_idx = (dev.StartSize << 16) + dev.EndSize
+        return round(vsi[var_idx])
+    return 0
+
+
+def _eval_value_x_advance(vr, vsi: VarStoreInstancer) -> int:
+    base = int(getattr(vr, "XAdvance", 0) or 0)
+    return base + _eval_device_delta(getattr(vr, "XAdvDevice", None), vsi)
+
+
+def _iter_kern_values(st):
+    if st.Format == 1:
+        for g1, ps in zip(st.Coverage.glyphs, st.PairSet, strict=True):
+            for pvr in ps.PairValueRecord:
+                if pvr.Value1 is not None:
+                    yield f"{g1}/{pvr.SecondGlyph}", pvr.Value1
+    elif st.Format == 2:
+        for c1_idx, c1r in enumerate(st.Class1Record):
+            for c2_idx, c2r in enumerate(c1r.Class2Record):
+                if c2r.Value1 is not None:
+                    yield f"c{c1_idx}/c{c2_idx}", c2r.Value1
+
+
+def _check_gpos_feature_values(
+    family_ps: str,
+    o_font: TTFont,
+    gpos_tbl,
+    var_store,
+    feature_lookups: dict[str, list[int]],
+    errors: list[str],
+    bail: bool,
+) -> bool:
+    wdth_axes = [a for a in o_font["fvar"].axes if a.axisTag == "wdth"]
+    if not wdth_axes:
+        return True
+    min_wdth = float(wdth_axes[0].minValue)
+    def_wdth = float(wdth_axes[0].defaultValue)
+    wdth_ratio = min_wdth / def_wdth
+
+    bad_halt: list[str] = []
+    bad_palt: list[str] = []
+    bad_kern: list[str] = []
+    bad_mark: list[str] = []
+
+    for wght in _GPOS_CHECK_WEIGHTS:
+        gs100 = o_font.getGlyphSet(
+            location={"wght": wght, "wdth": def_wdth}, normalized=False
+        )
+        gs70 = o_font.getGlyphSet(
+            location={"wght": wght, "wdth": min_wdth}, normalized=False
+        )
+        vsi100 = VarStoreInstancer(var_store, o_font["fvar"].axes, gs100.location)
+        vsi70 = VarStoreInstancer(var_store, o_font["fvar"].axes, gs70.location)
+
+        for li in feature_lookups["halt"]:
+            for st_raw in gpos_tbl.LookupList.Lookup[li].SubTable:
+                st = getattr(st_raw, "ExtSubTable", st_raw)
+                pairs = (
+                    zip(st.Coverage.glyphs, st.Value, strict=True)
+                    if st.Format == 2
+                    else ((g, st.Value) for g in st.Coverage.glyphs)
+                )
+                for g, vr in pairs:
+                    if g not in gs100 or g not in gs70:
+                        bad_halt.append(f"{g}@w{wght:g} (missing from hmtx)")
+                        continue
+                    xa100 = _eval_value_x_advance(vr, vsi100)
+                    xa70 = _eval_value_x_advance(vr, vsi70)
+                    exp_adv70 = round((round(gs100[g].width) + xa100) * wdth_ratio)
+                    got_adv70 = round(gs70[g].width) + xa70
+                    if abs(got_adv70 - exp_adv70) > 1:
+                        bad_halt.append(
+                            f"{g}@w{wght:g} (got {got_adv70}, expected {exp_adv70})"
+                        )
+
+        for li in feature_lookups["palt"]:
+            for st_raw in gpos_tbl.LookupList.Lookup[li].SubTable:
+                st = getattr(st_raw, "ExtSubTable", st_raw)
+                pairs = (
+                    zip(st.Coverage.glyphs, st.Value, strict=True)
+                    if st.Format == 2
+                    else ((g, st.Value) for g in st.Coverage.glyphs)
+                )
+                for g, vr in pairs:
+                    if g not in gs100 or g not in gs70:
+                        bad_palt.append(f"{g}@w{wght:g} (missing from hmtx)")
+                        continue
+                    xa100 = _eval_value_x_advance(vr, vsi100)
+                    xa70 = _eval_value_x_advance(vr, vsi70)
+                    if wght in VF_MASTER_WEIGHTS and xa100 <= 0 and xa70 > 0:
+                        bad_palt.append(
+                            f"{g}@w{wght:g} (non-positive xa100={xa100} flipped to xa70={xa70})"
+                        )
+                    elif round(gs70[g].width) + xa70 <= 0:
+                        bad_palt.append(
+                            f"{g}@w{wght:g} (non-positive post-palt advance {round(gs70[g].width) + xa70})"
+                        )
+
+        for li in feature_lookups["kern"]:
+            for st_raw in gpos_tbl.LookupList.Lookup[li].SubTable:
+                st = getattr(st_raw, "ExtSubTable", st_raw)
+                for label, vr in _iter_kern_values(st):
+                    xa100 = _eval_value_x_advance(vr, vsi100)
+                    xa70 = _eval_value_x_advance(vr, vsi70)
+                    if (xa100 < 0 and xa70 > 0) or (xa100 > 0 and xa70 < 0):
+                        bad_kern.append(
+                            f"{label}@w{wght:g} (sign flip {xa100}->{xa70})"
+                        )
+                    elif abs(xa70) > round(abs(xa100) * 0.76) + 1:
+                        bad_kern.append(f"{label}@w{wght:g} (unscaled {xa100}->{xa70})")
+
+        for li in feature_lookups["mark"]:
+            for st_raw in gpos_tbl.LookupList.Lookup[li].SubTable:
+                st = getattr(st_raw, "ExtSubTable", st_raw)
+                anchors: list[tuple[str, object]] = [
+                    (f"mark:{g}", mr.MarkAnchor)
+                    for g, mr in zip(
+                        st.MarkCoverage.glyphs, st.MarkArray.MarkRecord, strict=True
+                    )
+                    if mr.MarkAnchor is not None
+                ]
+                for g, br in zip(
+                    st.BaseCoverage.glyphs, st.BaseArray.BaseRecord, strict=True
+                ):
+                    for cls_i, anc in enumerate(br.BaseAnchor):
+                        if anc is not None:
+                            anchors.append((f"base:{g}[{cls_i}]", anc))
+                for label, anc in anchors:
+                    x_base = int(anc.XCoordinate)
+                    y_base = int(anc.YCoordinate)
+                    x100 = x_base + _eval_device_delta(
+                        getattr(anc, "XDeviceTable", None), vsi100
+                    )
+                    x70 = x_base + _eval_device_delta(
+                        getattr(anc, "XDeviceTable", None), vsi70
+                    )
+                    y100 = y_base + _eval_device_delta(
+                        getattr(anc, "YDeviceTable", None), vsi100
+                    )
+                    y70 = y_base + _eval_device_delta(
+                        getattr(anc, "YDeviceTable", None), vsi70
+                    )
+                    exp_x70 = round(x100 * wdth_ratio)
+                    if abs(x70 - exp_x70) > 1:
+                        bad_mark.append(
+                            f"{label}@w{wght:g} X={x70} (expected {exp_x70})"
+                        )
+                    if y70 != y100:
+                        bad_mark.append(f"{label}@w{wght:g} Y shifted {y100}->{y70}")
+
+    ok = True
+    for feat_name, bad_items, desc in (
+        ("halt", bad_halt, f"wdth={min_wdth:g} advance mismatch"),
+        ("palt", bad_palt, f"wdth={min_wdth:g} invariant mismatch"),
+        ("kern", bad_kern, f"wdth={min_wdth:g} scaling mismatch"),
+        ("mark", bad_mark, f"wdth={min_wdth:g} anchor mismatch"),
+    ):
+        if bad_items:
+            ok = False
+            errors.append(
+                f"[{family_ps}] GPOS {feat_name} {desc} on "
+                f"{len(bad_items)} entries: {format_capped_glyph_items(bad_items)}"
+            )
+            if bail:
+                return False
+    return ok
+
+
 def check_gpos_gdef_invariants(
     family_ps: str,
     o_font: TTFont,
@@ -221,55 +395,15 @@ def check_gpos_gdef_invariants(
         errors.append(f"[{family_ps}] Invalid GPOS lookup layout: {exc}")
         return not bail
 
-    halt_ok = True
-    if gdef_ok and "hmtx" in o_font and "fvar" in o_font and feature_lookups["halt"]:
-        wdth_axes = [a for a in o_font["fvar"].axes if a.axisTag == "wdth"]
-        if wdth_axes:
-            min_wdth = float(wdth_axes[0].minValue)
-            def_wdth = float(wdth_axes[0].defaultValue)
-            wdth_ratio = min_wdth / def_wdth
-            gs100 = o_font.getGlyphSet(
-                location={"wght": 400.0, "wdth": def_wdth}, normalized=False
-            )
-            gs70 = o_font.getGlyphSet(
-                location={"wght": 400.0, "wdth": min_wdth}, normalized=False
-            )
-            vsi70 = VarStoreInstancer(var_store, o_font["fvar"].axes, gs70.location)
-            bad_halt: list[str] = []
-            for li in feature_lookups["halt"]:
-                for st_raw in gpos_tbl.LookupList.Lookup[li].SubTable:
-                    st = getattr(st_raw, "ExtSubTable", st_raw)
-                    pairs = (
-                        zip(st.Coverage.glyphs, st.Value, strict=True)
-                        if st.Format == 2
-                        else ((g, st.Value) for g in st.Coverage.glyphs)
-                    )
-                    for g, vr in pairs:
-                        if g not in gs100 or g not in gs70:
-                            bad_halt.append(f"{g} (missing from hmtx)")
-                            continue
-                        xa100 = int(getattr(vr, "XAdvance", 0) or 0)
-                        dev = getattr(vr, "XAdvDevice", None)
-                        xa70 = xa100
-                        if dev is not None and getattr(dev, "DeltaFormat", 0) == 0x8000:
-                            var_idx = (dev.StartSize << 16) + dev.EndSize
-                            xa70 += round(vsi70[var_idx])
-                        exp_adv70 = round((round(gs100[g].width) + xa100) * wdth_ratio)
-                        got_adv70 = round(gs70[g].width) + xa70
-                        if abs(got_adv70 - exp_adv70) > 1:
-                            bad_halt.append(
-                                f"{g} (got {got_adv70}, expected {exp_adv70})"
-                            )
-            if bad_halt:
-                halt_ok = False
-                errors.append(
-                    f"[{family_ps}] GPOS halt wdth={min_wdth:g} advance mismatch on "
-                    f"{len(bad_halt)} glyphs: {format_capped_glyph_items(bad_halt)}"
-                )
-                if bail:
-                    return False
+    values_ok = True
+    if gdef_ok and "hmtx" in o_font and "fvar" in o_font:
+        values_ok = _check_gpos_feature_values(
+            family_ps, o_font, gpos_tbl, var_store, feature_lookups, errors, bail
+        )
+        if not values_ok and bail:
+            return False
 
-    if gdef_ok and halt_ok:
+    if gdef_ok and values_ok:
         print(
             f"  [OK] 2-axis GDEF.VarStore ({len(region_list)} regions) & GPOS ({sorted(feat_tags)}) verified"
         )

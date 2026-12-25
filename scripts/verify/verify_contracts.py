@@ -3,7 +3,6 @@ Static font verification and failure output formatters.
 """
 
 import struct
-from collections import Counter
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
@@ -12,14 +11,15 @@ from scripts.build.export_static import (
     ManifestEntry,
     get_weight_info,
     get_width_info,
+    validate_static_manifest_entries,
 )
 from scripts.config import (
     DEFAULT_STATIC_WEIGHTS,
     DEFAULT_STATIC_WIDTHS,
-    VF_MASTER_WEIGHTS,
-    VF_MASTER_WIDTHS,
+    FONT_VERSION,
     RegionConfig,
     StyleConfig,
+    compute_sha256,
 )
 
 
@@ -27,33 +27,6 @@ def format_capped_glyph_items(items: list[object], limit: int = 10) -> str:
     shown = items[:limit]
     extra = len(items) - len(shown)
     return f"{shown} ... and {extra} more failed glyphs" if extra > 0 else f"{shown}"
-
-
-def _format_coord_pairs(pairs: list[tuple[int, int]]) -> str:
-    return ", ".join(f"(wdth={wdth}, wght={wght})" for wdth, wght in pairs)
-
-
-def _check_manifest_axis_values(
-    family_ps: str,
-    axis_name: str,
-    actual_values: set[int],
-    expected_values: set[int],
-    errors: list[str],
-) -> None:
-    missing = sorted(expected_values - actual_values)
-    if missing:
-        formatted = ", ".join(f"{axis_name}={v}" for v in missing)
-        errors.append(
-            f"[{family_ps}] Static manifest missing expected {axis_name} value(s): "
-            f"{formatted}"
-        )
-    unexpected = sorted(actual_values - expected_values)
-    if unexpected:
-        formatted = ", ".join(f"{axis_name}={v}" for v in unexpected)
-        errors.append(
-            f"[{family_ps}] Static manifest contains unexpected {axis_name} value(s): "
-            f"{formatted}"
-        )
 
 
 def verify_static_fonts(
@@ -72,70 +45,48 @@ def verify_static_fonts(
     if not static_dir.exists():
         return [f"[{family_ps}] Missing static font directory: {static_dir}"]
 
+    expected_meta_by_path: dict[Path, tuple[str, str, int, int]] = {}
     if static_manifest is not None:
         if not static_manifest:
             errors.append(f"[{family_ps}] Static manifest is empty")
             if bail:
                 return errors
-        expected_paths = [m.ttf_path for m in static_manifest]
-        manifest_errors_start = len(errors)
-        pair_counts = Counter((m.wdth, m.wght) for m in static_manifest)
-        duplicate_items = [
-            f"(wdth={wdth}, wght={wght}) x{count}"
-            for (wdth, wght), count in sorted(pair_counts.items())
-            if count > 1
+        expected_paths = [
+            m.ttf_path for m in static_manifest if isinstance(m.ttf_path, Path)
         ]
-        if duplicate_items:
-            errors.append(
-                f"[{family_ps}] Static manifest contains duplicate coordinate pair(s): "
-                f"{', '.join(duplicate_items)}"
-            )
-        actual_pairs = set(pair_counts)
-        min_wdth, max_wdth = int(min(VF_MASTER_WIDTHS)), int(max(VF_MASTER_WIDTHS))
-        min_wght, max_wght = int(min(VF_MASTER_WEIGHTS)), int(max(VF_MASTER_WEIGHTS))
-        out_of_range_pairs = sorted(
-            (d, w)
-            for d, w in actual_pairs
-            if not (min_wdth <= d <= max_wdth and min_wght <= w <= max_wght)
+        manifest_errors_start = len(errors)
+        vf_path = style.vf_path(dist_dir, region)
+        expected_vf_sha = compute_sha256(vf_path) if vf_path.exists() else None
+        manifest_errors, _ = validate_static_manifest_entries(
+            static_manifest,
+            style,
+            region=region,
+            expected_wdth=expected_wdth,
+            expected_wght=expected_wght,
+            expected_vf_sha256=expected_vf_sha,
+            expected_font_version=FONT_VERSION,
         )
-        if out_of_range_pairs:
-            errors.append(
-                f"[{family_ps}] Static manifest contains out-of-range coordinate pair(s) "
-                f"(supported wdth {min_wdth}-{max_wdth}, wght {min_wght}-{max_wght}): "
-                f"{_format_coord_pairs(out_of_range_pairs)}"
-            )
-        if expected_wdth is not None and expected_wght is not None:
-            expected_pairs = {(d, w) for d in expected_wdth for w in expected_wght}
-            missing_pairs = sorted(expected_pairs - actual_pairs)
-            if missing_pairs:
-                errors.append(
-                    f"[{family_ps}] Static manifest missing expected coordinate pair(s): "
-                    f"{_format_coord_pairs(missing_pairs)}"
-                )
-            unexpected_pairs = sorted(actual_pairs - expected_pairs)
-            if unexpected_pairs:
-                errors.append(
-                    f"[{family_ps}] Static manifest contains unexpected coordinate pair(s): "
-                    f"{_format_coord_pairs(unexpected_pairs)}"
-                )
-        elif expected_wdth is not None:
-            _check_manifest_axis_values(
-                family_ps,
-                "wdth",
-                {d for d, _ in actual_pairs},
-                set(expected_wdth),
-                errors,
-            )
-        elif expected_wght is not None:
-            _check_manifest_axis_values(
-                family_ps,
-                "wght",
-                {w for _, w in actual_pairs},
-                set(expected_wght),
-                errors,
-            )
+        errors.extend(f"[{family_ps}] {err}" for err in manifest_errors)
         if bail and len(errors) > manifest_errors_start:
             return errors
+        for m in static_manifest:
+            if (
+                isinstance(m, ManifestEntry)
+                and isinstance(m.ttf_path, Path)
+                and isinstance(m.wdth, int)
+                and not isinstance(m.wdth, bool)
+                and isinstance(m.wght, int)
+                and not isinstance(m.wght, bool)
+            ):
+                exp_ps = (
+                    f"{family_ps}{get_width_info(region, m.wdth)[1]}"
+                    f"-{get_weight_info(m.wght)[1]}"
+                )
+                exp_weight = int(get_weight_info(m.wght)[2])
+                exp_width = int(get_width_info(region, m.wdth)[3])
+                expected_meta_by_path.setdefault(
+                    m.ttf_path.resolve(), (m.ps_name, exp_ps, exp_weight, exp_width)
+                )
     else:
         wdth_list = (
             expected_wdth if expected_wdth is not None else DEFAULT_STATIC_WIDTHS
@@ -143,42 +94,72 @@ def verify_static_fonts(
         wght_list = (
             expected_wght if expected_wght is not None else DEFAULT_STATIC_WEIGHTS
         )
-        expected_paths = [
-            static_dir
-            / f"{family_ps}{get_width_info(region, d)[1]}-{get_weight_info(w)[1]}.ttf"
-            for d in wdth_list
-            for w in wght_list
-        ]
+        expected_paths = []
+        for d in wdth_list:
+            w_short = get_width_info(region, d)[1]
+            exp_width = int(get_width_info(region, d)[3])
+            for w in wght_list:
+                wt_short = get_weight_info(w)[1]
+                exp_weight = int(get_weight_info(w)[2])
+                exp_ps = f"{family_ps}{w_short}-{wt_short}"
+                ttf_path = static_dir / f"{exp_ps}.ttf"
+                expected_paths.append(ttf_path)
+                expected_meta_by_path[ttf_path.resolve()] = (
+                    exp_ps,
+                    exp_ps,
+                    exp_weight,
+                    exp_width,
+                )
 
-    missing_expected = [p.name for p in expected_paths if not p.exists()]
-    if missing_expected:
+    static_paths = sorted(static_dir.glob("*.ttf"))
+    actual_resolved = {p.resolve() for p in static_paths}
+    expected_resolved = {p.resolve() for p in expected_paths}
+
+    missing_from_dir = [
+        p.name if p.parent.resolve() == static_dir.resolve() else str(p)
+        for p in expected_paths
+        if p.resolve() not in actual_resolved
+    ]
+    if missing_from_dir:
         errors.append(
-            f"[{family_ps}] Missing {len(missing_expected)}/{len(expected_paths)} "
-            f"expected static font(s): {missing_expected[:5]}"
+            f"[{family_ps}] Missing {len(missing_from_dir)}/{len(expected_paths)} "
+            f"expected static font(s) in {static_dir}: {missing_from_dir[:5]}"
         )
         if bail:
             return errors
 
-    static_paths = sorted(static_dir.glob(f"{family_ps}*.ttf"))
+    extra_on_disk = [
+        p.name for p in static_paths if p.resolve() not in expected_resolved
+    ]
+    if extra_on_disk:
+        errors.append(
+            f"[{family_ps}] Extra static font(s) on disk in {static_dir} not in expected set: "
+            f"{extra_on_disk[:5]}"
+        )
+        if bail:
+            return errors
+
     if not static_paths:
         return [
             *errors,
-            f"[{family_ps}] No static font files found matching {family_ps}*.ttf in {static_dir}",
+            f"[{family_ps}] No static font files found in {static_dir}",
         ]
 
+    inspect_paths = [p for p in static_paths if p.resolve() in expected_resolved]
     long_n1: list[tuple[str, str, int]] = []
     missing_name_records: list[tuple[str, list[int]]] = []
+    metadata_mismatches: list[str] = []
     trunc_groups: dict[tuple[str, str], list[str]] = {}
     non_ribbi_prefixes: dict[str, set[str]] = {}
     leftover_var_tables: list[tuple[str, list[str]]] = []
     lsb_mismatches: list[tuple[str, int]] = []
     corrupt_glyf: list[tuple[str, int]] = []
 
-    for sp in static_paths:
+    for sp in inspect_paths:
         with TTFont(sp, lazy=True) as sf:
             name_tbl = sf["name"]
             raw_names = {
-                nid: name_tbl.getName(nid, 3, 1, 0x0409) for nid in (1, 2, 16, 17)
+                nid: name_tbl.getName(nid, 3, 1, 0x0409) for nid in (1, 2, 6, 16, 17)
             }
             missing_nids = [nid for nid, rec in raw_names.items() if rec is None]
             if missing_nids:
@@ -193,6 +174,28 @@ def verify_static_fonts(
                 trunc_groups.setdefault((n1[:31].rstrip(), n2), []).append(sp.name)
                 if n17 not in ("Regular", "Bold"):
                     non_ribbi_prefixes.setdefault(n16, set()).add(n1.rsplit(" ", 1)[0])
+            expected_meta = expected_meta_by_path.get(sp.resolve())
+            if expected_meta is not None:
+                manifest_ps, exp_ps, exp_weight, exp_width = expected_meta
+                if raw_names[6] is not None:
+                    actual_ps = raw_names[6].toUnicode()
+                    if actual_ps != manifest_ps or actual_ps != exp_ps:
+                        metadata_mismatches.append(
+                            f"{sp.name}: nameID 6={actual_ps!r} "
+                            f"(manifest={manifest_ps!r}, expected={exp_ps!r})"
+                        )
+                if "OS/2" not in sf:
+                    metadata_mismatches.append(f"{sp.name}: missing OS/2 table")
+                else:
+                    os2 = sf["OS/2"]
+                    if int(os2.usWeightClass) != exp_weight:
+                        metadata_mismatches.append(
+                            f"{sp.name}: OS/2.usWeightClass={os2.usWeightClass}, expected {exp_weight}"
+                        )
+                    if int(os2.usWidthClass) != exp_width:
+                        metadata_mismatches.append(
+                            f"{sp.name}: OS/2.usWidthClass={os2.usWidthClass}, expected {exp_width}"
+                        )
             rem_tables = [
                 t for t in ("fvar", "gvar", "HVAR", "STAT", "avar") if t in sf
             ]
@@ -228,8 +231,13 @@ def verify_static_fonts(
     }
     if missing_name_records:
         errors.append(
-            f"[{family_ps}] {len(missing_name_records)} static fonts missing required English nameID(s) (1, 2, 16, 17): "
+            f"[{family_ps}] {len(missing_name_records)} static fonts missing required English nameID(s) (1, 2, 6, 16, 17): "
             f"{missing_name_records[:5]}"
+        )
+    if metadata_mismatches:
+        errors.append(
+            f"[{family_ps}] Static font metadata mismatch against manifest/coordinates: "
+            f"{metadata_mismatches[:5]}"
         )
     if long_n1:
         errors.append(
@@ -257,7 +265,7 @@ def verify_static_fonts(
         )
     if not errors and not quiet:
         print(
-            f"  [OK] {len(static_paths)} static fonts: all expected files present, "
-            f"nameID 1 <= 31 chars, 0 GDI collisions, consistent width prefixes"
+            f"  [OK] {len(inspect_paths)} static fonts: all expected files present, "
+            f"manifest/TTF metadata matched, nameID 1 <= 31 chars, 0 GDI collisions, consistent width prefixes"
         )
     return errors

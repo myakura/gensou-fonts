@@ -614,6 +614,107 @@ class UpstreamGposValidationTest(unittest.TestCase):
         errs_halt: list[str] = []
         check_gpos_gdef_invariants("GenSouSansJP", vf_bad_halt, errs_halt, bail=False)
         self.assertTrue(any("halt wdth=70" in e for e in errs_halt), errs_halt)
+        self.assertTrue(any("@w900" in e for e in errs_halt), errs_halt)
+
+        # Corrupt halt only at wght=900 (leaving wght=400 intact) by appending a
+        # (wght=+1, wdth=-1) region delta to uniFF08's halt VarData item.
+        vf_bad_halt_w900 = copy.deepcopy(vf)
+        dev_halt0 = (
+            vf_bad_halt_w900["GPOS"]
+            .table.LookupList.Lookup[halt_li]
+            .SubTable[0]
+            .Value[0]
+            .XAdvDevice
+        )
+        vs_bad = vf_bad_halt_w900["GDEF"].table.VarStore
+        vd = vs_bad.VarData[dev_halt0.StartSize]
+        regions = vs_bad.VarRegionList.Region
+        w900_wdth70_reg_idx = next(
+            (
+                i
+                for i, reg in enumerate(regions)
+                if reg.VarRegionAxis[0].PeakCoord == 1.0
+                and reg.VarRegionAxis[1].PeakCoord == -1.0
+            ),
+            None,
+        )
+        if w900_wdth70_reg_idx is None:
+            new_reg = copy.deepcopy(regions[0])
+            new_reg.VarRegionAxis[0].StartCoord = 0.0
+            new_reg.VarRegionAxis[0].PeakCoord = 1.0
+            new_reg.VarRegionAxis[0].EndCoord = 1.0
+            new_reg.VarRegionAxis[1].StartCoord = -1.0
+            new_reg.VarRegionAxis[1].PeakCoord = -1.0
+            new_reg.VarRegionAxis[1].EndCoord = 0.0
+            regions.append(new_reg)
+            vs_bad.VarRegionList.RegionCount = len(regions)
+            w900_wdth70_reg_idx = len(regions) - 1
+        if w900_wdth70_reg_idx not in vd.VarRegionIndex:
+            vd.VarRegionIndex.append(w900_wdth70_reg_idx)
+            vd.VarRegionCount = len(vd.VarRegionIndex)
+            for row in vd.Item:
+                row.append(0)
+        w900_wdth70_col = vd.VarRegionIndex.index(w900_wdth70_reg_idx)
+        vd.Item[dev_halt0.EndSize][w900_wdth70_col] += 50
+        errs_halt_w900: list[str] = []
+        check_gpos_gdef_invariants(
+            "GenSouSansJP", vf_bad_halt_w900, errs_halt_w900, bail=False
+        )
+        self.assertTrue(
+            any("halt wdth=70" in e and "@w900" in e for e in errs_halt_w900),
+            errs_halt_w900,
+        )
+        self.assertFalse(
+            any("@w400" in e for e in errs_halt_w900),
+            errs_halt_w900,
+        )
+
+        # Corrupt palt so a non-positive wdth=100 XAdvance flips positive at wdth=70
+        vf_bad_palt = copy.deepcopy(vf)
+        palt_vr0 = (
+            vf_bad_palt["GPOS"].table.LookupList.Lookup[palt_li].SubTable[0].Value[0]
+        )
+        palt_dev = palt_vr0.XAdvDevice
+        palt_vd = vf_bad_palt["GDEF"].table.VarStore.VarData[palt_dev.StartSize]
+        palt_regions = vf_bad_palt["GDEF"].table.VarStore.VarRegionList.Region
+        wdth70_col = next(
+            col
+            for col, reg_idx in enumerate(palt_vd.VarRegionIndex)
+            if palt_regions[reg_idx].VarRegionAxis[0].PeakCoord == 0.0
+            and palt_regions[reg_idx].VarRegionAxis[1].PeakCoord == -1.0
+        )
+        palt_vd.Item[palt_dev.EndSize][wdth70_col] += 1000
+        errs_palt: list[str] = []
+        check_gpos_gdef_invariants("GenSouSansJP", vf_bad_palt, errs_palt, bail=False)
+        self.assertTrue(any("GPOS palt wdth=70" in e for e in errs_palt), errs_palt)
+
+        # Corrupt mark anchor XDeviceTable so X is no longer scaled by 0.70 at wdth=70
+        vf_bad_mark = copy.deepcopy(vf)
+        mark_li = next(
+            fr.Feature.LookupListIndex[0]
+            for fr in vf_bad_mark["GPOS"].table.FeatureList.FeatureRecord
+            if fr.FeatureTag == "mark"
+        )
+        vf_bad_mark["GPOS"].table.LookupList.Lookup[mark_li].SubTable[
+            0
+        ].MarkArray.MarkRecord[0].MarkAnchor.XDeviceTable = None
+        errs_mark: list[str] = []
+        check_gpos_gdef_invariants("GenSouSansJP", vf_bad_mark, errs_mark, bail=False)
+        self.assertTrue(any("GPOS mark wdth=70" in e for e in errs_mark), errs_mark)
+
+        # Corrupt kern XAdvDevice so wdth=70 loses condensation scaling (xa70 == xa100)
+        vf_bad_kern = copy.deepcopy(vf)
+        kern_li = next(
+            fr.Feature.LookupListIndex[0]
+            for fr in vf_bad_kern["GPOS"].table.FeatureList.FeatureRecord
+            if fr.FeatureTag == "kern"
+        )
+        kern_st = vf_bad_kern["GPOS"].table.LookupList.Lookup[kern_li].SubTable[0]
+        kern_st = getattr(kern_st, "ExtSubTable", kern_st)
+        kern_st.PairSet[0].PairValueRecord[0].Value1.XAdvDevice = None
+        errs_kern: list[str] = []
+        check_gpos_gdef_invariants("GenSouSansJP", vf_bad_kern, errs_kern, bail=False)
+        self.assertTrue(any("GPOS kern wdth=70" in e for e in errs_kern), errs_kern)
 
         vf_bad_li = copy.deepcopy(vf)
         vf_bad_li["GPOS"].table.FeatureList.FeatureRecord[

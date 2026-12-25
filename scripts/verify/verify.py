@@ -14,6 +14,7 @@ Checks performed:
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -21,7 +22,7 @@ import numpy as np
 from fontTools.ttLib import TTFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.build.export_static import ManifestEntry
+from scripts.build.export_static import ManifestEntry, load_static_manifest
 from scripts.build.vf_synthesis import is_fullwidth_kana
 from scripts.build.vf_tables import patch_unmapped_uvs_base_chars
 from scripts.config import (
@@ -369,7 +370,7 @@ def verify_style(
     ensure_supported_region(region)
     _, family_ps, _ = style.family_names(region)
     src_path = style.source_path(sources_dir, region)
-    vf_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+    vf_path = style.vf_path(dist_dir, region)
     errors: list[str] = []
 
     print(f"\n=== Verifying {family_ps} ({region.code} / {style.label_en}) ===")
@@ -393,18 +394,40 @@ def verify_style(
         return errors
 
     if check_static:
-        static_errs = verify_static_fonts(
-            region=region,
-            style=style,
-            dist_dir=dist_dir,
-            static_manifest=static_manifest,
-            expected_wdth=expected_wdth,
-            expected_wght=expected_wght,
-            bail=bail,
-        )
-        errors.extend(static_errs)
-        if static_errs and bail:
-            return errors
+        resolved_manifest = static_manifest
+        static_expected_wdth = expected_wdth
+        static_expected_wght = expected_wght
+        if resolved_manifest is None:
+            if static_expected_wdth is None:
+                static_expected_wdth = DEFAULT_STATIC_WIDTHS
+            if static_expected_wght is None:
+                static_expected_wght = DEFAULT_STATIC_WEIGHTS
+            static_dir = dist_dir / region.key / "static" / style.key
+            try:
+                resolved_manifest = load_static_manifest(static_dir, style)
+            except (
+                FileNotFoundError,
+                ValueError,
+                TypeError,
+                json.JSONDecodeError,
+            ) as exc:
+                errors.append(f"[{family_ps}] {exc}")
+                if bail:
+                    return errors
+                resolved_manifest = None
+        if resolved_manifest is not None:
+            static_errs = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=resolved_manifest,
+                expected_wdth=static_expected_wdth,
+                expected_wght=static_expected_wght,
+                bail=bail,
+            )
+            errors.extend(static_errs)
+            if static_errs and bail:
+                return errors
 
     o_gs_def = o_font.getGlyphSet()
     test_weights = (250, 300, 350, 400, 500, 600, 700, 900)

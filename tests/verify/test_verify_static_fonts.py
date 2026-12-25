@@ -481,6 +481,260 @@ class VerifyStaticFontsManifestTest(unittest.TestCase):
             f"Expected missing coordinate error with bail=False, got: {empty_full}",
         )
 
+    def test_rejects_swapped_ttf_paths_and_duplicate_paths_against_ttf_metadata(
+        self,
+    ) -> None:
+        region = REGIONS["jp"]
+        style = STYLES["sans"]
+        with tempfile.TemporaryDirectory() as tmp_str:
+            dist_dir, manifest = _export_tiny_static_matrix(
+                Path(tmp_str), [70, 80, 88], [400, 900]
+            )
+            by_coord = {(m.wdth, m.wght): m for m in manifest}
+
+            # Swap wght=400 and wght=900 ttf_path entries (same file set on disk)
+            swapped_weight = [
+                replace(m, ttf_path=by_coord[(70, 900)].ttf_path)
+                if (m.wdth, m.wght) == (70, 400)
+                else replace(m, ttf_path=by_coord[(70, 400)].ttf_path)
+                if (m.wdth, m.wght) == (70, 900)
+                else m
+                for m in manifest
+            ]
+            errs_weight = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=swapped_weight,
+                expected_wdth=[70, 80, 88],
+                expected_wght=[400, 900],
+                quiet=True,
+            )
+            self.assertTrue(
+                any("OS/2.usWeightClass" in e and "nameID 6" in e for e in errs_weight),
+                f"Expected weight and nameID 6 mismatch, got: {errs_weight}",
+            )
+
+            # Swap wdth=80 and wdth=88 (same usWidthClass=4, caught via nameID 6)
+            swapped_width = [
+                replace(m, ttf_path=by_coord[(88, 400)].ttf_path)
+                if (m.wdth, m.wght) == (80, 400)
+                else replace(m, ttf_path=by_coord[(80, 400)].ttf_path)
+                if (m.wdth, m.wght) == (88, 400)
+                else m
+                for m in manifest
+            ]
+            errs_width = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=swapped_width,
+                expected_wdth=[70, 80, 88],
+                expected_wght=[400, 900],
+                quiet=True,
+            )
+            self.assertTrue(
+                any("nameID 6" in e for e in errs_width),
+                f"Expected nameID 6 mismatch for wdth 80/88 swap, got: {errs_width}",
+            )
+
+            # All entries pointing to the same TTF
+            single_ttf = by_coord[(70, 400)].ttf_path
+            aliased = [replace(m, ttf_path=single_ttf) for m in manifest]
+            errs_alias = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=aliased,
+                expected_wdth=[70, 80, 88],
+                expected_wght=[400, 900],
+                quiet=True,
+            )
+            self.assertTrue(
+                any("duplicate ttf_path" in e for e in errs_alias),
+                f"Expected duplicate ttf_path error, got: {errs_alias}",
+            )
+
+    def test_rejects_extra_ttf_files_on_disk(self) -> None:
+        region = REGIONS["jp"]
+        style = STYLES["sans"]
+        with tempfile.TemporaryDirectory() as tmp_str:
+            dist_dir, manifest = _export_tiny_static_matrix(
+                Path(tmp_str), [70], [400, 700]
+            )
+            by_coord = {(m.wdth, m.wght): m for m in manifest}
+            single_manifest = [by_coord[(70, 400)]]
+
+            errs_with_manifest = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=single_manifest,
+                expected_wdth=[70],
+                expected_wght=[400],
+                quiet=True,
+            )
+            self.assertTrue(
+                any(
+                    "Extra static font(s) on disk" in e
+                    and "GenSouSansJPExtraCond-Bold.ttf" in e
+                    for e in errs_with_manifest
+                ),
+                f"Expected extra-on-disk error with manifest, got: {errs_with_manifest}",
+            )
+
+            errs_without_manifest = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=None,
+                expected_wdth=[70],
+                expected_wght=[400],
+                quiet=True,
+            )
+            self.assertTrue(
+                any(
+                    "Extra static font(s) on disk" in e
+                    and "GenSouSansJPExtraCond-Bold.ttf" in e
+                    for e in errs_without_manifest
+                ),
+                f"Expected extra-on-disk error without manifest, got: {errs_without_manifest}",
+            )
+
+            # An unreadable stray .ttf on disk is reported as extra without crashing TTFont
+            stray = dist_dir / region.key / "static" / style.key / "unrelated.ttf"
+            stray.write_bytes(b"")
+            errs_stray = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=manifest,
+                expected_wdth=[70],
+                expected_wght=[400, 700],
+                quiet=True,
+                bail=False,
+            )
+            self.assertTrue(
+                any("unrelated.ttf" in e for e in errs_stray),
+                f"Expected stray unrelated.ttf error without TTLibError, got: {errs_stray}",
+            )
+
+    def test_rejects_manifest_entry_pointing_outside_static_dir(self) -> None:
+        region = REGIONS["jp"]
+        style = STYLES["sans"]
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp_root = Path(tmp_str)
+            dist_dir, manifest = _export_tiny_static_matrix(tmp_root, [70], [400, 700])
+            outside_ttf = tmp_root / "elsewhere.ttf"
+            manifest[1].ttf_path.replace(outside_ttf)
+            shifted_manifest = [manifest[0], replace(manifest[1], ttf_path=outside_ttf)]
+
+            errs = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=shifted_manifest,
+                expected_wdth=[70],
+                expected_wght=[400, 700],
+                quiet=True,
+            )
+            self.assertTrue(
+                any("elsewhere.ttf" in e and "Missing 1/2" in e for e in errs),
+                f"Expected bidirectional missing-from-dir error, got: {errs}",
+            )
+
+    def test_verify_style_loads_manifest_from_disk_when_not_supplied(self) -> None:
+        from unittest.mock import patch
+
+        from scripts.verify import verify as verify_mod
+
+        region = REGIONS["jp"]
+        style = STYLES["sans"]
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            tmp_root = Path(tmp_str)
+            sources_dir = tmp_root / "sources"
+            dist_dir, _ = _export_tiny_static_matrix(tmp_root, [70], [400])
+            src_path = style.source_path(sources_dir, region)
+            src_path.parent.mkdir(parents=True, exist_ok=True)
+            vf_path = dist_dir / region.key / "variable" / "GenSouSansJP-VF.ttf"
+            vf_path.parent.mkdir(parents=True, exist_ok=True)
+            write_tiny_vf(src_path)
+            write_tiny_vf(vf_path)
+
+            manifest_file = (
+                dist_dir / region.key / "static" / style.key / "manifest-sans.json"
+            )
+            manifest_file.unlink()
+
+            with (
+                patch.object(verify_mod, "verify_source_sha256"),
+                patch.object(
+                    verify_mod,
+                    "_check_cmap_and_glyph_order",
+                    return_value=({0x61: "a"}, [("a", "a")], {"a": 0x61}),
+                ),
+                patch.object(
+                    verify_mod, "check_opentype_table_invariants", return_value=True
+                ),
+                patch.object(
+                    verify_mod, "check_gpos_gdef_invariants", return_value=True
+                ),
+            ):
+                errs = verify_mod.verify_style(
+                    region=region,
+                    style=style,
+                    sources_dir=sources_dir,
+                    dist_dir=dist_dir,
+                    check_static=True,
+                    static_manifest=None,
+                    expected_wdth=[70],
+                    expected_wght=[400],
+                    bail=True,
+                )
+
+            self.assertTrue(
+                any("Missing static manifest" in e for e in errs),
+                f"Expected missing static manifest error from verify_style, got: {errs}",
+            )
+
+            # With default arguments (static_manifest=None, expected_wdth=None, expected_wght=None),
+            # a partial 1-font manifest on disk must fail against the default 16-font matrix.
+            d2_root = tmp_root / "d2"
+            d2_root.mkdir()
+            dist_dir2, _ = _export_tiny_static_matrix(d2_root, [70], [400])
+            vf_path2 = style.vf_path(dist_dir2, region)
+            vf_path2.parent.mkdir(parents=True, exist_ok=True)
+            write_tiny_vf(vf_path2)
+            with (
+                patch.object(verify_mod, "verify_source_sha256"),
+                patch.object(
+                    verify_mod,
+                    "_check_cmap_and_glyph_order",
+                    return_value=({0x61: "a"}, [("a", "a")], {"a": 0x61}),
+                ),
+                patch.object(
+                    verify_mod, "check_opentype_table_invariants", return_value=True
+                ),
+                patch.object(
+                    verify_mod, "check_gpos_gdef_invariants", return_value=True
+                ),
+            ):
+                errs_default = verify_mod.verify_style(
+                    region=region,
+                    style=style,
+                    sources_dir=sources_dir,
+                    dist_dir=dist_dir2,
+                    check_static=True,
+                    bail=True,
+                )
+            self.assertTrue(
+                any("missing expected coordinate pair" in e for e in errs_default),
+                f"Expected default 16-font matrix failure from verify_style(), got: {errs_default}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,12 +15,14 @@ from scripts.build.vf_tables import (
     configure_stat_and_names,
 )
 from scripts.config import (
+    FONT_VERSION,
     REGIONS,
     STYLES,
     VF_MASTER_WEIGHTS,
     VF_MASTER_WIDTHS,
     VF_NAMED_WEIGHTS,
     VF_NAMED_WIDTHS,
+    compute_sha256,
 )
 from scripts.tools.package_release import package_region
 from scripts.verify.verify import _check_kanji_sidebearings
@@ -114,7 +116,9 @@ class PipelineContractsTest(unittest.TestCase):
                 rel_dir = pkg_dist / "releases"
                 var_dir.mkdir(parents=True, exist_ok=True)
                 stat_dir.mkdir(parents=True, exist_ok=True)
-                (var_dir / f"{family_ps}-VF.ttf").write_bytes(b"dummy-vf")
+                vf_path = var_dir / f"{family_ps}-VF.ttf"
+                vf_path.write_bytes(b"dummy-vf")
+                vf_sha256 = compute_sha256(vf_path)
                 existing_stat = stat_dir / f"{family_ps}Cond-Regular.ttf"
                 existing_stat.write_bytes(b"dummy-static")
                 missing_stat = stat_dir / f"{family_ps}ExtraCond-Regular.ttf"
@@ -133,6 +137,8 @@ class PipelineContractsTest(unittest.TestCase):
                         wght=400,
                         ttf_path=existing_stat,
                         ttf_kb=1,
+                        vf_sha256=vf_sha256,
+                        font_version=FONT_VERSION,
                     )
                     missing_entry = ManifestEntry(
                         region=region.key,
@@ -144,6 +150,8 @@ class PipelineContractsTest(unittest.TestCase):
                         wght=400,
                         ttf_path=missing_stat,
                         ttf_kb=1,
+                        vf_sha256=vf_sha256,
+                        font_version=FONT_VERSION,
                     )
                     with self.assertRaisesRegex(
                         FileNotFoundError, "Missing static font"
@@ -159,6 +167,7 @@ class PipelineContractsTest(unittest.TestCase):
                                 style.key: [existing_entry, missing_entry]
                             },
                             include_static=True,
+                            allow_custom_matrix=True,
                         )
 
                     valid_manifest: list[ManifestEntry] = [existing_entry]
@@ -171,6 +180,7 @@ class PipelineContractsTest(unittest.TestCase):
                         repo_root,
                         {style.key: valid_manifest},
                         True,
+                        allow_custom_matrix=True,
                     )
                     res2 = package_region(
                         region,

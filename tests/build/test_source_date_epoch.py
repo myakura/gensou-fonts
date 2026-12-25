@@ -65,6 +65,18 @@ class EnsureSourceDateEpochTest(unittest.TestCase):
             self.assertEqual(epoch, 1700000000)
             self.assertEqual(os.environ.get("SOURCE_DATE_EPOCH"), "1700000000")
 
+    def test_rejects_pre_1980_and_non_integer_source_date_epoch(self) -> None:
+        min_epoch = config.MIN_SOURCE_DATE_EPOCH
+        with patch.dict(os.environ, {"SOURCE_DATE_EPOCH": str(min_epoch)}, clear=False):
+            self.assertEqual(ensure_source_date_epoch(), min_epoch)
+        for bad_val in ("0", str(min_epoch - 1), "-10", "not-a-timestamp"):
+            with (
+                self.subTest(bad_val=bad_val),
+                patch.dict(os.environ, {"SOURCE_DATE_EPOCH": bad_val}, clear=False),
+                self.assertRaises(ValueError),
+            ):
+                ensure_source_date_epoch()
+
     def test_build_variable_font_sets_source_date_epoch_directly(self) -> None:
         expected = config.FONT_SOURCE_DATE_EPOCH
         with (

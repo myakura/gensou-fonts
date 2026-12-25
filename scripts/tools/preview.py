@@ -16,6 +16,7 @@ Usage:
 import argparse
 import io
 import itertools
+import math
 import os
 import struct
 import sys
@@ -32,6 +33,7 @@ from fontTools.ttLib import TTFont
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.build.vf_gpos import HORIZONTAL_GPOS_FEATURES
+from scripts.build.vf_tables import patch_unmapped_uvs_base_chars
 from scripts.config import (
     REGIONS,
     STYLES,
@@ -153,12 +155,32 @@ def write_png_atomic(path: Path, rgb: np.ndarray) -> None:
     )
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
-    ) as tmp_f:
-        tmp_path = Path(tmp_f.name)
-        tmp_f.write(png_bytes)
-    tmp_path.replace(path)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as tmp_f:
+            tmp_path = Path(tmp_f.name)
+            tmp_f.write(png_bytes)
+        tmp_path.replace(path)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _parse_hex_codepoint(hex_part: str, raw_spec: str) -> int:
+    if not hex_part or not all(c in "0123456789abcdefABCDEF" for c in hex_part):
+        raise ValueError(
+            f"Invalid character or hex codepoint '{raw_spec}': "
+            "pass a single character or hex codepoint like U+5F23"
+        )
+    cp = int(hex_part, 16)
+    if not (0 <= cp <= 0x10FFFF):
+        raise ValueError(
+            f"Codepoint U+{cp:X} from '{raw_spec}' is outside Unicode range U+0000..U+10FFFF"
+        )
+    return cp
 
 
 def parse_codepoint(spec: str) -> int:
@@ -167,25 +189,20 @@ def parse_codepoint(spec: str) -> int:
     if not s:
         raise ValueError("Character/codepoint specification must not be empty")
     if s.upper().startswith(("U+", "0X")):
-        return int(s[2:], 16)  # noqa: FURB166 — U+ is not a Python int literal prefix
+        return _parse_hex_codepoint(s[2:], spec)
     if len(s) == 1:
         return ord(s)
-    try:
-        return int(s, 16)
-    except ValueError as exc:
-        raise ValueError(
-            f"Invalid character or hex codepoint '{spec}': pass a single character or hex codepoint like U+5F23"
-        ) from exc
+    return _parse_hex_codepoint(s, spec)
 
 
 def validate_axes(wdth: float, wght: float) -> None:
     min_wdth, max_wdth = min(VF_MASTER_WIDTHS), max(VF_MASTER_WIDTHS)
     min_wght, max_wght = min(VF_MASTER_WEIGHTS), max(VF_MASTER_WEIGHTS)
-    if not (min_wdth <= wdth <= max_wdth):
+    if not math.isfinite(wdth) or not (min_wdth <= wdth <= max_wdth):
         raise ValueError(
             f"wdth={wdth} is outside supported range [{min_wdth}, {max_wdth}]"
         )
-    if not (min_wght <= wght <= max_wght):
+    if not math.isfinite(wght) or not (min_wght <= wght <= max_wght):
         raise ValueError(
             f"wght={wght} is outside supported range [{min_wght}, {max_wght}]"
         )
@@ -280,6 +297,10 @@ def render_glyph_diff(
     sources_dir: Path,
     dist_dir: Path,
 ) -> tuple[int, int]:
+    if not (0 <= cp <= 0x10FFFF):
+        raise ValueError(
+            f"Codepoint U+{cp:X} is outside Unicode range U+0000..U+10FFFF"
+        )
     validate_axes(wdth, wght)
     if not (32 <= size <= MAX_GLYPH_CANVAS_SIZE):
         raise ValueError(
@@ -289,10 +310,9 @@ def render_glyph_diff(
     region = REGIONS[region_key]
     ensure_supported_region(region)
     style = STYLES[style_key]
-    _, family_ps, _ = style.family_names(region)
 
     src_path = style.source_path(sources_dir, region)
-    vf_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+    vf_path = style.vf_path(dist_dir, region)
     if not src_path.exists():
         raise FileNotFoundError(f"Missing upstream source font: {src_path}")
     if not vf_path.exists():
@@ -300,7 +320,7 @@ def render_glyph_diff(
     validate_output_path(out_path, (src_path, vf_path))
 
     with TTFont(src_path) as u_font, TTFont(vf_path) as o_font:
-        u_cmap = u_font.getBestCmap()
+        u_cmap = patch_unmapped_uvs_base_chars(u_font)
         o_cmap = o_font.getBestCmap()
         if cp not in o_cmap:
             raise ValueError(
@@ -390,24 +410,30 @@ def render_line_specimen(
 ) -> None:
     if not text:
         raise ValueError("Specimen text must not be empty")
-    if scale <= 0.0:
-        raise ValueError(f"Scale must be > 0, got {scale}")
+    if not presets:
+        raise ValueError("At least one 'wdth:wght' preset is required")
+    if len(presets) > MAX_SPECIMEN_PRESETS:
+        raise ValueError(
+            f"Too many presets ({len(presets)}): maximum is {MAX_SPECIMEN_PRESETS}"
+        )
+    for wdth, wght in presets:
+        validate_axes(wdth, wght)
+    if not math.isfinite(scale) or scale <= 0.0:
+        raise ValueError(f"Scale must be finite and > 0, got {scale}")
     feature_tags = tuple(features)
 
     row_height = max(1, round(1100.0 * scale))
-    width_px = max(16, round(len(text) * 1000.0 * scale) + 10)
-    if row_height > MAX_SPECIMEN_ROW_HEIGHT_PX or width_px > MAX_SPECIMEN_WIDTH_PX:
+    if row_height > MAX_SPECIMEN_ROW_HEIGHT_PX:
         raise ValueError(
-            f"Specimen dimensions ({width_px}x{row_height} px per row) exceed maximum "
-            f"({MAX_SPECIMEN_WIDTH_PX}x{MAX_SPECIMEN_ROW_HEIGHT_PX} px); reduce --scale or --text length."
+            f"Specimen dimensions (row height {row_height} px) exceed maximum "
+            f"({MAX_SPECIMEN_WIDTH_PX}x{MAX_SPECIMEN_ROW_HEIGHT_PX} px); reduce --scale."
         )
 
     region = REGIONS[region_key]
     ensure_supported_region(region)
     style = STYLES[style_key]
-    _, family_ps, _ = style.family_names(region)
 
-    vf_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+    vf_path = style.vf_path(dist_dir, region)
     if not vf_path.exists():
         raise FileNotFoundError(f"Missing built Variable Font: {vf_path}")
     validate_output_path(out_path, (vf_path,))
@@ -423,31 +449,63 @@ def render_line_specimen(
                     f"Character '{ch}' (U+{ord(ch):04X}) is not mapped in {vf_path.name}"
                 )
 
-        for idx, (wdth, wght) in enumerate(presets):
+        def _check_width(w_px: int) -> None:
+            if w_px > MAX_SPECIMEN_WIDTH_PX:
+                raise ValueError(
+                    f"Specimen dimensions ({w_px}x{row_height} px per row) exceed maximum "
+                    f"({MAX_SPECIMEN_WIDTH_PX}x{MAX_SPECIMEN_ROW_HEIGHT_PX} px); reduce --scale or --text length."
+                )
+
+        shaped_rows: list[
+            tuple[dict[str, float], list[int], list[float], list[float], list[float]]
+        ] = []
+        max_adv_upm = 0.0
+        for wdth, wght in presets:
             location = {"wght": float(wght), "wdth": float(wdth)}
-            gs = o_font.getGlyphSet(location=location, normalized=False)
             gids, x_pla, y_pla, x_adv = apply_gpos_layout(
                 font_bytes, location, text, feature_tags
             )
+            shaped_rows.append((location, gids, x_pla, y_pla, x_adv))
+            max_adv_upm = max(max_adv_upm, sum(x_adv))
+
+        base_width_px = max(16, math.ceil(max_adv_upm * scale) + 10)
+        _check_width(base_width_px)
+
+        row_imgs: list[np.ndarray] = []
+        for location, gids, x_pla, y_pla, x_adv in shaped_rows:
+            gs = o_font.getGlyphSet(location=location, normalized=False)
             x_cursor = 0.0
+            row_max_x = max_adv_upm
             line_contours: list[list[tuple[float, float]]] = []
             for gid, dx, dy, adv in zip(gids, x_pla, y_pla, x_adv, strict=True):
                 pen = FlattenPen(gs)
                 gs[o_font.getGlyphName(gid)].draw(pen)
                 for contour in pen.contours:
-                    line_contours.append(
-                        [(px + x_cursor + dx, py + dy) for px, py in contour]
-                    )
+                    shifted = [(px + x_cursor + dx, py + dy) for px, py in contour]
+                    line_contours.append(shifted)
+                    for sx, _ in shifted:
+                        row_max_x = max(row_max_x, sx)
                 x_cursor += adv
 
+            row_width_px = max(base_width_px, math.ceil(row_max_x * scale) + 10)
+            _check_width(row_width_px)
             mask = rasterize_contours(
-                line_contours, width_px, row_height, 0.0, 900.0, scale
+                line_contours, row_width_px, row_height, 0.0, 900.0, scale
             )
-            img = np.full((row_height, width_px, 3), 255, dtype=np.uint8)
+            img = np.full((row_height, row_width_px, 3), 255, dtype=np.uint8)
             img[mask] = 0
+            row_imgs.append(img)
+
+        final_width_px = max(img.shape[1] for img in row_imgs)
+        for idx, img in enumerate(row_imgs):
+            if img.shape[1] < final_width_px:
+                pad = np.full(
+                    (row_height, final_width_px - img.shape[1], 3), 255, dtype=np.uint8
+                )
+                img = np.concatenate([img, pad], axis=1)
             rows.append(img)
-            if idx + 1 < len(presets):
-                rows.append(np.full((6, width_px, 3), 200, dtype=np.uint8))
+            if idx + 1 < len(row_imgs):
+                rows.append(np.full((6, final_width_px, 3), 200, dtype=np.uint8))
 
     write_png_atomic(out_path, np.concatenate(rows, axis=0))
 
@@ -534,7 +592,7 @@ def main() -> None:
                 sources_dir=args.sources_dir,
                 dist_dir=args.dist_dir,
             )
-        except OutputPathCollisionError as exc:
+        except (ValueError, FileNotFoundError) as exc:
             parser.error(str(exc))
         print(
             f"[OK] Wrote {args.output} (U+{cp:04X} '{chr(cp)}', "
@@ -558,7 +616,7 @@ def main() -> None:
                 dist_dir=args.dist_dir,
                 features=feats,
             )
-        except OutputPathCollisionError as exc:
+        except (ValueError, FileNotFoundError) as exc:
             parser.error(str(exc))
         preset_str = ", ".join(f"{d:g}:{w:g}" for d, w in presets)
         print(f"[OK] Wrote {args.output} ({len(presets)} rows: {preset_str})")
