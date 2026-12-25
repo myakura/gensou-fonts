@@ -157,6 +157,29 @@ class BuildAllCliTest(unittest.TestCase):
             self.assertNotIn("Traceback", err_buf.getvalue())
             self.assertIn("Missing source font", err_buf.getvalue())
 
+    def test_pre_1980_source_date_epoch_formats_cli_error_without_traceback(
+        self,
+    ) -> None:
+        import os
+
+        from scripts.build import export_static
+
+        for mod, argv in (
+            (build_all, ["build_all.py", "--region", "jp", "--style", "sans"]),
+            (export_static, ["export_static.py", "--region", "jp", "--style", "sans"]),
+        ):
+            with (
+                self.subTest(module=mod.__name__),
+                patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "0"}, clear=False),
+                patch.object(sys, "argv", argv),
+                contextlib.redirect_stderr(io.StringIO()) as err_buf,
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    mod.main()
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertNotIn("Traceback", err_buf.getvalue())
+                self.assertIn("SOURCE_DATE_EPOCH", err_buf.getvalue())
+
 
 class BuildVfTempCleanupTest(unittest.TestCase):
     def test_build_variable_font_removes_tmp_file_when_replace_fails(self) -> None:

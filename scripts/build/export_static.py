@@ -282,6 +282,29 @@ def validate_requested_axis_values(
             )
 
 
+def validate_vf_version(vf: TTFont, region: RegionConfig, style: StyleConfig) -> None:
+    """Verify the input Variable Font matches the current `FONT_VERSION`."""
+    expected_rev = float(FONT_VERSION)
+    if "head" in vf:
+        actual_rev = float(vf["head"].fontRevision)
+        if abs(actual_rev - expected_rev) > 0.0005:
+            raise ValueError(
+                f"Variable Font head.fontRevision ({actual_rev:.3f}) does not match "
+                f"FONT_VERSION ({FONT_VERSION}); rebuild the Variable Font first."
+            )
+    if "name" in vf:
+        _, family_ps, _ = style.family_names(region)
+        n3 = vf["name"].getName(3, 3, 1, 0x0409)
+        suffix = f";{family_ps}-VF"
+        if n3 is not None:
+            n3_text = n3.toUnicode()
+            if n3_text.endswith(suffix) and n3_text != f"{FONT_VERSION}{suffix}":
+                raise ValueError(
+                    f"Variable Font nameID 3 ({n3_text!r}) does not match "
+                    f"FONT_VERSION ({FONT_VERSION!r}); rebuild the Variable Font first."
+                )
+
+
 def validate_axis_values(
     vf: TTFont,
     wdth_list: list[int],
@@ -609,13 +632,8 @@ _ALLOWED_MANIFEST_KEYS = _REQUIRED_MANIFEST_KEYS | _OPTIONAL_MANIFEST_KEYS
 def load_static_manifest(
     static_dir: Path,
     style: StyleConfig,
-    region: RegionConfig | None = None,
-    *,
-    require_complete_matrix: bool = False,
-    expected_vf_sha256: str | None = None,
-    expected_font_version: str | None = None,
-    require_vf_provenance: bool = False,
 ) -> list[ManifestEntry]:
+    """Decode `manifest-<style>.json` into `ManifestEntry` records without semantic checks."""
     manifest_path = static_manifest_path(static_dir, style)
     if not manifest_path.exists():
         raise FileNotFoundError(
@@ -653,21 +671,6 @@ def load_static_manifest(
         raw_path = Path(raw_ttf_path)
         ttf_path = raw_path if raw_path.is_absolute() else static_dir / raw_path
         resolved.append(ManifestEntry(**{**item, "ttf_path": ttf_path}))
-    if resolved:
-        entry_errors, _ = validate_static_manifest_entries(
-            resolved,
-            style,
-            region=region,
-            require_complete_matrix=require_complete_matrix,
-            expected_vf_sha256=expected_vf_sha256,
-            expected_font_version=expected_font_version,
-            require_vf_provenance=require_vf_provenance,
-        )
-        if entry_errors:
-            raise ValueError(
-                f"Invalid static manifest for '{style.key}' in {manifest_path}: "
-                + "; ".join(entry_errors)
-            )
     return resolved
 
 
@@ -688,6 +691,7 @@ def export_instances(
         )
     with TTFont(vf_path, lazy=True) as vf_check:
         validate_axis_values(vf_check, wdth_list, wght_list)
+        validate_vf_version(vf_check, region, style)
     vf_sha256 = compute_sha256(vf_path)
 
     print(f"\nLoading variable font: {vf_path} ...")
@@ -785,9 +789,9 @@ def main() -> None:
         help="Base distribution directory (default: dist)",
     )
     args = parser.parse_args()
-    ensure_source_date_epoch()
 
     try:
+        ensure_source_date_epoch()
         region_keys = parse_region_tokens(args.region)
         wdth_list = parse_int_tokens(args.wdth, "--wdth")
         wght_list = parse_int_tokens(args.wght, "--wght")

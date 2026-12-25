@@ -131,6 +131,62 @@ class ExportStaticAtomicSwapTest(unittest.TestCase):
                 ["GenSouSansJPSemiCond-Regular.ttf"],
             )
 
+    def test_export_instances_rejects_vf_with_stale_font_revision(self) -> None:
+        from fontTools.ttLib import TTFont
+
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            tmp_dir = Path(tmp_str)
+            vf_path = write_tiny_vf(tmp_dir / "GenSouSansJP-VF.ttf")
+            with TTFont(vf_path) as vf:
+                vf["head"].fontRevision = 0.050
+                vf.save(vf_path)
+            with self.assertRaisesRegex(ValueError, "fontRevision"):
+                export_instances(
+                    vf_path=vf_path,
+                    region=REGIONS["jp"],
+                    style=STYLES["sans"],
+                    wdth_list=[75],
+                    wght_list=[400],
+                    out_dir=tmp_dir / "static" / "sans",
+                    workers=1,
+                )
+
+    def test_replace_dir_atomic_restores_backup_if_interrupted_right_after_backup_move(
+        self,
+    ) -> None:
+        from scripts.config import replace_dir_atomic
+
+        with tempfile.TemporaryDirectory() as tmp_str:
+            root = Path(tmp_str)
+            target = root / "target"
+            staging = root / "staging"
+            backup = root / ".target.old"
+            target.mkdir()
+            (target / "old.txt").write_text("old", encoding="utf-8")
+            staging.mkdir()
+            (staging / "new.txt").write_text("new", encoding="utf-8")
+
+            orig_replace = Path.replace
+
+            def _interrupt_after_backup(self_path: Path, dst: Path) -> Path:
+                res = orig_replace(self_path, dst)
+                if self_path == target and dst == backup:
+                    raise KeyboardInterrupt("Simulated interrupt after backup move")
+                return res
+
+            with (
+                patch.object(Path, "replace", _interrupt_after_backup),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                replace_dir_atomic(staging, target, backup)
+
+            self.assertTrue(target.exists())
+            self.assertEqual((target / "old.txt").read_text(encoding="utf-8"), "old")
+            self.assertFalse(backup.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

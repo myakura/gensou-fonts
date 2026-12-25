@@ -111,17 +111,23 @@ def verify_static_fonts(
                     exp_width,
                 )
 
-    missing_expected = [p.name for p in expected_paths if not p.exists()]
-    if missing_expected:
+    static_paths = sorted(static_dir.glob("*.ttf"))
+    actual_resolved = {p.resolve() for p in static_paths}
+    expected_resolved = {p.resolve() for p in expected_paths}
+
+    missing_from_dir = [
+        p.name if p.parent.resolve() == static_dir.resolve() else str(p)
+        for p in expected_paths
+        if p.resolve() not in actual_resolved
+    ]
+    if missing_from_dir:
         errors.append(
-            f"[{family_ps}] Missing {len(missing_expected)}/{len(expected_paths)} "
-            f"expected static font(s): {missing_expected[:5]}"
+            f"[{family_ps}] Missing {len(missing_from_dir)}/{len(expected_paths)} "
+            f"expected static font(s) in {static_dir}: {missing_from_dir[:5]}"
         )
         if bail:
             return errors
 
-    static_paths = sorted(static_dir.glob("*.ttf"))
-    expected_resolved = {p.resolve() for p in expected_paths}
     extra_on_disk = [
         p.name for p in static_paths if p.resolve() not in expected_resolved
     ]

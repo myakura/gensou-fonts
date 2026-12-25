@@ -94,9 +94,9 @@ def main() -> None:
         help="Package built fonts into release ZIP archives",
     )
     args = parser.parse_args()
-    ensure_source_date_epoch()
 
     try:
+        ensure_source_date_epoch()
         region_keys = parse_region_tokens(args.region)
         wdth_list = parse_int_tokens(args.wdth, "--wdth")
         wght_list = parse_int_tokens(args.wght, "--wght")

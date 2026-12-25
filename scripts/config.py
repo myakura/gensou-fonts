@@ -75,10 +75,10 @@ def replace_dir_atomic(staging_dir: Path, target_dir: Path, backup_dir: Path) ->
     if backup_dir.exists():
         shutil.rmtree(backup_dir)
     had_existing = target_dir.exists()
-    if had_existing:
-        target_dir.replace(backup_dir)
     replaced = False
     try:
+        if had_existing:
+            target_dir.replace(backup_dir)
         staging_dir.replace(target_dir)
         replaced = True
         staging_dir.mkdir(parents=True, exist_ok=True)

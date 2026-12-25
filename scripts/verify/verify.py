@@ -398,9 +398,7 @@ def verify_style(
         if resolved_manifest is None:
             static_dir = dist_dir / region.key / "static" / style.key
             try:
-                resolved_manifest = load_static_manifest(
-                    static_dir, style, region=region
-                )
+                resolved_manifest = load_static_manifest(static_dir, style)
             except (
                 FileNotFoundError,
                 ValueError,

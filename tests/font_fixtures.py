@@ -8,6 +8,8 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import newTable
 
+from scripts.config import FONT_VERSION
+
 
 def write_tiny_vf(
     path: Path, advance: int = 500, modified: int = 3_000_000_000
@@ -36,6 +38,7 @@ def write_tiny_vf(
     gvar = newTable("gvar")
     gvar.variations = {".notdef": [], "a": []}
     fb.font["gvar"] = gvar
+    fb.font["head"].fontRevision = float(FONT_VERSION)
     fb.font["head"].created = 3_000_000_000
     fb.font["head"].modified = modified
     fb.save(str(path))

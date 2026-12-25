@@ -601,6 +601,30 @@ class VerifyStaticFontsManifestTest(unittest.TestCase):
                 f"Expected extra-on-disk error without manifest, got: {errs_without_manifest}",
             )
 
+    def test_rejects_manifest_entry_pointing_outside_static_dir(self) -> None:
+        region = REGIONS["jp"]
+        style = STYLES["sans"]
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp_root = Path(tmp_str)
+            dist_dir, manifest = _export_tiny_static_matrix(tmp_root, [70], [400, 700])
+            outside_ttf = tmp_root / "elsewhere.ttf"
+            manifest[1].ttf_path.replace(outside_ttf)
+            shifted_manifest = [manifest[0], replace(manifest[1], ttf_path=outside_ttf)]
+
+            errs = verify_static_fonts(
+                region=region,
+                style=style,
+                dist_dir=dist_dir,
+                static_manifest=shifted_manifest,
+                expected_wdth=[70],
+                expected_wght=[400, 700],
+                quiet=True,
+            )
+            self.assertTrue(
+                any("elsewhere.ttf" in e and "Missing 1/2" in e for e in errs),
+                f"Expected bidirectional missing-from-dir error, got: {errs}",
+            )
+
     def test_verify_style_loads_manifest_from_disk_when_not_supplied(self) -> None:
         from unittest.mock import patch
 

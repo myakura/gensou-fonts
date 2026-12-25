@@ -206,13 +206,7 @@ def package_style(
     if include_static:
         if static_manifest is None:
             static_manifest = load_static_manifest(
-                dist_dir / region.key / "static" / style.key,
-                style,
-                region=region,
-                require_complete_matrix=True,
-                expected_vf_sha256=vf_sha256,
-                expected_font_version=FONT_VERSION,
-                require_vf_provenance=True,
+                dist_dir / region.key / "static" / style.key, style
             )
         if not static_manifest:
             raise FileNotFoundError(f"Static manifest for '{style.key}' is empty.")
@@ -388,6 +382,14 @@ def package_region(
         style_manifest = (
             static_manifests.get(s_key) if static_manifests is not None else None
         )
+        if (
+            include_static
+            and style_manifest is None
+            and style.vf_path(dist_dir, region).exists()
+        ):
+            style_manifest = load_static_manifest(
+                dist_dir / region.key / "static" / style.key, style
+            )
         with tempfile.TemporaryDirectory(
             prefix=f".{style.key}-{version_tag}.staging-",
             dir=region_releases_dir,
@@ -410,24 +412,10 @@ def package_region(
                 generate_release_notes(version_tag, region, style, assets),
                 encoding="utf-8",
             )
-            verified_manifest = (
-                style_manifest
-                if style_manifest is not None
-                else (
-                    load_static_manifest(
-                        dist_dir / region.key / "static" / style.key,
-                        style,
-                        region=region,
-                        require_complete_matrix=True,
-                    )
-                    if include_static
-                    else None
-                )
-            )
             verify_staged_release_bundle(
                 staging_dir,
                 assets,
-                static_manifest=verified_manifest if include_static else None,
+                static_manifest=style_manifest if include_static else None,
             )
 
             backup_dir = (
