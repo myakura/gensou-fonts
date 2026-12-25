@@ -5,6 +5,7 @@ Currently enables only the JP subset of Adobe Source Han Sans & Source Han Serif
 
 import hashlib
 import os
+import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import IntEnum
@@ -52,6 +53,34 @@ type MasterKey = tuple[float, float]
 def compute_sha256(path: Path) -> str:
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def replace_dir_atomic(staging_dir: Path, target_dir: Path, backup_dir: Path) -> None:
+    """
+    Swap `staging_dir` into `target_dir`, keeping `backup_dir` until replacement
+    completes and restoring it on any failure or interruption (`BaseException`).
+    """
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+    had_existing = target_dir.exists()
+    if had_existing:
+        target_dir.replace(backup_dir)
+    replaced = False
+    try:
+        staging_dir.replace(target_dir)
+        replaced = True
+        staging_dir.mkdir(parents=True, exist_ok=True)
+    except BaseException:
+        if (
+            not replaced
+            and had_existing
+            and backup_dir.exists()
+            and not target_dir.exists()
+        ):
+            backup_dir.replace(target_dir)
+        raise
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
 
 
 def verify_source_sha256(path: Path, style: StyleConfig, region: RegionConfig) -> None:

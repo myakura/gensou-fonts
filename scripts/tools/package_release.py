@@ -24,19 +24,20 @@ Usage:
 
 import argparse
 import datetime
-import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 import zipfile
-from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.build.export_static import ManifestEntry, static_manifest_path
+from scripts.build.export_static import (
+    ManifestEntry,
+    load_static_manifest,
+    validate_static_manifest_entries,
+)
 from scripts.config import (
     FONT_VERSION,
     REGIONS,
@@ -47,6 +48,7 @@ from scripts.config import (
     ensure_source_date_epoch,
     ensure_supported_region,
     parse_region_tokens,
+    replace_dir_atomic,
 )
 
 _VERSION_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -130,70 +132,27 @@ def collect_doc_files(repo_root: Path) -> list[tuple[Path, str]]:
     return docs
 
 
-def load_static_manifest(
-    static_dir: Path,
-    style: StyleConfig,
-) -> list[ManifestEntry]:
-    manifest_path = static_manifest_path(static_dir, style)
-    if not manifest_path.exists():
-        raise FileNotFoundError(
-            f"Missing static manifest for '{style.key}': {manifest_path}"
-        )
-    loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(loaded, list):
-        raise TypeError(
-            f"Invalid static manifest for '{style.key}' in {manifest_path}: expected a JSON list."
-        )
-    resolved: list[ManifestEntry] = []
-    for item in loaded:
-        if not isinstance(item, dict) or "ttf_path" not in item:
-            raise ValueError(
-                f"Invalid static manifest entry for '{style.key}' in {manifest_path}: expected object with 'ttf_path'."
-            )
-        raw_path = Path(str(item["ttf_path"]))
-        ttf_path = raw_path if raw_path.is_absolute() else static_dir / raw_path
-        resolved.append(ManifestEntry(**{**item, "ttf_path": ttf_path}))
-    return resolved
-
-
 def _validate_static_manifest_matrix(
     static_manifest: list[ManifestEntry],
     style: StyleConfig,
+    region: RegionConfig | None = None,
 ) -> tuple[int, int]:
     """
-    Validate that `static_manifest` contains every `(wdth, wght)` combination
-    in its `widths` x `weights` matrix exactly once, returning `(n_widths, n_weights)`.
+    Validate that `static_manifest` entries have valid fields, unique paths,
+    and contain every `(wdth, wght)` combination in their `widths` x `weights`
+    matrix exactly once, returning `(n_widths, n_weights)`.
     """
-    widths = sorted({m.wdth for m in static_manifest})
-    weights = sorted({m.wght for m in static_manifest})
-    pair_counts = Counter((m.wdth, m.wght) for m in static_manifest)
-    duplicates = sorted(pair for pair, count in pair_counts.items() if count > 1)
-    missing = [
-        (wdth, wght)
-        for wdth in widths
-        for wght in weights
-        if (wdth, wght) not in pair_counts
-    ]
-    if duplicates or missing:
-        details: list[str] = []
-        if missing:
-            missing_str = ", ".join(
-                f"(wdth={wdth}, wght={wght})" for wdth, wght in missing
-            )
-            details.append(f"missing {len(missing)} pair(s): {missing_str}")
-        if duplicates:
-            dup_str = ", ".join(
-                f"(wdth={wdth}, wght={wght}) x{pair_counts[(wdth, wght)]}"
-                for wdth, wght in duplicates
-            )
-            details.append(f"duplicate pair(s): {dup_str}")
-        expected_total = len(widths) * len(weights)
+    errors, matrix_shape = validate_static_manifest_entries(
+        static_manifest,
+        style,
+        region=region,
+        require_complete_matrix=True,
+    )
+    if errors or matrix_shape is None:
         raise ValueError(
-            f"Invalid static font matrix for '{style.key}': "
-            f"expected {len(widths)} widths × {len(weights)} weights ({expected_total} unique entries), "
-            f"got {len(static_manifest)} ({'; '.join(details)})."
+            f"Invalid static font matrix for '{style.key}': {'; '.join(errors)}."
         )
-    return len(widths), len(weights)
+    return matrix_shape
 
 
 def package_style(
@@ -227,11 +186,16 @@ def package_style(
     if include_static:
         if static_manifest is None:
             static_manifest = load_static_manifest(
-                dist_dir / region.key / "static" / style.key, style
+                dist_dir / region.key / "static" / style.key,
+                style,
+                region=region,
+                require_complete_matrix=True,
             )
         if not static_manifest:
             raise FileNotFoundError(f"Static manifest for '{style.key}' is empty.")
-        matrix_shape = _validate_static_manifest_matrix(static_manifest, style)
+        matrix_shape = _validate_static_manifest_matrix(
+            static_manifest, style, region=region
+        )
         static_ttfs = [m.ttf_path for m in static_manifest]
         missing = [str(p) for p in static_ttfs if not p.exists()]
         if missing:
@@ -357,25 +321,7 @@ def package_region(
             backup_dir = (
                 region_releases_dir / f".{style.key}-{version_tag}.old-{os.getpid()}"
             )
-            if backup_dir.exists():
-                shutil.rmtree(backup_dir)
-            had_existing = style_release_dir.exists()
-            if had_existing:
-                style_release_dir.replace(backup_dir)
-            try:
-                staging_dir.replace(style_release_dir)
-                staging_dir.mkdir(parents=True, exist_ok=True)
-            except Exception:
-                if (
-                    had_existing
-                    and backup_dir.exists()
-                    and not style_release_dir.exists()
-                ):
-                    backup_dir.replace(style_release_dir)
-                raise
-            finally:
-                if backup_dir.exists():
-                    shutil.rmtree(backup_dir)
+            replace_dir_atomic(staging_dir, style_release_dir, backup_dir)
 
         print(
             f"[DONE] {style.label_en} release bundle written to {style_release_dir}/:"
@@ -414,14 +360,17 @@ def main() -> None:
 
     for r_key in region_keys:
         region = REGIONS[r_key]
-        package_region(
-            region=region,
-            style_keys=style_keys,
-            dist_dir=args.dist_dir,
-            releases_base_dir=releases_base_dir,
-            version_tag=version_tag,
-            repo_root=repo_root,
-        )
+        try:
+            package_region(
+                region=region,
+                style_keys=style_keys,
+                dist_dir=args.dist_dir,
+                releases_base_dir=releases_base_dir,
+                version_tag=version_tag,
+                repo_root=repo_root,
+            )
+        except (ValueError, FileNotFoundError, TypeError) as exc:
+            parser.error(str(exc))
 
 
 if __name__ == "__main__":

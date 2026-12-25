@@ -1,11 +1,14 @@
 import contextlib
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.build.export_static import ManifestEntry, export_instances
 from scripts.config import REGIONS, STYLES
@@ -434,6 +437,160 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
             self.assertEqual(
                 [p.name for p in (rel_dir / "jp").iterdir()], ["sans-v0.100"]
             )
+
+    def test_rejects_duplicate_ttf_paths_wrong_owner_and_non_int_coords(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        valid_pairs = [(70, 400), (70, 700), (75, 400), (75, 700)]
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            dist_dir = Path(tmp_str) / "dist"
+            rel_dir = dist_dir / "releases"
+            entries = self._setup_dist(dist_dir, valid_pairs, write_manifest=True)
+            stat_dir = dist_dir / "jp" / "static" / "sans"
+            manifest_path = stat_dir / "manifest-sans.json"
+
+            # All entries pointing to the same TTF path
+            same_path_entries = [
+                replace(e, ttf_path=entries[0].ttf_path) for e in entries
+            ]
+            with self.assertRaisesRegex(ValueError, "duplicate ttf_path"):
+                package_region(
+                    region=REGIONS["jp"],
+                    style_keys=["sans"],
+                    dist_dir=dist_dir,
+                    releases_base_dir=rel_dir,
+                    version_tag="v0.100",
+                    repo_root=repo_root,
+                    static_manifests={"sans": same_path_entries},
+                )
+
+            # Wrong style, wrong region, string wdth, out-of-range wdth on disk
+            bad_disk_cases = [
+                ("wrong_style", {"style": "serif"}, "style"),
+                ("wrong_region", {"region": "kr"}, "region"),
+                ("string_wdth", {"wdth": "10"}, "non-integer"),
+                ("bool_wdth", {"wdth": True}, "non-integer"),
+                ("out_of_range_wdth", {"wdth": 10}, "out-of-range"),
+            ]
+            base_item = {**asdict(entries[0]), "ttf_path": entries[0].ttf_path.name}
+            for label, override, pattern in bad_disk_cases:
+                with self.subTest(case=label):
+                    manifest_path.write_text(
+                        json.dumps([{**base_item, **override}], indent=2),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(ValueError, pattern):
+                        package_region(
+                            region=REGIONS["jp"],
+                            style_keys=["sans"],
+                            dist_dir=dist_dir,
+                            releases_base_dir=rel_dir,
+                            version_tag="v0.100",
+                            repo_root=repo_root,
+                        )
+
+    def test_swap_interruption_restores_bundle_and_keeps_backup_if_rollback_fails(
+        self,
+    ) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        pairs = [(75, 400)]
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            dist_dir = Path(tmp_str) / "dist"
+            rel_dir = dist_dir / "releases"
+            self._setup_dist(dist_dir, pairs, write_manifest=True)
+            package_region(
+                region=REGIONS["jp"],
+                style_keys=["sans"],
+                dist_dir=dist_dir,
+                releases_base_dir=rel_dir,
+                version_tag="v0.100",
+                repo_root=repo_root,
+            )
+            bundle_dir = rel_dir / "jp" / "sans-v0.100"
+            before_files = {
+                p.name: p.read_bytes() for p in sorted(bundle_dir.iterdir())
+            }
+
+            orig_replace = Path.replace
+            calls = 0
+
+            def _interrupt_on_swap(self_path: Path, target: Path) -> Path:
+                nonlocal calls
+                if self_path == bundle_dir or target == bundle_dir:
+                    calls += 1
+                    if target == bundle_dir and calls == 2:
+                        raise KeyboardInterrupt("Simulated Ctrl-C mid-swap")
+                return orig_replace(self_path, target)
+
+            with (
+                patch.object(Path, "replace", _interrupt_on_swap),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                package_region(
+                    region=REGIONS["jp"],
+                    style_keys=["sans"],
+                    dist_dir=dist_dir,
+                    releases_base_dir=rel_dir,
+                    version_tag="v0.100",
+                    repo_root=repo_root,
+                )
+
+            self.assertTrue(bundle_dir.exists())
+            after_files = {p.name: p.read_bytes() for p in sorted(bundle_dir.iterdir())}
+            self.assertEqual(after_files, before_files)
+
+            # If rollback itself fails, backup_dir must NOT be deleted in a finally block
+            calls = 0
+
+            def _fail_swap_and_rollback(self_path: Path, target: Path) -> Path:
+                nonlocal calls
+                if self_path == bundle_dir or target == bundle_dir:
+                    calls += 1
+                    if calls == 2:
+                        raise OSError("Simulated swap failure")
+                    if calls == 3:
+                        raise OSError("Simulated rollback failure")
+                return orig_replace(self_path, target)
+
+            with (
+                patch.object(Path, "replace", _fail_swap_and_rollback),
+                self.assertRaisesRegex(OSError, "Simulated rollback failure"),
+            ):
+                package_region(
+                    region=REGIONS["jp"],
+                    style_keys=["sans"],
+                    dist_dir=dist_dir,
+                    releases_base_dir=rel_dir,
+                    version_tag="v0.100",
+                    repo_root=repo_root,
+                )
+
+            backups = list((rel_dir / "jp").glob(".sans-v0.100.old-*"))
+            self.assertEqual(len(backups), 1)
+            backup_files = {
+                p.name: p.read_bytes() for p in sorted(backups[0].iterdir())
+            }
+            self.assertEqual(backup_files, before_files)
+
+    def test_cli_formats_missing_build_error_without_traceback(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        pkg_script = str(repo_root / "scripts" / "tools" / "package_release.py")
+        with tempfile.TemporaryDirectory() as tmp_str:
+            res = subprocess.run(
+                [sys.executable, pkg_script, "--dist-dir", tmp_str, "--style", "sans"],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 2, msg=res.stderr)
+            self.assertNotIn("Traceback", res.stderr)
+            self.assertIn("Missing Variable Font", res.stderr)
 
 
 if __name__ == "__main__":

@@ -20,10 +20,10 @@ import argparse
 import json
 import multiprocessing as mp
 import os
-import shutil
 import sys
 import tempfile
 import time
+from collections import Counter
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TypedDict
@@ -40,6 +40,8 @@ from scripts.config import (
     OFL_LICENSE_URL,
     REGIONS,
     STYLES,
+    VF_MASTER_WEIGHTS,
+    VF_MASTER_WIDTHS,
     WEIGHT_META,
     WIDTH_META,
     RegionConfig,
@@ -49,6 +51,7 @@ from scripts.config import (
     ensure_supported_region,
     parse_int_tokens,
     parse_region_tokens,
+    replace_dir_atomic,
 )
 
 
@@ -350,6 +353,255 @@ def static_manifest_path(static_dir: Path, style: StyleConfig) -> Path:
     return static_dir / f"manifest-{style.key}.json"
 
 
+def _is_strict_int(val: object) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _format_coord_pairs(pairs: list[tuple[int, int]]) -> str:
+    return ", ".join(f"(wdth={wdth}, wght={wght})" for wdth, wght in pairs)
+
+
+def _check_manifest_axis_values(
+    axis_name: str,
+    actual_values: set[int],
+    expected_values: set[int],
+    errors: list[str],
+) -> None:
+    missing = sorted(expected_values - actual_values)
+    if missing:
+        formatted = ", ".join(f"{axis_name}={v}" for v in missing)
+        errors.append(
+            f"Static manifest missing expected {axis_name} value(s): {formatted}"
+        )
+    unexpected = sorted(actual_values - expected_values)
+    if unexpected:
+        formatted = ", ".join(f"{axis_name}={v}" for v in unexpected)
+        errors.append(
+            f"Static manifest contains unexpected {axis_name} value(s): {formatted}"
+        )
+
+
+def validate_static_manifest_entries(
+    static_manifest: list[ManifestEntry],
+    style: StyleConfig,
+    region: RegionConfig | None = None,
+    *,
+    require_complete_matrix: bool = False,
+    expected_wdth: list[int] | None = None,
+    expected_wght: list[int] | None = None,
+) -> tuple[list[str], tuple[int, int] | None]:
+    """
+    Validate static manifest entries for field types, region/style ownership,
+    axis bounds, path uniqueness, coordinate-pair uniqueness, and optional
+    matrix/expected-axis completeness.
+
+    Returns `(errors, matrix_shape)` where `matrix_shape` is `(n_widths, n_weights)`
+    when valid coordinate pairs exist and `None` otherwise.
+    """
+    errors: list[str] = []
+    min_wdth, max_wdth = int(min(VF_MASTER_WIDTHS)), int(max(VF_MASTER_WIDTHS))
+    min_wght, max_wght = int(min(VF_MASTER_WEIGHTS)), int(max(VF_MASTER_WEIGHTS))
+
+    valid_coord_entries: list[ManifestEntry] = []
+    valid_path_entries: list[ManifestEntry] = []
+
+    for idx, entry in enumerate(static_manifest):
+        if not isinstance(entry, ManifestEntry):
+            errors.append(
+                f"Static manifest entry #{idx} must be a ManifestEntry, got {type(entry).__name__}"
+            )
+            continue
+        if not isinstance(entry.region, str) or not entry.region.strip():
+            errors.append(
+                f"Static manifest entry #{idx} has invalid region {entry.region!r}"
+            )
+        elif region is not None and entry.region != region.key:
+            errors.append(
+                f"Static manifest entry #{idx} has region {entry.region!r}, expected {region.key!r}"
+            )
+        if not isinstance(entry.style, str) or not entry.style.strip():
+            errors.append(
+                f"Static manifest entry #{idx} has invalid style {entry.style!r}"
+            )
+        elif entry.style != style.key:
+            errors.append(
+                f"Static manifest entry #{idx} has style {entry.style!r}, expected {style.key!r}"
+            )
+        for field_name in ("ps_name", "full_name_en", "full_name_local"):
+            val = getattr(entry, field_name)
+            if not isinstance(val, str) or not val.strip():
+                errors.append(
+                    f"Static manifest entry #{idx} has invalid {field_name} {val!r}"
+                )
+        if not _is_strict_int(entry.ttf_kb) or entry.ttf_kb < 0:
+            errors.append(
+                f"Static manifest entry #{idx} has invalid ttf_kb {entry.ttf_kb!r}"
+            )
+        if isinstance(entry.ttf_path, Path) and str(entry.ttf_path):
+            valid_path_entries.append(entry)
+        else:
+            errors.append(
+                f"Static manifest entry #{idx} has invalid ttf_path {entry.ttf_path!r}"
+            )
+        if _is_strict_int(entry.wdth) and _is_strict_int(entry.wght):
+            valid_coord_entries.append(entry)
+        else:
+            errors.append(
+                f"Static manifest entry #{idx} has non-integer coordinates "
+                f"(wdth={entry.wdth!r}, wght={entry.wght!r})"
+            )
+
+    path_counts = Counter(m.ttf_path.resolve() for m in valid_path_entries)
+    duplicate_paths = [
+        f"{p.name} x{count}"
+        for p, count in sorted(path_counts.items(), key=lambda kv: str(kv[0]))
+        if count > 1
+    ]
+    if duplicate_paths:
+        errors.append(
+            f"Static manifest contains duplicate ttf_path(s): {', '.join(duplicate_paths)}"
+        )
+
+    pair_counts = Counter((m.wdth, m.wght) for m in valid_coord_entries)
+    duplicate_items = [
+        f"(wdth={wdth}, wght={wght}) x{count}"
+        for (wdth, wght), count in sorted(pair_counts.items())
+        if count > 1
+    ]
+    if duplicate_items:
+        errors.append(
+            f"Static manifest contains duplicate pair(s): {', '.join(duplicate_items)}"
+        )
+
+    actual_pairs = set(pair_counts)
+    out_of_range_pairs = sorted(
+        (d, w)
+        for d, w in actual_pairs
+        if not (min_wdth <= d <= max_wdth and min_wght <= w <= max_wght)
+    )
+    if out_of_range_pairs:
+        errors.append(
+            f"Static manifest contains out-of-range coordinate pair(s) "
+            f"(supported wdth {min_wdth}-{max_wdth}, wght {min_wght}-{max_wght}): "
+            f"{_format_coord_pairs(out_of_range_pairs)}"
+        )
+
+    if expected_wdth is not None and expected_wght is not None:
+        expected_pairs = {(d, w) for d in expected_wdth for w in expected_wght}
+        missing_pairs = sorted(expected_pairs - actual_pairs)
+        if missing_pairs:
+            errors.append(
+                f"Static manifest missing expected coordinate pair(s): "
+                f"{_format_coord_pairs(missing_pairs)}"
+            )
+        unexpected_pairs = sorted(actual_pairs - expected_pairs)
+        if unexpected_pairs:
+            errors.append(
+                f"Static manifest contains unexpected coordinate pair(s): "
+                f"{_format_coord_pairs(unexpected_pairs)}"
+            )
+    elif expected_wdth is not None:
+        _check_manifest_axis_values(
+            "wdth", {d for d, _ in actual_pairs}, set(expected_wdth), errors
+        )
+    elif expected_wght is not None:
+        _check_manifest_axis_values(
+            "wght", {w for _, w in actual_pairs}, set(expected_wght), errors
+        )
+
+    widths = sorted({d for d, _ in actual_pairs})
+    weights = sorted({w for _, w in actual_pairs})
+    if require_complete_matrix and actual_pairs:
+        missing_matrix_pairs = [
+            (wdth, wght)
+            for wdth in widths
+            for wght in weights
+            if (wdth, wght) not in pair_counts
+        ]
+        if missing_matrix_pairs:
+            errors.append(
+                f"Static manifest matrix missing {len(missing_matrix_pairs)} pair(s): "
+                f"{_format_coord_pairs(missing_matrix_pairs)}"
+            )
+
+    matrix_shape = (len(widths), len(weights)) if actual_pairs else None
+    return errors, matrix_shape
+
+
+_REQUIRED_MANIFEST_KEYS = frozenset(
+    {
+        "region",
+        "style",
+        "ps_name",
+        "full_name_en",
+        "full_name_local",
+        "wdth",
+        "wght",
+        "ttf_path",
+        "ttf_kb",
+    }
+)
+
+
+def load_static_manifest(
+    static_dir: Path,
+    style: StyleConfig,
+    region: RegionConfig | None = None,
+    *,
+    require_complete_matrix: bool = False,
+) -> list[ManifestEntry]:
+    manifest_path = static_manifest_path(static_dir, style)
+    if not manifest_path.exists():
+        raise FileNotFoundError(
+            f"Missing static manifest for '{style.key}': {manifest_path}"
+        )
+    loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(loaded, list):
+        raise TypeError(
+            f"Invalid static manifest for '{style.key}' in {manifest_path}: expected a JSON list."
+        )
+    resolved: list[ManifestEntry] = []
+    for idx, item in enumerate(loaded):
+        if not isinstance(item, dict):
+            raise ValueError(  # noqa: TRY004 — manifest schema errors consistently raise ValueError
+                f"Invalid static manifest entry #{idx} for '{style.key}' in {manifest_path}: expected object."
+            )
+        missing_keys = sorted(_REQUIRED_MANIFEST_KEYS - set(item.keys()))
+        if missing_keys:
+            raise ValueError(
+                f"Invalid static manifest entry #{idx} for '{style.key}' in {manifest_path}: "
+                f"missing required key(s) {missing_keys}."
+            )
+        extra_keys = sorted(set(item.keys()) - _REQUIRED_MANIFEST_KEYS)
+        if extra_keys:
+            raise ValueError(
+                f"Invalid static manifest entry #{idx} for '{style.key}' in {manifest_path}: "
+                f"unexpected key(s) {extra_keys}."
+            )
+        raw_ttf_path = item["ttf_path"]
+        if not isinstance(raw_ttf_path, str) or not raw_ttf_path.strip():
+            raise ValueError(
+                f"Invalid static manifest entry #{idx} for '{style.key}' in {manifest_path}: "
+                f"ttf_path must be a non-empty string."
+            )
+        raw_path = Path(raw_ttf_path)
+        ttf_path = raw_path if raw_path.is_absolute() else static_dir / raw_path
+        resolved.append(ManifestEntry(**{**item, "ttf_path": ttf_path}))
+    if resolved:
+        entry_errors, _ = validate_static_manifest_entries(
+            resolved,
+            style,
+            region=region,
+            require_complete_matrix=require_complete_matrix,
+        )
+        if entry_errors:
+            raise ValueError(
+                f"Invalid static manifest for '{style.key}' in {manifest_path}: "
+                + "; ".join(entry_errors)
+            )
+    return resolved
+
+
 def export_instances(
     vf_path: Path,
     region: RegionConfig,
@@ -419,20 +671,7 @@ def export_instances(
         )
 
         backup_dir = out_dir.parent / f".{out_dir.name}.old-{os.getpid()}"
-        if backup_dir.exists():
-            shutil.rmtree(backup_dir)
-        had_existing = out_dir.exists()
-        if had_existing:
-            out_dir.replace(backup_dir)
-        try:
-            stage_dir.replace(out_dir)
-            stage_dir.mkdir(parents=True, exist_ok=True)
-        except Exception:
-            if had_existing and backup_dir.exists() and not out_dir.exists():
-                backup_dir.replace(out_dir)
-            raise
-        if backup_dir.exists():
-            shutil.rmtree(backup_dir)
+        replace_dir_atomic(stage_dir, out_dir, backup_dir)
 
     return manifest
 
@@ -488,11 +727,14 @@ def main() -> None:
             _, family_ps, _ = style.family_names(region)
             vf_path = args.dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
             static_out_dir = args.dist_dir / region.key / "static" / style.key
-            total += len(
-                export_instances(
-                    vf_path, region, style, wdth_list, wght_list, static_out_dir
+            try:
+                total += len(
+                    export_instances(
+                        vf_path, region, style, wdth_list, wght_list, static_out_dir
+                    )
                 )
-            )
+            except (ValueError, FileNotFoundError) as exc:
+                parser.error(str(exc))
 
     print(f"\nDone! Exported {total} static font instances.")
 
