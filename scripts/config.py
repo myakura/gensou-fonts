@@ -266,6 +266,13 @@ class StyleConfig:
     def source_path(self, sources_dir: Path, region: RegionConfig) -> Path:
         return sources_dir / region.key / self.source_filename(region)
 
+    def vf_filename(self, region: RegionConfig) -> str:
+        _, family_ps, _ = self.family_names(region)
+        return f"{family_ps}-VF.ttf"
+
+    def vf_path(self, dist_dir: Path, region: RegionConfig) -> Path:
+        return dist_dir / region.key / "variable" / self.vf_filename(region)
+
     def source_url(self, region: RegionConfig) -> str:
         fname = self.source_filename(region)
         return (

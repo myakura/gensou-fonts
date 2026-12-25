@@ -800,8 +800,7 @@ def main() -> None:
         region = REGIONS[r_key]
         for s_key in style_keys:
             style = STYLES[s_key]
-            _, family_ps, _ = style.family_names(region)
-            vf_path = args.dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+            vf_path = style.vf_path(args.dist_dir, region)
             static_out_dir = args.dist_dir / region.key / "static" / style.key
             try:
                 total += len(

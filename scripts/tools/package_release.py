@@ -196,7 +196,7 @@ def package_style(
     assets: list[ReleaseAsset] = []
     _, family_ps, _ = style.family_names(region)
 
-    f_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+    f_path = style.vf_path(dist_dir, region)
     if not f_path.exists():
         raise FileNotFoundError(f"Missing Variable Font for '{style.key}': {f_path}")
     vf_sha256 = compute_sha256(f_path)

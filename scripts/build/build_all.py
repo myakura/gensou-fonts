@@ -124,7 +124,7 @@ def main() -> None:
             except ValueError as exc:
                 parser.error(str(exc))
             _, family_ps, _ = style.family_names(region)
-            out_ttf = args.out_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+            out_ttf = style.vf_path(args.out_dir, region)
 
             print(
                 f"\n=== Building {family_ps} Variable Font ({region.code} / {style.label_en}) ==="

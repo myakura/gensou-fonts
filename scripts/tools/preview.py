@@ -310,10 +310,9 @@ def render_glyph_diff(
     region = REGIONS[region_key]
     ensure_supported_region(region)
     style = STYLES[style_key]
-    _, family_ps, _ = style.family_names(region)
 
     src_path = style.source_path(sources_dir, region)
-    vf_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+    vf_path = style.vf_path(dist_dir, region)
     if not src_path.exists():
         raise FileNotFoundError(f"Missing upstream source font: {src_path}")
     if not vf_path.exists():
@@ -433,9 +432,8 @@ def render_line_specimen(
     region = REGIONS[region_key]
     ensure_supported_region(region)
     style = STYLES[style_key]
-    _, family_ps, _ = style.family_names(region)
 
-    vf_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+    vf_path = style.vf_path(dist_dir, region)
     if not vf_path.exists():
         raise FileNotFoundError(f"Missing built Variable Font: {vf_path}")
     validate_output_path(out_path, (vf_path,))

@@ -55,7 +55,7 @@ def verify_static_fonts(
             m.ttf_path for m in static_manifest if isinstance(m.ttf_path, Path)
         ]
         manifest_errors_start = len(errors)
-        vf_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+        vf_path = style.vf_path(dist_dir, region)
         expected_vf_sha = compute_sha256(vf_path) if vf_path.exists() else None
         manifest_errors, _ = validate_static_manifest_entries(
             static_manifest,

@@ -370,7 +370,7 @@ def verify_style(
     ensure_supported_region(region)
     _, family_ps, _ = style.family_names(region)
     src_path = style.source_path(sources_dir, region)
-    vf_path = dist_dir / region.key / "variable" / f"{family_ps}-VF.ttf"
+    vf_path = style.vf_path(dist_dir, region)
     errors: list[str] = []
 
     print(f"\n=== Verifying {family_ps} ({region.code} / {style.label_en}) ===")
