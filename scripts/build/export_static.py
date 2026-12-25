@@ -758,7 +758,11 @@ def export_instances(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Export static condensed font families from GenSou Variable Fonts.",
+        description=(
+            "Export static condensed font families from GenSou Variable Fonts. "
+            "Replaces existing files in the target output directory "
+            "(dist/<region>/static/<style>/ by default); pass --out-dir to write custom presets elsewhere."
+        ),
         suggest_on_error=True,
     )
     parser.add_argument(
@@ -788,6 +792,15 @@ def main() -> None:
         default=Path("dist"),
         help="Base distribution directory (default: dist)",
     )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Optional custom output directory (requires a single --region and --style; "
+            "replaces existing files in that directory without touching dist/<region>/static/<style>/)"
+        ),
+    )
     args = parser.parse_args()
 
     try:
@@ -798,6 +811,8 @@ def main() -> None:
     except ValueError as exc:
         parser.error(str(exc))
     style_keys = list(STYLES.keys()) if args.style == "all" else [args.style]
+    if args.out_dir is not None and (len(region_keys) != 1 or len(style_keys) != 1):
+        parser.error("--out-dir requires a single --region and --style")
 
     total = 0
     for r_key in region_keys:
@@ -805,7 +820,11 @@ def main() -> None:
         for s_key in style_keys:
             style = STYLES[s_key]
             vf_path = style.vf_path(args.dist_dir, region)
-            static_out_dir = args.dist_dir / region.key / "static" / style.key
+            static_out_dir = (
+                args.out_dir
+                if args.out_dir is not None
+                else args.dist_dir / region.key / "static" / style.key
+            )
             try:
                 total += len(
                     export_instances(

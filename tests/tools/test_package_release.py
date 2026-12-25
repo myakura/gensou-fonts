@@ -13,7 +13,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.build.export_static import ManifestEntry, export_instances
-from scripts.config import FONT_VERSION, REGIONS, STYLES, compute_sha256
+from scripts.config import (
+    DEFAULT_STATIC_WEIGHTS,
+    DEFAULT_STATIC_WIDTHS,
+    FONT_VERSION,
+    REGIONS,
+    STYLES,
+    compute_sha256,
+)
 from scripts.tools.package_release import (
     REQUIRED_RELEASE_DOCS,
     collect_doc_files,
@@ -88,6 +95,7 @@ class CollectDocFilesTest(unittest.TestCase):
                 releases_base_dir=rel_dir,
                 version_tag="v0.100",
                 repo_root=repo_root,
+                allow_custom_matrix=True,
             )["sans"]
             bundle_dir = rel_dir / "jp" / "sans-v0.100"
             for asset in assets:
@@ -128,6 +136,7 @@ class CollectDocFilesTest(unittest.TestCase):
                 releases_base_dir=rel_dir,
                 version_tag="v0.100",
                 repo_root=repo_root,
+                allow_custom_matrix=True,
             )["sans"]
             bundle_dir = rel_dir / "jp" / "sans-v0.100"
             verify_staged_release_bundle(bundle_dir, assets, static_manifest=entries)
@@ -193,6 +202,7 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
                     releases_base_dir=rel_dir,
                     version_tag="v0.100",
                     repo_root=repo_root,
+                    allow_custom_matrix=True,
                 )
 
     def test_export_instances_writes_manifest_and_extra_ttf_is_not_packed(self) -> None:
@@ -232,6 +242,7 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
                 releases_base_dir=rel_dir,
                 version_tag="v0.100",
                 repo_root=repo_root,
+                allow_custom_matrix=True,
             )
 
             bundle_dir = rel_dir / "jp" / "sans-v0.100"
@@ -288,6 +299,7 @@ class PackageReleaseManifestAndRegionTest(unittest.TestCase):
                     releases_base_dir=rel_dir,
                     version_tag="v0.100",
                     repo_root=repo_root,
+                    allow_custom_matrix=True,
                 )
 
 
@@ -410,6 +422,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                             version_tag="v0.100",
                             repo_root=repo_root,
                             static_manifests=manifests,
+                            allow_custom_matrix=True,
                         )
                     msg = str(ctx.exception)
                     for pat in patterns:
@@ -446,6 +459,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                         version_tag="v0.100",
                         repo_root=repo_root,
                         static_manifests=manifests,
+                        allow_custom_matrix=True,
                     )
                     static_asset = res["sans"][-1]
                     self.assertIn(
@@ -480,6 +494,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                 releases_base_dir=rel_dir,
                 version_tag="v0.100",
                 repo_root=repo_root,
+                allow_custom_matrix=True,
             )
 
             bundle_dir = rel_dir / "jp" / "sans-v0.100"
@@ -497,6 +512,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                     version_tag="v0.100",
                     repo_root=repo_root,
                     static_manifests={"sans": entries[:-1]},
+                    allow_custom_matrix=True,
                 )
 
             after_supplied = {
@@ -524,6 +540,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                     releases_base_dir=rel_dir,
                     version_tag="v0.100",
                     repo_root=repo_root,
+                    allow_custom_matrix=True,
                 )
 
             after_disk = {p.name: p.read_bytes() for p in sorted(bundle_dir.iterdir())}
@@ -558,6 +575,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                     version_tag="v0.100",
                     repo_root=repo_root,
                     static_manifests={"sans": same_path_entries},
+                    allow_custom_matrix=True,
                 )
 
             # Wrong style, wrong region, string wdth, out-of-range wdth on disk
@@ -583,6 +601,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                             releases_base_dir=rel_dir,
                             version_tag="v0.100",
                             repo_root=repo_root,
+                            allow_custom_matrix=True,
                         )
 
     def test_swap_interruption_restores_bundle_and_keeps_backup_if_rollback_fails(
@@ -604,6 +623,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                 releases_base_dir=rel_dir,
                 version_tag="v0.100",
                 repo_root=repo_root,
+                allow_custom_matrix=True,
             )
             bundle_dir = rel_dir / "jp" / "sans-v0.100"
             before_files = {
@@ -632,6 +652,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                     releases_base_dir=rel_dir,
                     version_tag="v0.100",
                     repo_root=repo_root,
+                    allow_custom_matrix=True,
                 )
 
             self.assertTrue(bundle_dir.exists())
@@ -662,6 +683,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                     releases_base_dir=rel_dir,
                     version_tag="v0.100",
                     repo_root=repo_root,
+                    allow_custom_matrix=True,
                 )
 
             backups = list((rel_dir / "jp").glob(".sans-v0.100.old-*"))
@@ -711,6 +733,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                     releases_base_dir=rel_dir,
                     version_tag="v0.100",
                     repo_root=repo_root,
+                    allow_custom_matrix=True,
                 )
 
             # Restore VF, test font_version mismatch
@@ -725,6 +748,7 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                     version_tag="v0.100",
                     repo_root=repo_root,
                     static_manifests={"sans": bad_ver},
+                    allow_custom_matrix=True,
                 )
 
             # Legacy manifest missing vf_sha256/font_version is rejected for packaging
@@ -743,7 +767,85 @@ class StaticManifestMatrixValidationTest(unittest.TestCase):
                     releases_base_dir=rel_dir,
                     version_tag="v0.100",
                     repo_root=repo_root,
+                    allow_custom_matrix=True,
                 )
+
+    def test_requires_default_16_font_matrix_unless_allow_custom_matrix_is_set(
+        self,
+    ) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        pkg_script = str(repo_root / "scripts" / "tools" / "package_release.py")
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            dist_dir = Path(tmp_str) / "dist"
+            rel_dir = dist_dir / "releases"
+            self._setup_dist(
+                dist_dir, [(94, 250), (94, 300), (94, 600)], write_manifest=True
+            )
+
+            with self.assertRaisesRegex(
+                ValueError, r"missing expected coordinate pair\(s\)"
+            ):
+                package_region(
+                    region=REGIONS["jp"],
+                    style_keys=["sans"],
+                    dist_dir=dist_dir,
+                    releases_base_dir=rel_dir,
+                    version_tag="v0.100",
+                    repo_root=repo_root,
+                )
+
+            # CLI rejects custom matrix by default and accepts it with --allow-custom-matrix
+            res_default = subprocess.run(
+                [
+                    sys.executable,
+                    pkg_script,
+                    "--dist-dir",
+                    str(dist_dir),
+                    "--style",
+                    "sans",
+                ],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_default.returncode, 2, msg=res_default.stderr)
+            self.assertNotIn("Traceback", res_default.stderr)
+
+            res_custom = subprocess.run(
+                [
+                    sys.executable,
+                    pkg_script,
+                    "--dist-dir",
+                    str(dist_dir),
+                    "--style",
+                    "sans",
+                    "--allow-custom-matrix",
+                ],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_custom.returncode, 0, msg=res_custom.stderr)
+
+            # Full default 4x4 matrix succeeds without --allow-custom-matrix
+            default_pairs = [
+                (d, w) for d in DEFAULT_STATIC_WIDTHS for w in DEFAULT_STATIC_WEIGHTS
+            ]
+            self._setup_dist(dist_dir, default_pairs, write_manifest=True)
+            res_16 = package_region(
+                region=REGIONS["jp"],
+                style_keys=["sans"],
+                dist_dir=dist_dir,
+                releases_base_dir=rel_dir,
+                version_tag="v0.100",
+                repo_root=repo_root,
+            )
+            self.assertIn("4 widths × 4 weights", res_16["sans"][-1].description)
 
 
 if __name__ == "__main__":

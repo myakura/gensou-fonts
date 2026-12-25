@@ -187,6 +187,85 @@ class ExportStaticAtomicSwapTest(unittest.TestCase):
             self.assertEqual((target / "old.txt").read_text(encoding="utf-8"), "old")
             self.assertFalse(backup.exists())
 
+    def test_cli_out_dir_preserves_default_static_dir_and_rejects_multi_style(
+        self,
+    ) -> None:
+        import sys
+
+        from scripts.build import export_static
+
+        with (
+            tempfile.TemporaryDirectory() as tmp_str,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            tmp_dir = Path(tmp_str)
+            dist_dir = tmp_dir / "dist"
+            vf_path = STYLES["sans"].vf_path(dist_dir, REGIONS["jp"])
+            vf_path.parent.mkdir(parents=True, exist_ok=True)
+            write_tiny_vf(vf_path)
+
+            default_dir = dist_dir / "jp" / "static" / "sans"
+            export_instances(
+                vf_path=vf_path,
+                region=REGIONS["jp"],
+                style=STYLES["sans"],
+                wdth_list=[70],
+                wght_list=[400],
+                out_dir=default_dir,
+                workers=1,
+            )
+            custom_dir = tmp_dir / "custom_narrow"
+            with patch.object(
+                sys,
+                "argv",
+                [
+                    "export_static.py",
+                    "--region",
+                    "jp",
+                    "--style",
+                    "sans",
+                    "--wdth",
+                    "94",
+                    "--wght",
+                    "400",
+                    "--dist-dir",
+                    str(dist_dir),
+                    "--out-dir",
+                    str(custom_dir),
+                ],
+            ):
+                export_static.main()
+
+            self.assertEqual(
+                sorted(p.name for p in default_dir.glob("*.ttf")),
+                ["GenSouSansJPExtraCond-Regular.ttf"],
+            )
+            self.assertEqual(
+                sorted(p.name for p in custom_dir.glob("*.ttf")),
+                ["GenSouSansJPNarrow-Regular.ttf"],
+            )
+
+            with (
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "export_static.py",
+                        "--region",
+                        "jp",
+                        "--style",
+                        "all",
+                        "--out-dir",
+                        str(custom_dir),
+                    ],
+                ),
+                contextlib.redirect_stderr(io.StringIO()) as err_buf,
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    export_static.main()
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn("--out-dir", err_buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -167,6 +167,7 @@ class PipelineContractsTest(unittest.TestCase):
                                 style.key: [existing_entry, missing_entry]
                             },
                             include_static=True,
+                            allow_custom_matrix=True,
                         )
 
                     valid_manifest: list[ManifestEntry] = [existing_entry]
@@ -179,6 +180,7 @@ class PipelineContractsTest(unittest.TestCase):
                         repo_root,
                         {style.key: valid_manifest},
                         True,
+                        allow_custom_matrix=True,
                     )
                     res2 = package_region(
                         region,

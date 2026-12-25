@@ -39,6 +39,8 @@ from scripts.build.export_static import (
     validate_static_manifest_entries,
 )
 from scripts.config import (
+    DEFAULT_STATIC_WEIGHTS,
+    DEFAULT_STATIC_WIDTHS,
     FONT_VERSION,
     REGIONS,
     STYLES,
@@ -151,18 +153,20 @@ def _validate_static_manifest_matrix(
     expected_vf_sha256: str | None = None,
     expected_font_version: str | None = None,
     require_vf_provenance: bool = False,
+    allow_custom_matrix: bool = False,
 ) -> tuple[int, int]:
     """
-    Validate that `static_manifest` entries have valid fields, unique paths,
-    matching source VF provenance when required, and contain every
-    `(wdth, wght)` combination in their `widths` x `weights` matrix exactly
-    once, returning `(n_widths, n_weights)`.
+    Validate static manifest entries against the default 16-font release matrix
+    (or any complete `widths` x `weights` matrix when `allow_custom_matrix` is
+    true), returning `(n_widths, n_weights)`.
     """
     errors, matrix_shape = validate_static_manifest_entries(
         static_manifest,
         style,
         region=region,
         require_complete_matrix=True,
+        expected_wdth=None if allow_custom_matrix else DEFAULT_STATIC_WIDTHS,
+        expected_wght=None if allow_custom_matrix else DEFAULT_STATIC_WEIGHTS,
         expected_vf_sha256=expected_vf_sha256,
         expected_font_version=expected_font_version,
         require_vf_provenance=require_vf_provenance,
@@ -183,13 +187,15 @@ def package_style(
     repo_root: Path,
     static_manifest: list[ManifestEntry] | None = None,
     include_static: bool = True,
+    allow_custom_matrix: bool = False,
 ) -> list[ReleaseAsset]:
     """
     Package Variable (and, when `include_static` is true, Static) release ZIPs for a style.
 
-    When `include_static` is enabled, the supplied or on-disk static manifest must be
-    non-empty, contain every `wdth` x `wght` combination in its matrix exactly once, and
-    reference existing `.ttf` files.
+    When `include_static` is enabled, the supplied or on-disk static manifest must match
+    the default release width x weight matrix (or any complete matrix when
+    `allow_custom_matrix` is true), match the current VF SHA-256 and `FONT_VERSION`,
+    and reference existing `.ttf` files.
     """
     doc_files = collect_doc_files(repo_root)
     ofl_inline = [("OFL.txt", render_style_ofl_text(repo_root, style))]
@@ -217,6 +223,7 @@ def package_style(
             expected_vf_sha256=vf_sha256,
             expected_font_version=FONT_VERSION,
             require_vf_provenance=True,
+            allow_custom_matrix=allow_custom_matrix,
         )
         static_ttfs = [m.ttf_path for m in static_manifest]
         missing = [str(p) for p in static_ttfs if not p.exists()]
@@ -370,6 +377,7 @@ def package_region(
     repo_root: Path,
     static_manifests: dict[str, list[ManifestEntry]] | None = None,
     include_static: bool = True,
+    allow_custom_matrix: bool = False,
 ) -> dict[str, list[ReleaseAsset]]:
     ensure_supported_region(region)
     version_tag = validate_version_tag(version_tag)
@@ -404,6 +412,7 @@ def package_region(
                 repo_root=repo_root,
                 static_manifest=style_manifest,
                 include_static=include_static,
+                allow_custom_matrix=allow_custom_matrix,
             )
 
             sha_text = "\n".join(f"{a.sha256}  {a.filename}" for a in assets) + "\n"
@@ -447,6 +456,11 @@ def main() -> None:
     parser.add_argument("--style", choices=[*STYLES.keys(), "all"], default="all")
     parser.add_argument("--dist-dir", type=Path, default=Path("dist"))
     parser.add_argument("--version", default=f"v{FONT_VERSION}")
+    parser.add_argument(
+        "--allow-custom-matrix",
+        action="store_true",
+        help="Allow packaging a non-default static width x weight matrix instead of the default 16-font release matrix",
+    )
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -468,6 +482,7 @@ def main() -> None:
                 releases_base_dir=releases_base_dir,
                 version_tag=version_tag,
                 repo_root=repo_root,
+                allow_custom_matrix=args.allow_custom_matrix,
             )
         except (ValueError, FileNotFoundError, TypeError) as exc:
             parser.error(str(exc))
