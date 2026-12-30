@@ -29,6 +29,7 @@ import re
 import sys
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -232,37 +233,43 @@ def package_style(
                 f"Missing static font file(s) referenced in manifest for '{style.key}': {missing}"
             )
 
-    def _pack_bundle(kind: str, desc: str, font_paths: list[Path]) -> None:
+    bundle_specs: list[tuple[str, str, list[Path]]] = [
+        (
+            "Variable",
+            "Variable / バリアブルフォント (`wght: 250–900`, `wdth: 70–100`, `.ttf`)",
+            [f_path],
+        )
+    ]
+    if include_static:
+        assert matrix_shape is not None
+        n_widths, n_weights = matrix_shape
+        bundle_specs.append(
+            (
+                "Static",
+                f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
+                static_ttfs,
+            )
+        )
+
+    def _pack_bundle(spec: tuple[str, str, list[Path]]) -> ReleaseAsset:
+        kind, desc, font_paths = spec
         stem = f"{family_ps}-{kind}-{version_tag}"
         zip_path = style_release_dir / f"{stem}.zip"
         files = [*doc_files, *((p, p.name) for p in font_paths)]
         size_b, sha = create_zip_archive(zip_path, stem, files, inline_texts=ofl_inline)
-        print(
-            f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}..."
-        )
-        assets.append(
-            ReleaseAsset(
-                filename=zip_path.name,
-                kind=kind,
-                description=desc,
-                size_mb=format_size_mb(size_b),
-                sha256=sha,
-            )
+        return ReleaseAsset(
+            filename=zip_path.name,
+            kind=kind,
+            description=desc,
+            size_mb=format_size_mb(size_b),
+            sha256=sha,
         )
 
-    _pack_bundle(
-        "Variable",
-        "Variable / バリアブルフォント (`wght: 250–900`, `wdth: 70–100`, `.ttf`)",
-        [f_path],
-    )
-    if include_static:
-        assert matrix_shape is not None
-        n_widths, n_weights = matrix_shape
-        _pack_bundle(
-            "Static",
-            f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
-            static_ttfs,
-        )
+    if len(bundle_specs) > 1:
+        with ThreadPoolExecutor(max_workers=len(bundle_specs)) as pool:
+            assets.extend(pool.map(_pack_bundle, bundle_specs))
+    else:
+        assets.append(_pack_bundle(bundle_specs[0]))
 
     return assets
 
@@ -385,8 +392,10 @@ def package_region(
     version_tag = validate_version_tag(version_tag)
     region_releases_dir = releases_base_dir / region.key
     region_releases_dir.mkdir(parents=True, exist_ok=True)
-    results: dict[str, list[ReleaseAsset]] = {}
-    for s_key in style_keys:
+
+    def _package_one_style(
+        s_key: str,
+    ) -> tuple[str, StyleConfig, Path, list[ReleaseAsset]]:
         style = STYLES[s_key]
         style_release_dir = region_releases_dir / f"{style.key}-{version_tag}"
         style_manifest = (
@@ -434,6 +443,21 @@ def package_region(
             )
             replace_dir_atomic(staging_dir, style_release_dir, backup_dir)
 
+        return s_key, style, style_release_dir, assets
+
+    unique_style_keys = list(dict.fromkeys(style_keys))
+    if len(unique_style_keys) > 1:
+        with ThreadPoolExecutor(max_workers=len(unique_style_keys)) as pool:
+            packaged = list(pool.map(_package_one_style, unique_style_keys))
+    else:
+        packaged = [_package_one_style(s_key) for s_key in unique_style_keys]
+
+    results: dict[str, list[ReleaseAsset]] = {}
+    for s_key, style, style_release_dir, assets in packaged:
+        for asset in assets:
+            print(
+                f"[ZIP]  {asset.filename:42s} ({asset.size_mb:>7s})  sha256:{asset.sha256[:12]}..."
+            )
         print(
             f"[DONE] {style.label_en} release bundle written to {style_release_dir}/:"
         )
