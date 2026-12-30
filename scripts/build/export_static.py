@@ -17,6 +17,8 @@ Usage:
 """
 
 import argparse
+import hashlib
+import io
 import json
 import multiprocessing as mp
 import os
@@ -368,7 +370,7 @@ def validate_axis_values(
 
 
 class _StaticWorkerState(TypedDict, total=False):
-    vf: TTFont
+    vf_bytes: bytes
     region: RegionConfig
     style: StyleConfig
 
@@ -380,15 +382,20 @@ def _init_static_worker(
     vf_path: Path,
     region: RegionConfig,
     style: StyleConfig,
+    expected_vf_sha256: str,
 ) -> None:
     ensure_source_date_epoch()
-    vf = TTFont(vf_path)
-    if "STAT" in vf:
-        del vf["STAT"]
+    vf_bytes = vf_path.read_bytes()
+    actual_sha256 = hashlib.sha256(vf_bytes).hexdigest()
+    if actual_sha256 != expected_vf_sha256:
+        raise RuntimeError(
+            f"Variable font changed during static export: {vf_path} "
+            f"(expected sha256 {expected_vf_sha256}, got {actual_sha256})"
+        )
     _STATIC_WORKER_STATE.clear()
     _STATIC_WORKER_STATE.update(
         {
-            "vf": vf,
+            "vf_bytes": vf_bytes,
             "region": region,
             "style": style,
         }
@@ -400,29 +407,32 @@ def _export_one_static(
 ) -> tuple[ManifestEntry, float]:
     wdth, wght, stage_dir = task
     t0 = time.time()
-    vf = _STATIC_WORKER_STATE["vf"]
+    vf_bytes = _STATIC_WORKER_STATE["vf_bytes"]
     region = _STATIC_WORKER_STATE["region"]
     style = _STATIC_WORKER_STATE["style"]
 
-    static_font = instantiateVariableFont(
-        vf,
-        {"wdth": float(wdth), "wght": float(wght)},
-        inplace=False,
-        overlap=OverlapMode.KEEP_AND_DONT_SET_FLAGS,
-        updateFontNames=False,
-    )
+    with TTFont(io.BytesIO(vf_bytes)) as static_font:
+        if "STAT" in static_font:
+            del static_font["STAT"]
+        instantiateVariableFont(
+            static_font,
+            {"wdth": float(wdth), "wght": float(wght)},
+            inplace=True,
+            overlap=OverlapMode.KEEP_AND_DONT_SET_FLAGS,
+            updateFontNames=False,
+        )
 
-    ps_name, full_name_en, full_name_local = update_static_metadata(
-        static_font,
-        region,
-        style,
-        wdth,
-        wght,
-    )
+        ps_name, full_name_en, full_name_local = update_static_metadata(
+            static_font,
+            region,
+            style,
+            wdth,
+            wght,
+        )
 
-    staged_ttf = stage_dir / f"{ps_name}.ttf"
-    static_font.flavor = None
-    static_font.save(staged_ttf)
+        staged_ttf = stage_dir / f"{ps_name}.ttf"
+        static_font.flavor = None
+        static_font.save(staged_ttf)
     ttf_kb = staged_ttf.stat().st_size // 1024
 
     entry = ManifestEntry(
@@ -773,13 +783,13 @@ def export_instances(
                 manifest.append(entry)
 
         if n_workers == 1:
-            _init_static_worker(vf_path, region, style)
+            _init_static_worker(vf_path, region, style, vf_sha256)
             _consume(_export_one_static(t) for t in tasks)
         else:
             with mp.Pool(
                 processes=n_workers,
                 initializer=_init_static_worker,
-                initargs=(vf_path, region, style),
+                initargs=(vf_path, region, style, vf_sha256),
             ) as pool:
                 _consume(pool.imap(_export_one_static, tasks))
 
