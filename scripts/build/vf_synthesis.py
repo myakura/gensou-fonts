@@ -522,9 +522,10 @@ def transform_condensed_glyph(
                     if cur_span <= target_span or (sk_max - sk_min) <= 1e-3:
                         break
                     s_w = max(0.50, s_w - (cur_span - target_span) / (sk_max - sk_min))
-                c_xmin, c_xmax, _, _ = cubic_x_bounds_and_skel(
-                    dx_skel, dx_r, x_center_new, s_w, oncurve_indices, curve_quads
-                )
+                else:
+                    c_xmin, c_xmax, _, _ = cubic_x_bounds_and_skel(
+                        dx_skel, dx_r, x_center_new, s_w, oncurve_indices, curve_quads
+                    )
                 cond_x = x_center_new + s_w * dx_skel + dx_r
                 if cls.is_kana:
                     orig_xmin, orig_xmax, _, _ = cubic_x_bounds_and_skel(
