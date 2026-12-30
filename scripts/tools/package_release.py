@@ -23,6 +23,7 @@ Usage:
 """
 
 import argparse
+import contextlib
 import datetime
 import os
 import re
@@ -393,9 +394,10 @@ def package_region(
     region_releases_dir = releases_base_dir / region.key
     region_releases_dir.mkdir(parents=True, exist_ok=True)
 
-    def _package_one_style(
-        s_key: str,
-    ) -> tuple[str, StyleConfig, Path, list[ReleaseAsset]]:
+    def _stage_one_style(
+        item: tuple[str, Path],
+    ) -> tuple[str, StyleConfig, Path, Path, list[ReleaseAsset]]:
+        s_key, staging_dir = item
         style = STYLES[s_key]
         style_release_dir = region_releases_dir / f"{style.key}-{version_tag}"
         style_manifest = (
@@ -409,62 +411,70 @@ def package_region(
             style_manifest = load_static_manifest(
                 dist_dir / region.key / "static" / style.key, style
             )
-        with tempfile.TemporaryDirectory(
-            prefix=f".{style.key}-{version_tag}.staging-",
-            dir=region_releases_dir,
-        ) as tmp_dir_str:
-            staging_dir = Path(tmp_dir_str)
-            assets = package_style(
-                region=region,
-                style=style,
-                dist_dir=dist_dir,
-                style_release_dir=staging_dir,
-                version_tag=version_tag,
-                repo_root=repo_root,
-                static_manifest=style_manifest,
-                include_static=include_static,
-                allow_custom_matrix=allow_custom_matrix,
-            )
+        assets = package_style(
+            region=region,
+            style=style,
+            dist_dir=dist_dir,
+            style_release_dir=staging_dir,
+            version_tag=version_tag,
+            repo_root=repo_root,
+            static_manifest=style_manifest,
+            include_static=include_static,
+            allow_custom_matrix=allow_custom_matrix,
+        )
 
-            sha_text = "\n".join(f"{a.sha256}  {a.filename}" for a in assets) + "\n"
-            (staging_dir / "SHA256SUMS.txt").write_text(sha_text, encoding="utf-8")
-            (staging_dir / "RELEASE_NOTES.md").write_text(
-                generate_release_notes(version_tag, region, style, assets),
-                encoding="utf-8",
-            )
-            verify_staged_release_bundle(
-                staging_dir,
-                assets,
-                static_manifest=style_manifest if include_static else None,
-            )
+        sha_text = "\n".join(f"{a.sha256}  {a.filename}" for a in assets) + "\n"
+        (staging_dir / "SHA256SUMS.txt").write_text(sha_text, encoding="utf-8")
+        (staging_dir / "RELEASE_NOTES.md").write_text(
+            generate_release_notes(version_tag, region, style, assets),
+            encoding="utf-8",
+        )
+        verify_staged_release_bundle(
+            staging_dir,
+            assets,
+            static_manifest=style_manifest if include_static else None,
+        )
+        return s_key, style, staging_dir, style_release_dir, assets
 
+    unique_style_keys = list(dict.fromkeys(style_keys))
+    results: dict[str, list[ReleaseAsset]] = {}
+    with contextlib.ExitStack() as stack:
+        stage_items = [
+            (
+                s_key,
+                Path(
+                    stack.enter_context(
+                        tempfile.TemporaryDirectory(
+                            prefix=f".{STYLES[s_key].key}-{version_tag}.staging-",
+                            dir=region_releases_dir,
+                        )
+                    )
+                ),
+            )
+            for s_key in unique_style_keys
+        ]
+        if len(stage_items) > 1:
+            with ThreadPoolExecutor(max_workers=len(stage_items)) as pool:
+                staged = list(pool.map(_stage_one_style, stage_items))
+        else:
+            staged = [_stage_one_style(item) for item in stage_items]
+
+        for s_key, style, staging_dir, style_release_dir, assets in staged:
             backup_dir = (
                 region_releases_dir / f".{style.key}-{version_tag}.old-{os.getpid()}"
             )
             replace_dir_atomic(staging_dir, style_release_dir, backup_dir)
-
-        return s_key, style, style_release_dir, assets
-
-    unique_style_keys = list(dict.fromkeys(style_keys))
-    if len(unique_style_keys) > 1:
-        with ThreadPoolExecutor(max_workers=len(unique_style_keys)) as pool:
-            packaged = list(pool.map(_package_one_style, unique_style_keys))
-    else:
-        packaged = [_package_one_style(s_key) for s_key in unique_style_keys]
-
-    results: dict[str, list[ReleaseAsset]] = {}
-    for s_key, style, style_release_dir, assets in packaged:
-        for asset in assets:
+            for asset in assets:
+                print(
+                    f"[ZIP]  {asset.filename:42s} ({asset.size_mb:>7s})  sha256:{asset.sha256[:12]}..."
+                )
             print(
-                f"[ZIP]  {asset.filename:42s} ({asset.size_mb:>7s})  sha256:{asset.sha256[:12]}..."
+                f"[DONE] {style.label_en} release bundle written to {style_release_dir}/:"
             )
-        print(
-            f"[DONE] {style.label_en} release bundle written to {style_release_dir}/:"
-        )
-        print(f"       - {len(assets)} ZIP archives")
-        print(f"       - {style_release_dir / 'SHA256SUMS.txt'}")
-        print(f"       - {style_release_dir / 'RELEASE_NOTES.md'}")
-        results[s_key] = assets
+            print(f"       - {len(assets)} ZIP archives")
+            print(f"       - {style_release_dir / 'SHA256SUMS.txt'}")
+            print(f"       - {style_release_dir / 'RELEASE_NOTES.md'}")
+            results[s_key] = assets
 
     return results
 
