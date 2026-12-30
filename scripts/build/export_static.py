@@ -17,6 +17,8 @@ Usage:
 """
 
 import argparse
+import hashlib
+import io
 import json
 import multiprocessing as mp
 import os
@@ -46,7 +48,6 @@ from scripts.config import (
     WIDTH_META,
     RegionConfig,
     StyleConfig,
-    compute_sha256,
     default_worker_count,
     ensure_source_date_epoch,
     ensure_supported_region,
@@ -368,7 +369,7 @@ def validate_axis_values(
 
 
 class _StaticWorkerState(TypedDict, total=False):
-    vf: TTFont
+    vf_path: Path
     region: RegionConfig
     style: StyleConfig
 
@@ -382,13 +383,10 @@ def _init_static_worker(
     style: StyleConfig,
 ) -> None:
     ensure_source_date_epoch()
-    vf = TTFont(vf_path)
-    if "STAT" in vf:
-        del vf["STAT"]
     _STATIC_WORKER_STATE.clear()
     _STATIC_WORKER_STATE.update(
         {
-            "vf": vf,
+            "vf_path": vf_path,
             "region": region,
             "style": style,
         }
@@ -400,29 +398,32 @@ def _export_one_static(
 ) -> tuple[ManifestEntry, float]:
     wdth, wght, stage_dir = task
     t0 = time.time()
-    vf = _STATIC_WORKER_STATE["vf"]
+    vf_path = _STATIC_WORKER_STATE["vf_path"]
     region = _STATIC_WORKER_STATE["region"]
     style = _STATIC_WORKER_STATE["style"]
 
-    static_font = instantiateVariableFont(
-        vf,
-        {"wdth": float(wdth), "wght": float(wght)},
-        inplace=False,
-        overlap=OverlapMode.KEEP_AND_DONT_SET_FLAGS,
-        updateFontNames=False,
-    )
+    with TTFont(vf_path) as static_font:
+        if "STAT" in static_font:
+            del static_font["STAT"]
+        instantiateVariableFont(
+            static_font,
+            {"wdth": float(wdth), "wght": float(wght)},
+            inplace=True,
+            overlap=OverlapMode.KEEP_AND_DONT_SET_FLAGS,
+            updateFontNames=False,
+        )
 
-    ps_name, full_name_en, full_name_local = update_static_metadata(
-        static_font,
-        region,
-        style,
-        wdth,
-        wght,
-    )
+        ps_name, full_name_en, full_name_local = update_static_metadata(
+            static_font,
+            region,
+            style,
+            wdth,
+            wght,
+        )
 
-    staged_ttf = stage_dir / f"{ps_name}.ttf"
-    static_font.flavor = None
-    static_font.save(staged_ttf)
+        staged_ttf = stage_dir / f"{ps_name}.ttf"
+        static_font.flavor = None
+        static_font.save(staged_ttf)
     ttf_kb = staged_ttf.stat().st_size // 1024
 
     entry = ManifestEntry(
@@ -742,10 +743,11 @@ def export_instances(
             f"Variable font not found: {vf_path}. Run `python scripts/build/build_all.py --region {region.key} --skip-static --skip-verify` first."
         )
     validate_static_out_dir(vf_path, out_dir)
-    with TTFont(vf_path, lazy=True) as vf_check:
+    vf_bytes = vf_path.read_bytes()
+    with TTFont(io.BytesIO(vf_bytes), lazy=True) as vf_check:
         validate_axis_values(vf_check, wdth_list, wght_list)
         validate_vf_version(vf_check, region, style)
-    vf_sha256 = compute_sha256(vf_path)
+    vf_sha256 = hashlib.sha256(vf_bytes).hexdigest()
 
     print(f"\nLoading variable font: {vf_path} ...")
     out_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -761,7 +763,11 @@ def export_instances(
     with tempfile.TemporaryDirectory(
         prefix=f".staging-{base_family_ps}-", dir=out_dir.parent
     ) as tmp_str:
-        stage_dir = Path(tmp_str)
+        work_dir = Path(tmp_str)
+        snapshot_vf = work_dir / "source-vf.ttf"
+        snapshot_vf.write_bytes(vf_bytes)
+        stage_dir = work_dir / "stage"
+        stage_dir.mkdir()
         tasks = [(wdth, wght, stage_dir) for wdth, wght in spec_pairs]
 
         def _consume(results_iterable) -> None:
@@ -773,13 +779,13 @@ def export_instances(
                 manifest.append(entry)
 
         if n_workers == 1:
-            _init_static_worker(vf_path, region, style)
+            _init_static_worker(snapshot_vf, region, style)
             _consume(_export_one_static(t) for t in tasks)
         else:
             with mp.Pool(
                 processes=n_workers,
                 initializer=_init_static_worker,
-                initargs=(vf_path, region, style),
+                initargs=(snapshot_vf, region, style),
             ) as pool:
                 _consume(pool.imap(_export_one_static, tasks))
 

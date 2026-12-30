@@ -77,9 +77,25 @@ class _VFWorkerState(TypedDict, total=False):
     worker_glyf: Any
     var_model: models.VariationModel
     round_func: Any
+    palt_glyphs: frozenset[str]
 
 
 _VF_WORKER_STATE: _VFWorkerState = {}
+
+
+def _collect_palt_glyphs(
+    font: TTFont,
+    horizontal_feature_lookups: dict[str, list[int]] | None,
+) -> frozenset[str]:
+    if not horizontal_feature_lookups or "GPOS" not in font:
+        return frozenset()
+    gpos_u = font["GPOS"].table
+    glyphs: set[str] = set()
+    for li in horizontal_feature_lookups.get("palt", ()):
+        for st in gpos_u.LookupList.Lookup[li].SubTable:
+            rst = getattr(st, "ExtSubTable", st)
+            glyphs.update(rst.Coverage.glyphs)
+    return frozenset(glyphs)
 
 
 def _init_vf_worker(
@@ -88,6 +104,7 @@ def _init_vf_worker(
     normalized_master_locs: list[dict[str, float]],
     axis_tags: list[str],
     avar_t: dict[float, float],
+    palt_glyphs: frozenset[str] = frozenset(),
 ) -> None:
     font = TTFont(source_path)
     params = style.condensation
@@ -126,6 +143,7 @@ def _init_vf_worker(
             "worker_glyf": worker_glyf,
             "var_model": var_model,
             "round_func": round_func,
+            "palt_glyphs": palt_glyphs,
         }
     )
 
@@ -188,7 +206,7 @@ def _synthesize_glyph_chunk(
         Glyph,
         dict[MasterKey, tuple[int, int]],
         list[TupleVariation],
-        dict[float, tuple[float, float, float, float]],
+        dict[float, tuple[float, float, float, float]] | None,
     ]
 ]:
     st = _VF_WORKER_STATE
@@ -205,6 +223,7 @@ def _synthesize_glyph_chunk(
     worker_glyf = st["worker_glyf"]
     var_model = st["var_model"]
     round_func = st["round_func"]
+    palt_glyphs = st["palt_glyphs"]
     base_key: MasterKey = (400.0, 100.0)
 
     results: list[
@@ -213,7 +232,7 @@ def _synthesize_glyph_chunk(
             Glyph,
             dict[MasterKey, tuple[int, int]],
             list[TupleVariation],
-            dict[float, tuple[float, float, float, float]],
+            dict[float, tuple[float, float, float, float]] | None,
         ]
     ] = []
     for gname, ch_glyph in chunk:
@@ -233,7 +252,9 @@ def _synthesize_glyph_chunk(
 
         hmtx_g: dict[MasterKey, tuple[int, int]] = {}
         master_glyphs: dict[MasterKey, Glyph] = {}
-        sb_g: dict[float, tuple[float, float, float, float]] = {}
+        sb_g: dict[float, tuple[float, float, float, float]] | None = (
+            {} if gname in palt_glyphs else None
+        )
 
         if len(pts_250) != len(pts_900):
             raise ValueError(
@@ -262,7 +283,8 @@ def _synthesize_glyph_chunk(
                 empty_g_70.xMin = 0
                 master_glyphs[(w, 100.0)] = empty_g_100
                 master_glyphs[(w, 70.0)] = empty_g_70
-                sb_g[w] = (0.0, 0.0, 0.0, 0.0)
+                if sb_g is not None:
+                    sb_g[w] = (0.0, 0.0, 0.0, 0.0)
         else:
             delta_250_900 = pts_900 - pts_250
             pts_400 = pts_250 + avar_t[400.0] * delta_250_900
@@ -302,20 +324,25 @@ def _synthesize_glyph_chunk(
             for idx, w in enumerate(weights):
                 hmtx_g[(w, 100.0)] = (adv_by_w[w], 0)
                 hmtx_g[(w, 70.0)] = (adv_70_by_w[w], 0)
-                x100 = np.array([pt[0] for pt in pts_100_lists[idx]], dtype=np.float64)
-                x70 = np.array([pt[0] for pt in pts_70_lists[idx]], dtype=np.float64)
-                xmin100, xmax100, _, _ = cubic_x_bounds_and_skel(
-                    x100, zero_r, 0.0, 1.0, oncurve_indices, curve_quads
-                )
-                xmin70, xmax70, _, _ = cubic_x_bounds_and_skel(
-                    x70, zero_r, 0.0, 1.0, oncurve_indices, curve_quads
-                )
-                sb_g[w] = (
-                    xmin100,
-                    float(adv_by_w[w]) - xmax100,
-                    xmin70,
-                    float(adv_70_by_w[w]) - xmax70,
-                )
+                if sb_g is not None:
+                    x100 = np.array(
+                        [pt[0] for pt in pts_100_lists[idx]], dtype=np.float64
+                    )
+                    x70 = np.array(
+                        [pt[0] for pt in pts_70_lists[idx]], dtype=np.float64
+                    )
+                    xmin100, xmax100, _, _ = cubic_x_bounds_and_skel(
+                        x100, zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+                    )
+                    xmin70, xmax70, _, _ = cubic_x_bounds_and_skel(
+                        x70, zero_r, 0.0, 1.0, oncurve_indices, curve_quads
+                    )
+                    sb_g[w] = (
+                        xmin100,
+                        float(adv_by_w[w]) - xmax100,
+                        xmin70,
+                        float(adv_70_by_w[w]) - xmax70,
+                    )
 
             draw_masters_to_multi_pen(
                 ops_250,
@@ -390,6 +417,7 @@ def build_variable_font(
     chunks = [items[i : i + chunk_size] for i in range(0, total_glyphs, chunk_size)]
 
     source_path = Path(subset_font.reader.file.name)
+    palt_glyphs = _collect_palt_glyphs(subset_font, upstream.horizontal_feature_lookups)
     base_glyphs: dict[str, object] = {}
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]] = {
         k: {} for k in master_keys
@@ -410,7 +438,8 @@ def build_variable_font(
                 for k, mval in hmtx_g.items():
                     hmtx_per_master[k][gname] = mval
                 gvar_variations[gname] = gvar_list
-                sidebearings_by_glyph[gname] = sb_g
+                if sb_g is not None:
+                    sidebearings_by_glyph[gname] = sb_g
             processed += len(chunk_res)
             if processed >= next_report and processed < total_glyphs:
                 print(
@@ -420,7 +449,12 @@ def build_variable_font(
 
     if n_workers == 1:
         _init_vf_worker(
-            source_path, style, normalized_master_locs, axis_tags, upstream.avar_t
+            source_path,
+            style,
+            normalized_master_locs,
+            axis_tags,
+            upstream.avar_t,
+            palt_glyphs,
         )
         _consume(_synthesize_glyph_chunk(c) for c in chunks)
     else:
@@ -433,6 +467,7 @@ def build_variable_font(
                 normalized_master_locs,
                 axis_tags,
                 upstream.avar_t,
+                palt_glyphs,
             ),
         ) as pool:
             _consume(pool.imap(_synthesize_glyph_chunk, chunks))

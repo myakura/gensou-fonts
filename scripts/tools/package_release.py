@@ -23,12 +23,14 @@ Usage:
 """
 
 import argparse
+import contextlib
 import datetime
 import os
 import re
 import sys
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -232,37 +234,43 @@ def package_style(
                 f"Missing static font file(s) referenced in manifest for '{style.key}': {missing}"
             )
 
-    def _pack_bundle(kind: str, desc: str, font_paths: list[Path]) -> None:
+    bundle_specs: list[tuple[str, str, list[Path]]] = [
+        (
+            "Variable",
+            "Variable / バリアブルフォント (`wght: 250–900`, `wdth: 70–100`, `.ttf`)",
+            [f_path],
+        )
+    ]
+    if include_static:
+        assert matrix_shape is not None
+        n_widths, n_weights = matrix_shape
+        bundle_specs.append(
+            (
+                "Static",
+                f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
+                static_ttfs,
+            )
+        )
+
+    def _pack_bundle(spec: tuple[str, str, list[Path]]) -> ReleaseAsset:
+        kind, desc, font_paths = spec
         stem = f"{family_ps}-{kind}-{version_tag}"
         zip_path = style_release_dir / f"{stem}.zip"
         files = [*doc_files, *((p, p.name) for p in font_paths)]
         size_b, sha = create_zip_archive(zip_path, stem, files, inline_texts=ofl_inline)
-        print(
-            f"[ZIP]  {zip_path.name:42s} ({format_size_mb(size_b):>7s})  sha256:{sha[:12]}..."
-        )
-        assets.append(
-            ReleaseAsset(
-                filename=zip_path.name,
-                kind=kind,
-                description=desc,
-                size_mb=format_size_mb(size_b),
-                sha256=sha,
-            )
+        return ReleaseAsset(
+            filename=zip_path.name,
+            kind=kind,
+            description=desc,
+            size_mb=format_size_mb(size_b),
+            sha256=sha,
         )
 
-    _pack_bundle(
-        "Variable",
-        "Variable / バリアブルフォント (`wght: 250–900`, `wdth: 70–100`, `.ttf`)",
-        [f_path],
-    )
-    if include_static:
-        assert matrix_shape is not None
-        n_widths, n_weights = matrix_shape
-        _pack_bundle(
-            "Static",
-            f"Static / スタティックフォント ({n_widths} widths × {n_weights} weights, `.ttf`)",
-            static_ttfs,
-        )
+    if len(bundle_specs) > 1:
+        with ThreadPoolExecutor(max_workers=len(bundle_specs)) as pool:
+            assets.extend(pool.map(_pack_bundle, bundle_specs))
+    else:
+        assets.append(_pack_bundle(bundle_specs[0]))
 
     return assets
 
@@ -385,8 +393,11 @@ def package_region(
     version_tag = validate_version_tag(version_tag)
     region_releases_dir = releases_base_dir / region.key
     region_releases_dir.mkdir(parents=True, exist_ok=True)
-    results: dict[str, list[ReleaseAsset]] = {}
-    for s_key in style_keys:
+
+    def _stage_one_style(
+        item: tuple[str, Path],
+    ) -> tuple[str, StyleConfig, Path, Path, list[ReleaseAsset]]:
+        s_key, staging_dir = item
         style = STYLES[s_key]
         style_release_dir = region_releases_dir / f"{style.key}-{version_tag}"
         style_manifest = (
@@ -400,47 +411,70 @@ def package_region(
             style_manifest = load_static_manifest(
                 dist_dir / region.key / "static" / style.key, style
             )
-        with tempfile.TemporaryDirectory(
-            prefix=f".{style.key}-{version_tag}.staging-",
-            dir=region_releases_dir,
-        ) as tmp_dir_str:
-            staging_dir = Path(tmp_dir_str)
-            assets = package_style(
-                region=region,
-                style=style,
-                dist_dir=dist_dir,
-                style_release_dir=staging_dir,
-                version_tag=version_tag,
-                repo_root=repo_root,
-                static_manifest=style_manifest,
-                include_static=include_static,
-                allow_custom_matrix=allow_custom_matrix,
-            )
+        assets = package_style(
+            region=region,
+            style=style,
+            dist_dir=dist_dir,
+            style_release_dir=staging_dir,
+            version_tag=version_tag,
+            repo_root=repo_root,
+            static_manifest=style_manifest,
+            include_static=include_static,
+            allow_custom_matrix=allow_custom_matrix,
+        )
 
-            sha_text = "\n".join(f"{a.sha256}  {a.filename}" for a in assets) + "\n"
-            (staging_dir / "SHA256SUMS.txt").write_text(sha_text, encoding="utf-8")
-            (staging_dir / "RELEASE_NOTES.md").write_text(
-                generate_release_notes(version_tag, region, style, assets),
-                encoding="utf-8",
-            )
-            verify_staged_release_bundle(
-                staging_dir,
-                assets,
-                static_manifest=style_manifest if include_static else None,
-            )
+        sha_text = "\n".join(f"{a.sha256}  {a.filename}" for a in assets) + "\n"
+        (staging_dir / "SHA256SUMS.txt").write_text(sha_text, encoding="utf-8")
+        (staging_dir / "RELEASE_NOTES.md").write_text(
+            generate_release_notes(version_tag, region, style, assets),
+            encoding="utf-8",
+        )
+        verify_staged_release_bundle(
+            staging_dir,
+            assets,
+            static_manifest=style_manifest if include_static else None,
+        )
+        return s_key, style, staging_dir, style_release_dir, assets
 
+    unique_style_keys = list(dict.fromkeys(style_keys))
+    results: dict[str, list[ReleaseAsset]] = {}
+    with contextlib.ExitStack() as stack:
+        stage_items = [
+            (
+                s_key,
+                Path(
+                    stack.enter_context(
+                        tempfile.TemporaryDirectory(
+                            prefix=f".{STYLES[s_key].key}-{version_tag}.staging-",
+                            dir=region_releases_dir,
+                        )
+                    )
+                ),
+            )
+            for s_key in unique_style_keys
+        ]
+        if len(stage_items) > 1:
+            with ThreadPoolExecutor(max_workers=len(stage_items)) as pool:
+                staged = list(pool.map(_stage_one_style, stage_items))
+        else:
+            staged = [_stage_one_style(item) for item in stage_items]
+
+        for s_key, style, staging_dir, style_release_dir, assets in staged:
             backup_dir = (
                 region_releases_dir / f".{style.key}-{version_tag}.old-{os.getpid()}"
             )
             replace_dir_atomic(staging_dir, style_release_dir, backup_dir)
-
-        print(
-            f"[DONE] {style.label_en} release bundle written to {style_release_dir}/:"
-        )
-        print(f"       - {len(assets)} ZIP archives")
-        print(f"       - {style_release_dir / 'SHA256SUMS.txt'}")
-        print(f"       - {style_release_dir / 'RELEASE_NOTES.md'}")
-        results[s_key] = assets
+            for asset in assets:
+                print(
+                    f"[ZIP]  {asset.filename:42s} ({asset.size_mb:>7s})  sha256:{asset.sha256[:12]}..."
+                )
+            print(
+                f"[DONE] {style.label_en} release bundle written to {style_release_dir}/:"
+            )
+            print(f"       - {len(assets)} ZIP archives")
+            print(f"       - {style_release_dir / 'SHA256SUMS.txt'}")
+            print(f"       - {style_release_dir / 'RELEASE_NOTES.md'}")
+            results[s_key] = assets
 
     return results
 
