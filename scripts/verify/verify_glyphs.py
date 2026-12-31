@@ -3,7 +3,7 @@ Multiprocessing glyph outline and metric verification workers for GenSou Fonts.
 """
 
 import multiprocessing as mp
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
@@ -145,9 +145,11 @@ def _init_verify_worker(
     )
 
 
-def _get_kanji_scalars(axes_list: list[dict], loc_tuples: list) -> np.ndarray:
+def _get_kanji_scalars(
+    axes_list: list[Mapping[str, Any]], loc_tuples: list
+) -> np.ndarray:
     cache = _VERIFY_WORKER_STATE["scalar_cache"]
-    key = tuple(tuple(sorted(ax.items())) for ax in axes_list)
+    key = tuple(frozendict(ax) for ax in axes_list)
     if key not in cache:
         mat = np.zeros((len(loc_tuples), len(axes_list)), dtype=np.float64)
         for i, (_, _, loc, _) in enumerate(loc_tuples):

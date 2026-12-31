@@ -21,6 +21,7 @@ Algorithm overview:
 
 import multiprocessing as mp
 import time
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any, TypedDict
@@ -69,7 +70,7 @@ class _VFWorkerState(TypedDict, total=False):
     style: StyleConfig
     params: CondensationParams
     weights: list[float]
-    avar_t: dict[float, float]
+    avar_t: Mapping[float, float]
     master_keys: list[MasterKey]
     ys_scan: np.ndarray
     tt_pens: list[TTGlyphPen]
@@ -103,7 +104,7 @@ def _init_vf_worker(
     style: StyleConfig,
     normalized_master_locs: list[dict[str, float]],
     axis_tags: list[str],
-    avar_t: dict[float, float],
+    avar_t: Mapping[float, float],
     palt_glyphs: frozenset[str] = frozenset(),
 ) -> None:
     font = TTFont(source_path)

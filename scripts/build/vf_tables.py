@@ -85,11 +85,11 @@ def prepare_working_font(source_path: Path) -> TTFont:
     return font
 
 
-def get_upstream_wght_avar_segments(font: TTFont) -> dict[float, float]:
+def get_upstream_wght_avar_segments(font: TTFont) -> frozendict[float, float]:
     """Return non-empty `wght` segments from the upstream `avar` table, or raise ValueError."""
     if "avar" not in font:
         raise ValueError("Upstream font is missing 'avar' table.")
-    wght_segments = dict(font["avar"].segments.get("wght", {}))
+    wght_segments = frozendict(font["avar"].segments.get("wght", {}))
     if not wght_segments:
         raise ValueError("Upstream 'avar' table is missing 'wght' segments.")
     if not any(k >= 0.0 for k in wght_segments):
@@ -99,8 +99,8 @@ def get_upstream_wght_avar_segments(font: TTFont) -> dict[float, float]:
 
 @dataclass(frozen=True, slots=True)
 class UpstreamVFMetadata:
-    wght_avar_segments: dict[float, float]
-    avar_t: dict[float, float]
+    wght_avar_segments: frozendict[float, float]
+    avar_t: frozendict[float, float]
     horizontal_feature_lookups: dict[str, list[int]] | None
 
 
@@ -128,7 +128,9 @@ def validate_upstream_vf_structure(font: TTFont) -> UpstreamVFMetadata:
             f"({ax.minValue}, {ax.defaultValue}, {ax.maxValue}) != (250.0, 250.0, 900.0)"
         )
     wght_avar_segments = get_upstream_wght_avar_segments(font)
-    avar_t = {w: eval_avar_wght(wght_avar_segments, w) for w in VF_MASTER_WEIGHTS}
+    avar_t = frozendict(
+        {w: eval_avar_wght(wght_avar_segments, w) for w in VF_MASTER_WEIGHTS}
+    )
     if "CFF2" not in font:
         raise ValueError("Upstream font is missing 'CFF2' table.")
     vs = font["CFF2"].cff.topDictIndex[0].VarStore.otVarStore
@@ -152,7 +154,7 @@ def validate_upstream_vf_structure(font: TTFont) -> UpstreamVFMetadata:
     )
 
 
-def configure_avar_table(vf: TTFont, wght_segments: dict[float, float]) -> None:
+def configure_avar_table(vf: TTFont, wght_segments: Mapping[float, float]) -> None:
     """
     Remap the upstream Source Han `avar` weight curve (defined over [250 -> 0.0, 900 -> 1.0])
     into GenSou Fonts' 400-centered designspace ([250 -> -1.0, 400 -> 0.0, 900 -> +1.0])

@@ -179,7 +179,7 @@ class RegionConfig:
     serif_name_local: str
     serif_name_en: str
     serif_name_ps: str
-    width_names_local: dict[int, str]
+    width_names_local: frozendict[int, str]
     supported: bool = False
 
 
@@ -248,7 +248,7 @@ class StyleConfig:
     upstream_release_tag: str
     upstream_version: str
     upstream_variant: str
-    sha256_by_region: dict[str, str]
+    sha256_by_region: frozendict[str, str]
     copyright_years: str
     stem_250: float
     stem_900: float
@@ -318,171 +318,193 @@ OFL_LICENSE_DESCRIPTION = (
 OFL_LICENSE_URL = "https://openfontlicense.org"
 
 
-REGIONS: dict[str, RegionConfig] = {
-    "jp": RegionConfig(
-        key="jp",
-        code="JP",
-        upstream_code="JP",
-        lang_id=WindowsLangID.JAPANESE,
-        sans_name_local="ゲンソウゴシック JP",
-        sans_name_en="GenSou Sans JP",
-        sans_name_ps="GenSouSansJP",
-        serif_name_local="ゲンソウ明朝 JP",
-        serif_name_en="GenSou Serif JP",
-        serif_name_ps="GenSouSerifJP",
-        width_names_local={
-            70: "エクストラコンデンス",
-            75: "コンデンス",
-            80: "ミディアムコンデンス",
-            88: "セミコンデンス",
-            94: "ナロー",
-            100: "標準",
-        },
-        supported=True,
-    ),
-    "sc": RegionConfig(
-        key="sc",
-        code="SC",
-        upstream_code="CN",
-        lang_id=WindowsLangID.SIMPLIFIED_CHINESE_PRC,
-        sans_name_local="源想黑体 SC",
-        sans_name_en="GenSou Sans SC",
-        sans_name_ps="GenSouSansSC",
-        serif_name_local="源想宋体 SC",
-        serif_name_en="GenSou Serif SC",
-        serif_name_ps="GenSouSerifSC",
-        width_names_local={
-            70: "特窄",
-            75: "窄体",
-            80: "中窄",
-            88: "半窄",
-            94: "微窄",
-            100: "标准",
-        },
-        supported=False,
-    ),
-    "tc": RegionConfig(
-        key="tc",
-        code="TC",
-        upstream_code="TW",
-        lang_id=WindowsLangID.TRADITIONAL_CHINESE_TAIWAN,
-        sans_name_local="源想黑體 TC",
-        sans_name_en="GenSou Sans TC",
-        sans_name_ps="GenSouSansTC",
-        serif_name_local="源想明體 TC",
-        serif_name_en="GenSou Serif TC",
-        serif_name_ps="GenSouSerifTC",
-        width_names_local={
-            70: "特窄",
-            75: "窄體",
-            80: "中窄",
-            88: "半窄",
-            94: "微窄",
-            100: "標準",
-        },
-        supported=False,
-    ),
-    "hk": RegionConfig(
-        key="hk",
-        code="HK",
-        upstream_code="HK",
-        lang_id=WindowsLangID.TRADITIONAL_CHINESE_HONG_KONG,
-        sans_name_local="源想黑體 HK",
-        sans_name_en="GenSou Sans HK",
-        sans_name_ps="GenSouSansHK",
-        serif_name_local="源想明體 HK",
-        serif_name_en="GenSou Serif HK",
-        serif_name_ps="GenSouSerifHK",
-        width_names_local={
-            70: "特窄",
-            75: "窄體",
-            80: "中窄",
-            88: "半窄",
-            94: "微窄",
-            100: "標準",
-        },
-        supported=False,
-    ),
-    "kr": RegionConfig(
-        key="kr",
-        code="KR",
-        upstream_code="KR",
-        lang_id=WindowsLangID.KOREAN,
-        sans_name_local="겐소 고딕 KR",
-        sans_name_en="GenSou Sans KR",
-        sans_name_ps="GenSouSansKR",
-        serif_name_local="겐소 명조 KR",
-        serif_name_en="GenSou Serif KR",
-        serif_name_ps="GenSouSerifKR",
-        width_names_local={
-            70: "엑스트라컨덴스드",
-            75: "컨덴스드",
-            80: "미디엄컨덴스드",
-            88: "세미컨덴스드",
-            94: "내로우",
-            100: "보통",
-        },
-        supported=False,
-    ),
-}
+REGIONS: frozendict[str, RegionConfig] = frozendict(
+    {
+        "jp": RegionConfig(
+            key="jp",
+            code="JP",
+            upstream_code="JP",
+            lang_id=WindowsLangID.JAPANESE,
+            sans_name_local="ゲンソウゴシック JP",
+            sans_name_en="GenSou Sans JP",
+            sans_name_ps="GenSouSansJP",
+            serif_name_local="ゲンソウ明朝 JP",
+            serif_name_en="GenSou Serif JP",
+            serif_name_ps="GenSouSerifJP",
+            width_names_local=frozendict(
+                {
+                    70: "エクストラコンデンス",
+                    75: "コンデンス",
+                    80: "ミディアムコンデンス",
+                    88: "セミコンデンス",
+                    94: "ナロー",
+                    100: "標準",
+                }
+            ),
+            supported=True,
+        ),
+        "sc": RegionConfig(
+            key="sc",
+            code="SC",
+            upstream_code="CN",
+            lang_id=WindowsLangID.SIMPLIFIED_CHINESE_PRC,
+            sans_name_local="源想黑体 SC",
+            sans_name_en="GenSou Sans SC",
+            sans_name_ps="GenSouSansSC",
+            serif_name_local="源想宋体 SC",
+            serif_name_en="GenSou Serif SC",
+            serif_name_ps="GenSouSerifSC",
+            width_names_local=frozendict(
+                {
+                    70: "特窄",
+                    75: "窄体",
+                    80: "中窄",
+                    88: "半窄",
+                    94: "微窄",
+                    100: "标准",
+                }
+            ),
+            supported=False,
+        ),
+        "tc": RegionConfig(
+            key="tc",
+            code="TC",
+            upstream_code="TW",
+            lang_id=WindowsLangID.TRADITIONAL_CHINESE_TAIWAN,
+            sans_name_local="源想黑體 TC",
+            sans_name_en="GenSou Sans TC",
+            sans_name_ps="GenSouSansTC",
+            serif_name_local="源想明體 TC",
+            serif_name_en="GenSou Serif TC",
+            serif_name_ps="GenSouSerifTC",
+            width_names_local=frozendict(
+                {
+                    70: "特窄",
+                    75: "窄體",
+                    80: "中窄",
+                    88: "半窄",
+                    94: "微窄",
+                    100: "標準",
+                }
+            ),
+            supported=False,
+        ),
+        "hk": RegionConfig(
+            key="hk",
+            code="HK",
+            upstream_code="HK",
+            lang_id=WindowsLangID.TRADITIONAL_CHINESE_HONG_KONG,
+            sans_name_local="源想黑體 HK",
+            sans_name_en="GenSou Sans HK",
+            sans_name_ps="GenSouSansHK",
+            serif_name_local="源想明體 HK",
+            serif_name_en="GenSou Serif HK",
+            serif_name_ps="GenSouSerifHK",
+            width_names_local=frozendict(
+                {
+                    70: "特窄",
+                    75: "窄體",
+                    80: "中窄",
+                    88: "半窄",
+                    94: "微窄",
+                    100: "標準",
+                }
+            ),
+            supported=False,
+        ),
+        "kr": RegionConfig(
+            key="kr",
+            code="KR",
+            upstream_code="KR",
+            lang_id=WindowsLangID.KOREAN,
+            sans_name_local="겐소 고딕 KR",
+            sans_name_en="GenSou Sans KR",
+            sans_name_ps="GenSouSansKR",
+            serif_name_local="겐소 명조 KR",
+            serif_name_en="GenSou Serif KR",
+            serif_name_ps="GenSouSerifKR",
+            width_names_local=frozendict(
+                {
+                    70: "엑스트라컨덴스드",
+                    75: "컨덴스드",
+                    80: "미디엄컨덴스드",
+                    88: "세미컨덴스드",
+                    94: "내로우",
+                    100: "보통",
+                }
+            ),
+            supported=False,
+        ),
+    }
+)
 
-STYLES: dict[str, StyleConfig] = {
-    "sans": StyleConfig(
-        key="sans",
-        label_en="Sans",
-        source_prefix="SourceHanSans",
-        source_repo="source-han-sans",
-        upstream_release_tag="2.005R",
-        upstream_version="2.005",
-        upstream_variant="Variable OTF Subset (CFF2)",
-        sha256_by_region={
-            "jp": "5dbeb03f613a12fa8498bf91df1eb9c13c731f587c637295d2eca9a4c6166deb",
-        },
-        copyright_years="2014-2025",
-        stem_250=29.0,
-        stem_900=150.0,
-        alpha_prop_base=0.94,
-    ),
-    "serif": StyleConfig(
-        key="serif",
-        label_en="Serif",
-        source_prefix="SourceHanSerif",
-        source_repo="source-han-serif",
-        upstream_release_tag="2.003R",
-        upstream_version="2.003",
-        upstream_variant="Variable OTF Subset (CFF2)",
-        sha256_by_region={
-            "jp": "d3166f21403628366adc1c7eeb11ec788217e3384bfaebb48e3a53f798ac3704",
-        },
-        copyright_years="2017-2024",
-        stem_250=44.5,
-        stem_900=142.0,
-        alpha_prop_base=0.95,
-    ),
-}
+STYLES: frozendict[str, StyleConfig] = frozendict(
+    {
+        "sans": StyleConfig(
+            key="sans",
+            label_en="Sans",
+            source_prefix="SourceHanSans",
+            source_repo="source-han-sans",
+            upstream_release_tag="2.005R",
+            upstream_version="2.005",
+            upstream_variant="Variable OTF Subset (CFF2)",
+            sha256_by_region=frozendict(
+                {
+                    "jp": "5dbeb03f613a12fa8498bf91df1eb9c13c731f587c637295d2eca9a4c6166deb",
+                }
+            ),
+            copyright_years="2014-2025",
+            stem_250=29.0,
+            stem_900=150.0,
+            alpha_prop_base=0.94,
+        ),
+        "serif": StyleConfig(
+            key="serif",
+            label_en="Serif",
+            source_prefix="SourceHanSerif",
+            source_repo="source-han-serif",
+            upstream_release_tag="2.003R",
+            upstream_version="2.003",
+            upstream_variant="Variable OTF Subset (CFF2)",
+            sha256_by_region=frozendict(
+                {
+                    "jp": "d3166f21403628366adc1c7eeb11ec788217e3384bfaebb48e3a53f798ac3704",
+                }
+            ),
+            copyright_years="2017-2024",
+            stem_250=44.5,
+            stem_900=142.0,
+            alpha_prop_base=0.95,
+        ),
+    }
+)
 
 FONT_VERSION = "0.100"
 MIN_SOURCE_DATE_EPOCH = int(datetime(1980, 1, 1, tzinfo=UTC).timestamp())
 FONT_SOURCE_DATE_EPOCH = int(datetime(2026, 1, 1, tzinfo=UTC).timestamp())
 
-WIDTH_META: dict[int, WidthInfo] = {
-    70: WidthInfo("ExtraCondensed", "ExtraCond", 2),
-    75: WidthInfo("Condensed", "Cond", 3),
-    80: WidthInfo("MediumCondensed", "MedCond", 4),
-    88: WidthInfo("SemiCondensed", "SemiCond", 4),
-    94: WidthInfo("Narrow", "Narrow", 4),
-    100: WidthInfo("Normal", "Normal", 5),
-}
+WIDTH_META: frozendict[int, WidthInfo] = frozendict(
+    {
+        70: WidthInfo("ExtraCondensed", "ExtraCond", 2),
+        75: WidthInfo("Condensed", "Cond", 3),
+        80: WidthInfo("MediumCondensed", "MedCond", 4),
+        88: WidthInfo("SemiCondensed", "SemiCond", 4),
+        94: WidthInfo("Narrow", "Narrow", 4),
+        100: WidthInfo("Normal", "Normal", 5),
+    }
+)
 
-WEIGHT_META: dict[int, WeightInfo] = {
-    250: WeightInfo("ExtraLight", "ExtraLight", 250, False),
-    300: WeightInfo("Light", "Light", 300, False),
-    400: WeightInfo("Regular", "Regular", 400, False),
-    500: WeightInfo("Medium", "Medium", 500, False),
-    600: WeightInfo("SemiBold", "SemiBold", 600, False),
-    700: WeightInfo("Bold", "Bold", 700, True),
-    900: WeightInfo("Black", "Black", 900, False),
-}
+WEIGHT_META: frozendict[int, WeightInfo] = frozendict(
+    {
+        250: WeightInfo("ExtraLight", "ExtraLight", 250, False),
+        300: WeightInfo("Light", "Light", 300, False),
+        400: WeightInfo("Regular", "Regular", 400, False),
+        500: WeightInfo("Medium", "Medium", 500, False),
+        600: WeightInfo("SemiBold", "SemiBold", 600, False),
+        700: WeightInfo("Bold", "Bold", 700, True),
+        900: WeightInfo("Black", "Black", 900, False),
+    }
+)
 
 DEFAULT_STATIC_WIDTHS = [70, 75, 80, 88]
 DEFAULT_STATIC_WEIGHTS = [400, 500, 700, 900]
