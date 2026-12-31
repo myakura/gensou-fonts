@@ -11,6 +11,7 @@ Provides:
 """
 
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -163,7 +164,7 @@ def fast_count_vertical_stems(
 
 
 def eval_avar_wght(
-    wght_segments: dict[float, float],
+    wght_segments: Mapping[float, float],
     wght: float,
     w_min: float = 250.0,
     w_max: float = 900.0,
@@ -359,7 +360,7 @@ def transform_condensed_glyph(
     ops_250: RecordingOps,
     pts_by_w: dict[float, np.ndarray],
     adv_by_w: dict[float, int],
-    avar_t: dict[float, float],
+    avar_t: Mapping[float, float],
     weights: list[float],
     oncurve_indices: list[int],
     curve_quads: CurveQuads | None,

@@ -9,6 +9,7 @@ Provides:
 """
 
 import copy
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from fontTools.ttLib import TTFont, newTable
@@ -393,7 +394,7 @@ def build_master_gpos_gdef(
     glyph_order: list[str],
     cmap: dict[int, str],
     master_keys: list[MasterKey],
-    avar_t: dict[float, float],
+    avar_t: Mapping[float, float],
     style: StyleConfig,
     sidebearings_by_glyph: dict[str, dict[float, tuple[float, float, float, float]]],
     hmtx_per_master: dict[MasterKey, dict[str, tuple[int, int]]],

@@ -19,7 +19,9 @@ class SourceSha256Test(unittest.TestCase):
 
     def test_supported_region_without_sha256_pin_raises_value_error(self) -> None:
         region = REGIONS["jp"]
-        style_no_pin = dataclasses.replace(STYLES["sans"], sha256_by_region={})
+        style_no_pin = dataclasses.replace(
+            STYLES["sans"], sha256_by_region=frozendict()
+        )
         with tempfile.TemporaryDirectory() as tmp_str:
             dummy_src = Path(tmp_str) / "SourceHanSansJP-VF.otf"
             dummy_src.write_bytes(b"dummy")

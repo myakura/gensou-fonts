@@ -95,16 +95,20 @@ def get_weight_info(wght: int) -> tuple[str, str, int, bool]:
     return (f"W{wght}", f"W{wght}", wght, wght == 700)
 
 
-GDI_WIDTH_SHORT: dict[str, str] = {
-    "ExtraCond": "ExCond",
-    "SemiCond": "SmCond",
-}
+GDI_WIDTH_SHORT: frozendict[str, str] = frozendict(
+    {
+        "ExtraCond": "ExCond",
+        "SemiCond": "SmCond",
+    }
+)
 
-GDI_WEIGHT_SHORT: dict[str, str] = {
-    "ExtraLight": "ExLight",
-    "Medium": "Med",
-    "SemiBold": "SmBold",
-}
+GDI_WEIGHT_SHORT: frozendict[str, str] = frozendict(
+    {
+        "ExtraLight": "ExLight",
+        "Medium": "Med",
+        "SemiBold": "SmBold",
+    }
+)
 
 MAX_GDI_NON_RIBBI_WEIGHT_LEN: int = max(
     len(GDI_WEIGHT_SHORT.get(wt_name, wt_name))
