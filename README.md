@@ -19,8 +19,11 @@ Each release on [Releases](https://github.com/myakura/gensou-fonts/releases) pro
   * The `wght` (Weight) axis ranges from `250` (ExtraLight) to `900` (Black).
   * The `wdth` (Width) axis ranges from `70` (ExtraCondensed) to `100` (Normal).
 * `*-Static-*.zip` contains 16 pre-instantiated `.ttf` files (4 widths by 4 weights) for applications that do not support variable fonts.
-  * The 4 widths are `ExtraCondensed` (`70`), `Condensed` (`75`), `MediumCondensed` (`80`), and `SemiCondensed` (`88`).
+  * The 4 widths are `ExtraCondensed` (`70`, narrowest), `Condensed` (`75`, matching CSS `condensed`), `MediumCondensed` (`80`, intermediate), and `SemiCondensed` (`88`, matching CSS `semi-condensed`).
   * The 4 weights are `Regular` (`400`), `Medium` (`500`), `Bold` (`700`), and `Black` (`900`).
+  * Because the static packages cover condensed styles only, normal width (`wdth=100`) and `ExtraLight` (`250`), `Light` (`300`), and `SemiBold` (`600`) are omitted; use the variable font if you need them.
+  * Each width is registered as its own font family (for example, `GenSou Sans JP Condensed` / `ゲンソウゴシック JP コンデンス`), so static fonts can be installed alongside the variable font (`GenSou Sans JP` / `ゲンソウゴシック JP`) without family-name conflicts.
+  * In GDI-based Windows applications, `Medium` and `Black` appear as separate legacy families (for example, `GenSou Sans JP Cond Medium`).
 
 
 ## Documentation

@@ -19,8 +19,11 @@ Adobe「源ノ角ゴシック（Source Han Sans）」および「源ノ明朝（
   * `wght`（太さ）軸の範囲は`250`（ExtraLight）から`900`（Black）です。
   * `wdth`（字幅）軸の範囲は`70`（ExtraCondensed）から`100`（標準）です。
 * `*-Static-*.zip`は、バリアブルフォントに対応していないアプリケーション向けに16個の`.ttf`ファイル（4字幅x4ウエイト）を収録しています。
-  * 字幅は`ExtraCondensed`（`70`）、`Condensed`（`75`）、`MediumCondensed`（`80`）、`SemiCondensed`（`88`）の4段階です。
+  * 字幅は`ExtraCondensed`（`70`、最小幅）、`Condensed`（`75`、CSSの`condensed`相当）、`MediumCondensed`（`80`、中間幅）、`SemiCondensed`（`88`、CSSの`semi-condensed`相当）の4段階です。
   * ウエイトは`Regular`（`400`）、`Medium`（`500`）、`Bold`（`700`）、`Black`（`900`）の4段階です。
+  * 長体専用のため、標準幅（`wdth=100`）と`ExtraLight`（`250`）、`Light`（`300`）、`SemiBold`（`600`）は収録していません。これらが必要な場合はバリアブル版を使用してください。
+  * 字幅ごとに別のファミリーとして登録されるため（例: `ゲンソウゴシック JP コンデンス` / `GenSou Sans JP Condensed`）、バリアブル版（`ゲンソウゴシック JP` / `GenSou Sans JP`）と同時にインストールしても衝突しません。
+  * WindowsのGDIベースのアプリケーションでは、`Medium`と`Black`が別ファミリー（例: `GenSou Sans JP Cond Medium`）として表示されます。
 
 
 ## ドキュメント
