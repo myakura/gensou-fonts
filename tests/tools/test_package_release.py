@@ -23,7 +23,9 @@ from scripts.config import (
 )
 from scripts.tools.package_release import (
     REQUIRED_RELEASE_DOCS,
+    ReleaseAsset,
     collect_doc_files,
+    generate_release_notes,
     package_region,
     package_style,
     render_style_ofl_text,
@@ -78,7 +80,7 @@ class CollectDocFilesTest(unittest.TestCase):
 
     def test_packaged_markdown_relative_links_resolve_inside_zip(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
-        link_re = re.compile(r"\[[^\]]+\]\((\./[^)#]+)\)")
+        link_re = re.compile(r"\[[^\]]+\]\(((?!https?://|mailto:|#)[^)#]+)\)")
         with (
             tempfile.TemporaryDirectory() as tmp_str,
             contextlib.redirect_stdout(io.StringIO()),
@@ -115,6 +117,31 @@ class CollectDocFilesTest(unittest.TestCase):
                                 members,
                                 f"Broken link {rel_target!r} in {member} of {asset.filename}",
                             )
+
+    def test_generate_release_notes_uses_absolute_readme_urls(self) -> None:
+        notes = generate_release_notes(
+            "v0.100",
+            REGIONS["jp"],
+            STYLES["sans"],
+            [
+                ReleaseAsset(
+                    filename="GenSouSansJP-Variable-v0.100.zip",
+                    kind="Variable",
+                    description="Variable",
+                    size_mb="1.0 MB",
+                    sha256="a" * 64,
+                )
+            ],
+        )
+        self.assertIn(
+            "[README.md](https://github.com/myakura/gensou-fonts/blob/main/README.md)",
+            notes,
+        )
+        self.assertIn(
+            "[README.ja.md](https://github.com/myakura/gensou-fonts/blob/main/README.ja.md)",
+            notes,
+        )
+        self.assertNotIn("../../", notes)
 
     def test_verify_staged_release_bundle_catches_checksum_and_extra_zip_mismatch(
         self,

@@ -290,7 +290,7 @@ def generate_release_notes(
 
     return f"""# {family_local} / {family_en} {version_tag}
 
-See [README.md](../../blob/main/README.md) for font specifications and package details. / フォント仕様やパッケージ構成の詳細は [README.ja.md](../../blob/main/README.ja.md) を参照してください。
+See [README.md](https://github.com/myakura/gensou-fonts/blob/main/README.md) for font specifications and package details. / フォント仕様やパッケージ構成の詳細は [README.ja.md](https://github.com/myakura/gensou-fonts/blob/main/README.ja.md) を参照してください。
 
 ## Changes / 変更点
 

@@ -13,20 +13,17 @@ Two-axis (`wght` x `wdth`) variable and condensed static Japanese font families 
 
 ## Packages and downloads
 
-Each release on [Releases](../../releases) provides two archives per typeface (Sans and Serif):
+Each release on [Releases](https://github.com/myakura/gensou-fonts/releases) provides two archives per typeface (Sans and Serif):
 
 * `*-Variable-*.zip` contains a single variable `.ttf` file (`GenSouSansJP-VF.ttf` or `GenSouSerifJP-VF.ttf`) for environments that support OpenType variation axes.
   * The `wght` (Weight) axis ranges from `250` (ExtraLight) to `900` (Black).
   * The `wdth` (Width) axis ranges from `70` (ExtraCondensed) to `100` (Normal).
 * `*-Static-*.zip` contains 16 pre-instantiated `.ttf` files (4 widths by 4 weights) for applications that do not support variable fonts.
-  * The 4 widths are `ExtraCondensed` (`70`), `Condensed` (`75`), `MediumCondensed` (`80`), and `SemiCondensed` (`88`).
+  * The 4 widths are `ExtraCondensed` (`70`, narrowest), `Condensed` (`75`, matching CSS `condensed`), `MediumCondensed` (`80`, intermediate), and `SemiCondensed` (`88`, matching CSS `semi-condensed`).
   * The 4 weights are `Regular` (`400`), `Medium` (`500`), `Bold` (`700`), and `Black` (`900`).
-
-
-## Condensed spacing
-
-* At `wdth=70`, horizontal skeleton scaling preserves a target minimum total sidebearing (`lsb + rsb`) of `12 UPM` on CJK ideographs so dense characters do not collide at `Black` (`900`). After TrueType quadratic spline conversion and integer rounding, the verified floor is `10.5 UPM` (`11.7 UPM` in Sans and `11.0 UPM` in Serif at `wdth=70, wght=900`).
-* The build retains and synthesizes horizontal `GPOS` features (`palt`, `halt`, `kern`, and `mark`) across both axes (`wght` and `wdth`). As a separate, additional change so condensed text has balanced spacing even when OpenType features are not enabled, full-width brackets (`「」（）`), punctuation (`、。`), middle dots (`・`), and full-width kana also trim their excess whitespace directly in `hmtx` and `HVAR` as `wdth` decreases. At `wdth=70`, punctuation and brackets narrow to `402-682 UPM` and full-width kana narrow to `483-700 UPM` instead of keeping a uniform `700 UPM` cell.
+  * Because the static packages cover condensed styles only, normal width (`wdth=100`) and `ExtraLight` (`250`), `Light` (`300`), and `SemiBold` (`600`) are omitted; use the variable font if you need them.
+  * Each width is registered as its own font family (for example, `GenSou Sans JP Condensed` / `ゲンソウゴシック JP コンデンス`), so static fonts can be installed alongside the variable font (`GenSou Sans JP` / `ゲンソウゴシック JP`) without family-name conflicts.
+  * In GDI-based Windows applications, `Medium` and `Black` appear as separate legacy families (for example, `GenSou Sans JP Cond Medium`).
 
 
 ## Documentation
